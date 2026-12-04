@@ -22,7 +22,15 @@ public final class GalboxContainerProfile {
             data.put("screenSize", "1280x720");
             data.put("screenOrientation", "landscape");
             data.put("swapResolution", false);
+            // graphicsDriver 必须用 turnip（Adreno 原生 Vulkan）+ gladio（OpenGL）。
+            // 用 Container 默认的 vortek,zink 时 Vulkan 初始化不干净，会连锁导致
+            // rpcss.exe / explorer.exe 起不来，Windows 程序创建窗口失败后直接退出。
+            // 这条是在真机上逐项对比旧容器配置定位到的，不要改回默认值。
+            data.put("graphicsDriver", "turnip,gladio");
             data.put("dxwrapper", "dxvk");
+            // 大核优先，和实测能跑的那套一致
+            data.put("cpuList", "4,5,6,7");
+            data.put("cpuListWoW64", "4,5,6,7");
             data.put("hudMode", 0);                 // 关闭 HUD，实测开关影响巨大
             data.put("startupSelection", 1);        // essential
             data.put("box64Preset", "PERFORMANCE");
