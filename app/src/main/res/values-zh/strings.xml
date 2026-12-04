@@ -621,4 +621,5 @@
     <string name="galbox_creating_container">正在准备运行环境…</string>
     <string name="galbox_container_failed">运行环境创建失败</string>
     <string name="galbox_container_name">游戏容器</string>
+    <string name="galbox_auto_exe">已自动选择 %1$s，可在卡片菜单「启动文件」里更换</string>
 </resources>

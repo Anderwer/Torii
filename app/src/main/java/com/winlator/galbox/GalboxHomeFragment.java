@@ -118,6 +118,10 @@ public class GalboxHomeFragment extends Fragment {
 
     private void reload() {
         if (manager == null) return;
+        // 顺手把旧容器的配置纠正到当前档位（驱动/CPU/HUD），
+        // 让老用户升级后不需要进设置页手动改
+        for (Container c : manager.getContainers()) GalboxContainerProfile.ensure(c);
+
         games.clear();
         games.addAll(GalboxLibrary.listAll(manager.getContainers()));
         adapter.notifyDataSetChanged();
@@ -278,25 +282,21 @@ public class GalboxHomeFragment extends Fragment {
         });
     }
 
+    /**
+     * 直接按推荐顺序取第一个候选导入，不再弹选择框。
+     *
+     * <p>候选已经按「名字匹配目录名 → 体积大 → 浅层」排过序，第一个通常就是启动程序。
+     * 选错了也不要紧：卡片菜单里的「启动文件」随时能换。
+     */
     private void askExeThenImport(final GalboxImporter.Scan scan, final Uri treeUri) {
-        List<GalboxLibrary.ExeCandidate> candidates = scan.candidates;
-        CharSequence[] labels = new CharSequence[candidates.size()];
-        for (int i = 0; i < candidates.size(); i++) {
-            GalboxLibrary.ExeCandidate c = candidates.get(i);
-            labels[i] = c.relativePath + "   (" + formatSize(c.size) + ")";
+        if (scan.candidates.isEmpty()) {
+            AppUtils.showToast(requireContext(), getString(R.string.galbox_no_exe));
+            return;
         }
-        final int[] selected = {0};
+        GalboxLibrary.ExeCandidate chosen = scan.candidates.get(0);
         String title = scan.suggestedTitle == null || scan.suggestedTitle.isEmpty() ? "game" : scan.suggestedTitle;
-
-        new AlertDialog.Builder(requireContext())
-            .setTitle(getString(R.string.galbox_pick_exe_title, title))
-            .setSingleChoiceItems(labels, 0, (dialog, which) -> selected[0] = which)
-            .setPositiveButton(R.string.galbox_import_start, (dialog, which) -> {
-                GalboxLibrary.ExeCandidate chosen = candidates.get(selected[0]);
-                ensureContainerThenImport(scan, treeUri, title, chosen.relativePath);
-            })
-            .setNegativeButton(R.string.galbox_cancel, null)
-            .show();
+        AppUtils.showToast(requireContext(), getString(R.string.galbox_auto_exe, chosen.relativePath));
+        ensureContainerThenImport(scan, treeUri, title, chosen.relativePath);
     }
 
     private void ensureContainerThenImport(GalboxImporter.Scan scan, Uri treeUri, String title, String exeRel) {

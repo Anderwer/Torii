@@ -621,4 +621,5 @@
     <string name="galbox_creating_container">Preparing runtime...</string>
     <string name="galbox_container_failed">Failed to create runtime</string>
     <string name="galbox_container_name">Games</string>
+    <string name="galbox_auto_exe">Auto-selected %1$s - change it via Launch file in the card menu</string>
 </resources>

@@ -12,6 +12,16 @@ android {
         versionName "0.1.0"
     }
 
+
+    signingConfigs {
+        release {
+            storeFile file("../galbox-release.jks")
+            storePassword "galbox2026"
+            keyAlias "galbox"
+            keyPassword "galbox2026"
+        }
+    }
+
     buildTypes {
         debug {
             minifyEnabled true
@@ -23,6 +33,7 @@ android {
         }
 
         release {
+            signingConfig signingConfigs.release
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
 
