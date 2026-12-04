@@ -203,7 +203,10 @@ public final class GalboxImporter {
             }
             else {
                 if (counter.stopped(rel)) return false;
-                if (!FileUtils.copy(file, target)) return false;
+                // 权限必须跟 ContainerManager.duplicateContainer 保持一致（0771）：
+                // 从 SAF/外部路径复制过来的文件默认是 0600，Wine 里部分程序
+                // （例如自带自解压 loader 的启动器）会因不可执行而直接退出。
+                if (!FileUtils.copy(file, target, f -> FileUtils.chmod(f, 0771))) return false;
                 counter.add(rel, file.length());
             }
         }
@@ -230,6 +233,7 @@ public final class GalboxImporter {
             else {
                 if (counter.stopped(rel)) return false;
                 if (!streamCopy(context, file.getUri(), target)) return false;
+                FileUtils.chmod(target, 0771);
                 counter.add(rel, file.length());
             }
         }

@@ -28,6 +28,14 @@ public abstract class ProcessHelper {
     public enum PState {RUNNING, SLEEPING, WAITING, ZOMBIE, STOPPED, DEAD, OTHER}
     private static final ArrayList<Callback<String>> debugCallbacks = new ArrayList<>();
 
+    /**
+     * 打开后把 wine 的 stdout/stderr 追加写入 {@code /sdcard/galbox_wine.log}。
+     *
+     * <p>排查游戏启动失败时用：设置页开启「启用 Wine 调试」即会打开。
+     * 平时保持关闭，避免持续写盘。
+     */
+    public static volatile boolean logToFile = false;
+
     public static class PStat {
         public int pid = 0;
         public String name = "";
@@ -71,7 +79,9 @@ public abstract class ProcessHelper {
         int pid = -1;
         try {
             ProcessBuilder processBuilder = (new ProcessBuilder(splitCommand(command))).directory(workingDir);
-            processBuilder.redirectErrorStream(true);
+            boolean captureOutput = !debugCallbacks.isEmpty() || logToFile;
+            if (captureOutput) processBuilder.redirectErrorStream(true);
+            else processBuilder.redirectOutput(new File("/dev/null")).redirectErrorStream(true);
 
             Map<String, String> environment = processBuilder.environment();
             for (String name : envVars) environment.put(name, envVars.get(name));
@@ -82,8 +92,7 @@ public abstract class ProcessHelper {
             pid = pidField.getInt(process);
             pidField.setAccessible(false);
 
-            // Galbox 诊断：始终把 wine 的输出落到 /sdcard/galbox_wine.log
-            createDebugThread(process.getInputStream());
+            if (captureOutput) createDebugThread(process.getInputStream());
 
             if (terminationCallback != null) createWaitForThread(process, terminationCallback);
         }
@@ -94,11 +103,13 @@ public abstract class ProcessHelper {
     private static void createDebugThread(final InputStream inputStream) {
         Executors.newSingleThreadExecutor().execute(() -> {
             java.io.Writer writer = null;
-            try {
-                File logFile = new File(android.os.Environment.getExternalStorageDirectory(), "galbox_wine.log");
-                writer = new java.io.FileWriter(logFile, true);
+            if (logToFile) {
+                try {
+                    File logFile = new File(android.os.Environment.getExternalStorageDirectory(), "galbox_wine.log");
+                    writer = new java.io.FileWriter(logFile, true);
+                }
+                catch (Throwable ignored) {}
             }
-            catch (Throwable ignored) {}
 
             try (BufferedReader reader = new BufferedReader(new InputStreamReader(inputStream))) {
                 String line;
