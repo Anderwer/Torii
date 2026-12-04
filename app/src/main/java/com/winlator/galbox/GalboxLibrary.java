@@ -111,6 +111,12 @@ public final class GalboxLibrary {
         Collections.sort(out, new Comparator<ExeCandidate>() {
             @Override
             public int compare(ExeCandidate a, ExeCandidate b) {
+                // 0) startup.exe：大量日系 Galgame 的标准启动器，优先于一切。
+                //    这类游戏的主程序（如 tenmao.exe）直接跑会走 DRM 校验并退出，
+                //    必须由 startup.exe 拉起才正常，所以这条规则很关键。
+                boolean sa = isStartupLauncher(a);
+                boolean sb = isStartupLauncher(b);
+                if (sa != sb) return sa ? -1 : 1;
                 // 1) 名字与游戏名相关的优先
                 boolean ma = !hint.isEmpty() && normalize(a.baseName).contains(hint);
                 boolean mb = !hint.isEmpty() && normalize(b.baseName).contains(hint);
@@ -123,6 +129,12 @@ public final class GalboxLibrary {
             }
         });
         return out;
+    }
+
+    /** 是否是 Galgame 惯用的 startup 启动器。 */
+    private static boolean isStartupLauncher(ExeCandidate c) {
+        String base = stripExtension(c.baseName).toLowerCase(Locale.ROOT);
+        return base.equals("startup") || base.equals("start") || base.equals("launch");
     }
 
     private static void collectExe(File dir, String prefix, List<ExeCandidate> out, int depth, int maxDepth) {

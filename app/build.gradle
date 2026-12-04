@@ -1,4 +1,6 @@
 apply plugin: 'com.android.application'
+apply plugin: 'org.jetbrains.kotlin.android'
+apply plugin: 'org.jetbrains.kotlin.plugin.compose'
 
 android {
     namespace 'com.winlator'
@@ -41,6 +43,16 @@ android {
                 abiFilters 'arm64-v8a'
             }
         }
+    }
+
+    buildFeatures {
+        compose true
+    }
+
+    kotlinOptions {
+        // 必须和 compileDebugJavaWithJavac 的 1.8 对齐，否则 Kotlin 编译任务会报
+        // "Inconsistent JVM-target compatibility"
+        jvmTarget = '1.8'
     }
 
     lintOptions {
@@ -93,4 +105,17 @@ dependencies {
     implementation 'org.tukaani:xz:1.12'
     implementation 'org.apache.commons:commons-compress:1.28.0'
     implementation 'androidx.lifecycle:lifecycle-process:2.5.1'
+
+    // ---- Compose / Kotlin（Galbox 前端）----
+    implementation platform('androidx.compose:compose-bom:2024.10.00')
+    implementation 'androidx.compose.ui:ui'
+    implementation 'androidx.compose.ui:ui-graphics'
+    implementation 'androidx.compose.ui:ui-tooling-preview'
+    implementation 'androidx.compose.foundation:foundation'
+    implementation 'androidx.compose.material3:material3'
+    implementation 'androidx.compose.material:material-icons-extended'
+    implementation 'androidx.activity:activity-compose:1.9.3'
+    implementation 'androidx.lifecycle:lifecycle-runtime-compose:2.8.6'
+    implementation 'androidx.lifecycle:lifecycle-viewmodel-compose:2.8.6'
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1'
 }
