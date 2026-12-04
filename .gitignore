@@ -19,3 +19,6 @@ local.properties
 /app-release-*.apk
 /WinlatorCN-logcat.txt
 /grab-logcat.sh
+
+*.hprof
+*.log

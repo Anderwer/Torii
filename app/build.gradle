@@ -5,11 +5,11 @@ android {
     compileSdk 35
 
     defaultConfig {
-        applicationId 'com.winlator'
+        applicationId 'com.galbox'
         minSdkVersion 26
         targetSdkVersion 28
         versionCode 33
-        versionName "11.2.cn.04"
+        versionName "0.1.0"
     }
 
     buildTypes {

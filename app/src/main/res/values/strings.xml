@@ -1,6 +1,6 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Winlator CN</string>
+    <string name="app_name">Galbox</string>
     <string name="run">Run</string>
     <string name="edit">Edit</string>
     <string name="remove">Remove</string>
@@ -587,4 +587,38 @@
     <string name="external_launch_dir_not_found">Directory not found: %s</string>
     <string name="external_launch_no_free_drive">No free drive letter available</string>
     <string name="external_launch_mount_conflict">Only one extra directory can be mounted per launch, or the requested drive letter conflicts</string>
+
+    <!-- Galbox 游戏库 -->
+    <string name="galbox_library">Library</string>
+    <string name="galbox_import">+ Import</string>
+    <string name="galbox_empty_title">No games yet</string>
+    <string name="galbox_empty_hint">Copy a PC game folder to your phone,\nthen tap the button below.\nGames go into the built-in C: drive.</string>
+    <string name="galbox_cancel">Cancel</string>
+    <string name="galbox_ok">OK</string>
+    <string name="galbox_more">More</string>
+    <string name="galbox_cancelling">Cancelling...</string>
+    <string name="galbox_scanning">Scanning folder...</string>
+    <string name="galbox_importing">Importing %1$s...</string>
+    <string name="galbox_exporting">Exporting %1$s...</string>
+    <string name="galbox_import_done">Imported %1$s</string>
+    <string name="galbox_import_failed">Import failed</string>
+    <string name="galbox_export_done">Exported %1$s</string>
+    <string name="galbox_export_failed">Export failed</string>
+    <string name="galbox_cancelled">Cancelled</string>
+    <string name="galbox_busy">Another task is still running</string>
+    <string name="galbox_no_file_picker">No file picker available</string>
+    <string name="galbox_no_exe">No runnable .exe found in this folder</string>
+    <string name="galbox_pick_exe_title">Choose executable - %1$s</string>
+    <string name="galbox_import_start">Import</string>
+    <string name="galbox_launch_exe">Launch file</string>
+    <string name="galbox_launch_exe_done">Launch file updated</string>
+    <string name="galbox_export">Export to...</string>
+    <string name="galbox_rename">Rename</string>
+    <string name="galbox_rename_failed">Rename failed (name in use?)</string>
+    <string name="galbox_remove">Remove from library</string>
+    <string name="galbox_remove_files">Also delete files from C: drive</string>
+    <string name="galbox_game_missing">Game folder missing</string>
+    <string name="galbox_creating_container">Preparing runtime...</string>
+    <string name="galbox_container_failed">Failed to create runtime</string>
+    <string name="galbox_container_name">Games</string>
 </resources>

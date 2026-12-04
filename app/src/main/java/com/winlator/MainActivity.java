@@ -73,13 +73,19 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
             navigationView.setCheckedItem(R.id.menu_item_input_controls);
         }
         else {
-            boolean showShortcutsFirst = preferences.getBoolean("show_shortcuts_first", false);
             int selectedMenuItemId = intent.getIntExtra("selected_menu_item_id", 0);
-            int menuItemId = selectedMenuItemId > 0 ? selectedMenuItemId : (showShortcutsFirst ? R.id.menu_item_shortcuts : R.id.menu_item_containers);
 
             actionBar.setHomeAsUpIndicator(R.drawable.icon_action_bar_menu);
-            onNavigationItemSelected(navigationView.getMenu().findItem(menuItemId));
-            navigationView.setCheckedItem(menuItemId);
+            if (selectedMenuItemId > 0) {
+                onNavigationItemSelected(navigationView.getMenu().findItem(selectedMenuItemId));
+                navigationView.setCheckedItem(selectedMenuItemId);
+            }
+            else {
+                // Galbox：启动后直接进入游戏库，而不是容器列表
+                showFragment(new com.winlator.galbox.GalboxHomeFragment());
+                navigationView.setCheckedItem(R.id.menu_item_library);
+                actionBar.setTitle("");
+            }
             if (!requestAppPermissions()) RootFSInstaller.installIfNeeded(this);
 
             int containerId = intent.getIntExtra("container_id", 0);
@@ -142,6 +148,10 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
             else if (currentFragment instanceof ContainersFragment) {
                 finish();
             }
+            else if (currentFragment instanceof com.winlator.galbox.GalboxHomeFragment) {
+                finish();
+                return;
+            }
         }
 
         showFragment(new ContainersFragment());
@@ -194,6 +204,9 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
         }
 
         switch (item.getItemId()) {
+            case R.id.menu_item_library:
+                showFragment(new com.winlator.galbox.GalboxHomeFragment());
+                break;
             case R.id.menu_item_shortcuts:
                 preferences.edit().putBoolean("show_shortcuts_first", true).apply();
                 showFragment(new ShortcutsFragment());
