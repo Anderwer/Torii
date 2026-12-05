@@ -148,13 +148,22 @@ Tyranor 的 `GameScreen.kt`（3236 行）绑死了它自己的 Room 数据库与
 ## 6. 构建与验证命令
 
 ```powershell
-$env:JAVA_HOME="E:\_gb_sdk\jdk17"
 cd "D:\Github Repositories\Torii"
-.\gradlew.bat :app:assembleDebug --no-daemon
+.\build.ps1                                   # = :app:assembleDebug
+.\build.ps1 :app:assembleRelease
 ```
 
-项目放在 `D:\Github Repositories\Torii`（路径带空格没问题，CMake 与 NDK 都实测通过）。
-早期为了绕开中文路径用过 `E:\_gb_src` junction，已废弃删除。
+**所有构建依赖都在项目内的 `.toolchain/`，不写 C 盘、不写别的盘**：
+
+| 目录 | 内容 | 大小 |
+|---|---|---|
+| `.toolchain/sdk` | JDK 17 / platforms 36·37 / build-tools / NDK 24 / CMake | 3.1 GB |
+| `.toolchain/gradle-home` | `GRADLE_USER_HOME`（依赖缓存、wrapper 分发） | 6.3 GB |
+| `.toolchain/temp` | `TMP` / `TEMP` | 按需 |
+
+`build.ps1` 设好 `JAVA_HOME` / `ANDROID_SDK_ROOT` / `GRADLE_USER_HOME` / `TMP` 再调 gradlew；
+`gradle.properties` 里的 `org.gradle.java.home` 让别的入口（IDEA 等）也用项目自带 JDK。
+`.toolchain/` 已在 `.gitignore` 里，不进版本库。
 
 ## 7. 验收标准（P6 结束时）
 
