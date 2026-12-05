@@ -27,3 +27,5 @@ keystore.properties
 *.jks
 *.apk
 *.aab
+# 项目自带的 JDK / SDK / Gradle 缓存（3.6GB，绝不入库）
+.toolchain/
