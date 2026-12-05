@@ -148,12 +148,13 @@ Tyranor 的 `GameScreen.kt`（3236 行）绑死了它自己的 Room 数据库与
 ## 6. 构建与验证命令
 
 ```powershell
-$env:JAVA_HOME="E:\_gb_sdk\jdk-17.0.13+11"
-cd E:\_gb_src
+$env:JAVA_HOME="E:\_gb_sdk\jdk17"
+cd "D:\Github Repositories\Torii"
 .\gradlew.bat :app:assembleDebug --no-daemon
 ```
 
-`E:\_gb_src` 是指向 `E:\Gal模拟\work\galbox\galbox` 的 ASCII junction（NDK / CMake 吃不了中文路径）。
+项目放在 `D:\Github Repositories\Torii`（路径带空格没问题，CMake 与 NDK 都实测通过）。
+早期为了绕开中文路径用过 `E:\_gb_src` junction，已废弃删除。
 
 ## 7. 验收标准（P6 结束时）
 
