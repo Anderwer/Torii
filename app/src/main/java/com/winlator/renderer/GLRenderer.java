@@ -97,7 +97,9 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
         GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA);
         GLES20.glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
 
-        EGL14.eglSwapInterval(EGL14.eglGetCurrentDisplay(), 0);
+        // 每帧与 vsync 对齐：原来传 0（不限帧），X 窗口在 DXVK 换页的瞬间被合成，
+        // 会抓到刚清空、画面内容还没写上的那一帧 —— 表现就是游戏时不时整屏黑一下。
+        EGL14.eglSwapInterval(EGL14.eglGetCurrentDisplay(), 1);
     }
 
     @Override

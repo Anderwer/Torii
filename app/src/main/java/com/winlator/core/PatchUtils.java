@@ -57,6 +57,9 @@ public final class PatchUtils {
     /** 别名(全 'a' 填充)；null 表示替换未启用 */
     private static volatile String aliasName = null;
 
+    /** true = 顶层软链模式（包名 24 字符，锚点直接换成 /data/user/0/&lt;pkg&gt;） */
+    private static volatile boolean rootLevelMode = false;
+
     /** rootfs 绝对路径前缀(含结尾 '/')；/data/user/0 与 /data/data 两种等价写法都接受 */
     private static volatile String[] rootfsPrefixes = null;
 
@@ -122,21 +125,54 @@ public final class PatchUtils {
 
         // 等长约束: hostPrefix + "/" + alias == ROOTFS_DIR (36 字符)
         int aliasLen = ROOTFS_DIR.length() - hostPrefix.length() - 1;
-        if (aliasLen < 1) {
-            Log.w(TAG, "包名过长("+currentPackage.length()+" 字符)，无法等长替换宿主路径，改包共存不可用");
+        if (aliasLen >= 1) {
+            StringBuilder sb = new StringBuilder(aliasLen);
+            for (int i = 0; i < aliasLen; i++) sb.append('a');
+
+            rootfsPrefixes = hostPrefix.equals(dataPath)
+                ? new String[]{dataPath + "/" + ROOTFS_SUBPATH}
+                : new String[]{dataPath + "/" + ROOTFS_SUBPATH, hostPrefix + "/" + ROOTFS_SUBPATH};
+            aliasName = sb.toString();
+            anchorBytes = ROOTFS_DIR.getBytes(StandardCharsets.ISO_8859_1);
+            replaceBytes = (hostPrefix + "/" + aliasName).getBytes(StandardCharsets.ISO_8859_1);
+            Log.i(TAG, "宿主路径替换已启用: "+ROOTFS_DIR+" -> "+hostPrefix+"/"+aliasName);
             return;
         }
 
-        StringBuilder sb = new StringBuilder(aliasLen);
-        for (int i = 0; i < aliasLen; i++) sb.append('a');
+        // 别名装不下时还有一条路：/data/data/<pkg> 本身（或加一个尾斜杠）正好等于锚点长度。
+        // 这时把锚点换成 data 根路径，rootfs 的每个顶层目录在 data 根建同名软链即可解析。
+        // 给 io.github.anderwer.torii（24 字符 → 11+24+1 = 36）这种包名兜底：否则 box64 的
+        // PT_INTERP 会永远指向 /data/data/com.winlator/...，装过原版 Winlator 时 exec 直接 EACCES。
+        String dataRoot = DATA_DIR_PREFIX + currentPackage;
+        String replace = null;
+        if (dataRoot.length() == ROOTFS_DIR.length()) replace = dataRoot;
+        else if (dataRoot.length() + 1 == ROOTFS_DIR.length()) replace = dataRoot + "/";
 
-        rootfsPrefixes = hostPrefix.equals(dataPath)
-            ? new String[]{dataPath + "/" + ROOTFS_SUBPATH}
-            : new String[]{dataPath + "/" + ROOTFS_SUBPATH, hostPrefix + "/" + ROOTFS_SUBPATH};
-        aliasName = sb.toString();
-        anchorBytes = ROOTFS_DIR.getBytes(StandardCharsets.ISO_8859_1);
-        replaceBytes = (hostPrefix + "/" + aliasName).getBytes(StandardCharsets.ISO_8859_1);
-        Log.i(TAG, "宿主路径替换已启用: "+ROOTFS_DIR+" -> "+hostPrefix+"/"+aliasName);
+        if (replace != null) {
+            rootLevelMode = true;
+            rootfsPrefixes = new String[]{dataPath + "/" + ROOTFS_SUBPATH};
+            anchorBytes = ROOTFS_DIR.getBytes(StandardCharsets.ISO_8859_1);
+            replaceBytes = replace.getBytes(StandardCharsets.ISO_8859_1);
+            Log.i(TAG, "宿主路径替换已启用(顶层软链模式): "+ROOTFS_DIR+" -> "+replace);
+            return;
+        }
+
+        Log.w(TAG, "包名过长("+currentPackage.length()+" 字符)，无法等长替换宿主路径，改包共存不可用");
+    }
+
+    /** 顶层软链模式：rootfs 的每个顶层目录在 data 根建同名软链，使 /data/user/0/&lt;pkg&gt;/lib/... 解析回 rootfs。 */
+    private static void ensureRootLevelLinks(File dataDir) {
+        File rootfsDir = new File(dataDir, "files/rootfs");
+        String[] names = rootfsDir.list();
+        if (names == null) return;
+
+        for (String name : names) {
+            File target = new File(rootfsDir, name);
+            File link = new File(dataDir, name);
+            if (link.exists() || FileUtils.isSymlink(link)) continue;
+            FileUtils.symlink(target.getAbsolutePath(), link.getAbsolutePath());
+            if (!FileUtils.isSymlink(link)) Log.w(TAG, "顶层软链创建失败: "+link.getAbsolutePath());
+        }
     }
 
     /**
@@ -145,8 +181,13 @@ public final class PatchUtils {
      * 且吞掉异常，万一建失败会把原本正常的软链删没。
      */
     public static void ensureAliasSymlink(File dataDir) {
+        if (dataDir == null) return;
+        if (rootLevelMode) {
+            ensureRootLevelLinks(dataDir);
+            return;
+        }
         String alias = aliasName;
-        if (alias == null || dataDir == null) return;
+        if (alias == null) return;
 
         File rootfsDir = new File(dataDir, "files/rootfs");
         File linkFile = new File(dataDir, alias);
@@ -213,6 +254,54 @@ public final class PatchUtils {
             sb.append(seg);
         }
         return sb.toString();
+    }
+
+    /**
+     * 已铺好的 rootfs 不会因为替换规则变化而重新解压，所以需要事后补一遍。
+     *
+     * <p>只遍历目录、判据纯字符串（{@link #needPatch}），命中的文件才读入内存改写。
+     * 跑完在 rootfs 里留一个标记文件，之后启动直接跳过。
+     *
+     * @return 本次实际改写的文件数
+     */
+    public static int repairRootfs(File rootDir) {
+        if (rootfsPrefixes == null || rootDir == null || !rootDir.isDirectory()) return 0;
+
+        File marker = new File(rootDir, ".torii-path-patch");
+        String expect = rootLevelMode ? "root-level" : ("alias-" + aliasName);
+        try {
+            if (marker.isFile() && expect.equals(FileUtils.readString(marker).trim())) return 0;
+        }
+        catch (Throwable ignored) {}
+
+        int patched = 0;
+        int visited = 0;
+        java.util.ArrayList<File> stack = new java.util.ArrayList<>();
+        stack.add(rootDir);
+        while (!stack.isEmpty()) {
+            File dir = stack.remove(stack.size() - 1);
+            File[] children = dir.listFiles();
+            if (children == null) continue;
+            for (File child : children) {
+                // 不能跟软链：rootfs 里有大量相对软链（wine 的 lib 目录），跟进去会绕圈跑不完。
+                if (FileUtils.isSymlink(child)) continue;
+                if (++visited > 60000) break;
+                if (child.isDirectory()) {
+                    stack.add(child);
+                    continue;
+                }
+                if (!needPatch(child)) continue;
+                apply(child);
+                patched++;
+            }
+        }
+
+        try {
+            FileUtils.writeString(marker, expect);
+        }
+        catch (Throwable ignored) {}
+        Log.i(TAG, "rootfs 路径替换补齐完成，本次处理 "+patched+" 个文件（"+expect+"）");
+        return patched;
     }
 
     /**

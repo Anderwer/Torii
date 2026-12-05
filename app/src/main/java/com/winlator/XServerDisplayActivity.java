@@ -57,6 +57,7 @@ import com.winlator.core.LocaleHelper;
 import com.winlator.core.PreloaderDialog;
 import com.winlator.core.ProcessHelper;
 import com.winlator.core.ScreenSize;
+import com.winlator.core.ContainerWatchdog;
 import com.winlator.core.StringUtils;
 import com.winlator.core.TarCompressorUtils;
 import com.winlator.core.Win32AppWorkarounds;
@@ -108,9 +109,17 @@ import java.util.Iterator;
 import java.util.concurrent.Executors;
 
 public class XServerDisplayActivity extends AppCompatActivity implements NavigationView.OnNavigationItemSelectedListener {
+    /**
+     * rootfs 补丁包（rootfs_patches.tzst / pulseaudio.tzst / 注册表调整）的版本号。
+     * 只有补丁内容真的变了才递增；与 APK 版本号解耦，避免每次升级都重解压一遍。
+     */
+    private static final String PATCH_VERSION = "1";
+
     private XServerView xServerView;
     private InputControlsView inputControlsView;
     private TouchpadView touchpadView;
+    private ContainerWatchdog containerWatchdog;
+    private volatile boolean sessionVisible = false;
     private XEnvironment environment;
     private DrawerLayout drawerLayout;
     private Container container;
@@ -263,7 +272,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             this.graphicsDriver = GraphicsDrivers.parseIdentifiers(graphicsDriver);
             this.graphicsDriverConfig = GraphicsDrivers.parseConfigs(graphicsDriver, graphicsDriverConfig);
             this.dxwrapper = DXWrappers.parseIdentifier(dxwrapper);
-            this.dxwrapperConfig = DXWrappers.parseConfigs(dxwrapper, dxwrapperConfig);
+            this.dxwrapperConfig = DXWrappers.parseConfigs(this.dxwrapper, dxwrapperConfig);
         }
 
         preloaderDialog.show(R.string.starting_up);
@@ -304,12 +313,41 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         setupUI();
 
         Executors.newSingleThreadExecutor().execute(() -> {
-            if (!isGenerateWineprefix()) {
-                setupWineSystemFiles();
-                extractGraphicsDriverFiles();
-                changeWineAudioDriver();
+            try {
+                if (!isGenerateWineprefix()) {
+                    startupStage(preloaderDialog, "正在准备 Wine 系统文件…");
+                    setupWineSystemFiles();
+                    startupStage(preloaderDialog, "正在解压图形驱动…");
+                    extractGraphicsDriverFiles();
+                    startupStage(preloaderDialog, "正在配置音频驱动…");
+                    changeWineAudioDriver();
+                }
+                startupStage(preloaderDialog, "正在启动容器…");
+                setupXEnvironment();
             }
-            setupXEnvironment();
+            catch (Throwable t) {
+                // 后台线程里的异常以前会被吞掉，界面永远停在「正在启动容器」；现在直接报出来。
+                onStartupFailure(preloaderDialog, t);
+            }
+        });
+    }
+
+    /** 加载遮罩上的文字跟着阶段走：卡住时一眼能看出停在哪一步。 */
+    private void startupStage(final PreloaderDialog dialog, final String text) {
+        runOnUiThread(() -> {
+            if (dialog != null && dialog.isShowing()) dialog.setText(text);
+        });
+    }
+
+    private void onStartupFailure(final PreloaderDialog dialog, final Throwable t) {
+        runOnUiThread(() -> {
+            if (dialog != null) dialog.close();
+            new androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle("容器启动失败")
+                .setMessage(String.valueOf(t))
+                .setCancelable(false)
+                .setPositiveButton("退出", (d, w) -> exit())
+                .show();
         });
     }
 
@@ -374,10 +412,16 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     @Override
     public void onResume() {
         super.onResume();
+        sessionVisible = true;
         if (environment != null) {
             xServerView.onResume();
             environment.onResume();
+            // 回到前台立刻要一帧：渲染管线是 RENDERMODE_WHEN_DIRTY，没有 damage 就不会重绘，
+            // 上一次停在屏幕上的那帧会让「进程其实已经活了」的容器看起来像还卡着。
+            xServerView.requestRender();
         }
+        // 设置里改了触控方式，回到游戏时立刻生效
+        applyTouchMode();
         if (inputControlsView != null) {
             inputControlsView.setOverlayOpacity(preferences.getFloat("overlay_opacity", InputControlsView.DEFAULT_OVERLAY_OPACITY));
             inputControlsView.invalidate();
@@ -389,6 +433,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     public void onPause() {
         ForegroundService.onPauseSession(this);
         super.onPause();
+        sessionVisible = isInPictureInPictureMode() || isInMultiWindowMode();
         if (environment != null && !isInPictureInPictureMode() && !isInMultiWindowMode()) {
             environment.onPause();
             xServerView.onPause();
@@ -398,11 +443,16 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     @Override
     public void onPictureInPictureModeChanged(boolean isInPictureInPictureMode, Configuration newConfig) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig);
+        sessionVisible = isInPictureInPictureMode();
         ForegroundService.setPipMode(isInPictureInPictureMode);
     }
 
     @Override
     protected void onDestroy() {
+        if (containerWatchdog != null) {
+            containerWatchdog.stop();
+            containerWatchdog = null;
+        }
         winHandler.stop();
         if (environment != null) environment.stopEnvironmentComponents();
         // 兜底：Activity 未经 exit() 而销毁时也要停掉 logcat，避免进程泄漏。
@@ -546,10 +596,26 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         boolean containerDataChanged = false;
 
         boolean wineprefixWasUpdated = WineUtils.isWineprefixWasUpdated(container);
-        if (!container.getExtra("appVersion").equals(appVersion) || !container.getExtra("rfsVersion").equals(rfsVersion) || wineprefixWasUpdated) {
+        boolean rootfsChanged = !container.getExtra("rfsVersion").equals(rfsVersion);
+        boolean patchesApplied = PATCH_VERSION.equals(container.getExtra("patchesVersion"));
+        boolean appVersionChanged = !container.getExtra("appVersion").equals(appVersion);
+        // 老容器（0.1.x / 0.2.x）没有 patchesVersion 记录，但 appVersion 有值说明补丁至少跑过一次，
+        // 直接认账。以前只要有任何一个 APK 版本号变化就重解压几百 MB 的 rootfs_patches，
+        // 表现就是「一直停在正在启动容器」——这正是要避免的。
+        boolean legacyPatchesApplied = !patchesApplied && !container.getExtra("appVersion").isEmpty();
+
+        if (!patchesApplied && !legacyPatchesApplied || rootfsChanged || wineprefixWasUpdated) {
             applyGeneralPatches(container);
-            container.putExtra("appVersion", appVersion);
+            container.putExtra("patchesVersion", PATCH_VERSION);
             container.putExtra("rfsVersion", rfsVersion);
+            containerDataChanged = true;
+        }
+        else if (!patchesApplied) {
+            container.putExtra("patchesVersion", PATCH_VERSION);
+            containerDataChanged = true;
+        }
+        if (appVersionChanged) {
+            container.putExtra("appVersion", appVersion);
             containerDataChanged = true;
         }
 
@@ -685,9 +751,23 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         wincomponents = null;
     }
 
+    /**
+     * 触控方式。默认「直接触控」：手指落在哪，容器里的指针就在哪（绝对坐标）。
+     * 关掉就回到触控板语义（相对位移 + 灵敏度），由输入配置档决定。
+     */
+    private void applyTouchMode() {
+        if (touchpadView == null || preferences == null) return;
+        if (preferences.getBoolean("absolute_touch", true)) {
+            touchpadView.setTouchpadMode(TouchpadView.TOUCHPAD_MODE_V4);
+            touchpadView.setMoveCursorToTouchpoint(true);
+        }
+    }
+
     private void setupUI() {
         FrameLayout rootView = findViewById(R.id.FLXServerDisplay);
         xServerView = new XServerView(this, xServer);
+        containerWatchdog = new ContainerWatchdog(() -> sessionVisible);
+        containerWatchdog.start();
         final GLRenderer renderer = xServerView.getRenderer();
         renderer.setCursorVisible(false);
         renderer.setCursorColor(preferences.getInt("cursor_color", 0xffffff));
@@ -702,6 +782,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         capturePointerOnExternalMouse = preferences.getBoolean("capture_pointer_on_external_mouse", false);
         touchpadView = new TouchpadView(this, xServer, capturePointerOnExternalMouse);
         touchpadView.setSensitivity(globalCursorSpeed);
+        applyTouchMode();
         touchpadView.setFourFingersTapCallback(() -> {
             if (!drawerLayout.isDrawerOpen(GravityCompat.START)) drawerLayout.openDrawer(GravityCompat.START);
         });
@@ -820,8 +901,15 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         inputControlsView.setProfile(profile);
 
         touchpadView.setSensitivity(profile.getCursorSpeed() * globalCursorSpeed);
-        touchpadView.setTouchpadMode(profile.getTouchpadMode());
-        touchpadView.setMoveCursorToTouchpoint(profile.isMoveCursorToTouchpoint());
+        if (preferences.getBoolean("absolute_touch", true)) {
+            // 直接触控优先于输入配置档里的触控板模式：手指点哪就是哪。
+            touchpadView.setTouchpadMode(TouchpadView.TOUCHPAD_MODE_V4);
+            touchpadView.setMoveCursorToTouchpoint(true);
+        }
+        else {
+            touchpadView.setTouchpadMode(profile.getTouchpadMode());
+            touchpadView.setMoveCursorToTouchpoint(profile.isMoveCursorToTouchpoint());
+        }
         touchpadView.setTwoFingersDrag(profile.isTwoFingersDrag());
         touchpadView.setTwoFingersRightClick(profile.isTwoFingersRightClick());
         touchpadView.setLongPressRightClick(profile.isLongPressRightClick());
@@ -854,7 +942,9 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
     private void updateCursorVisibility() {
         ControlsProfile profile = inputControlsView.getProfile();
-        xServerView.getRenderer().setCursorVisible(profile == null || profile.isCursorVisible());
+        // 直接触控模式（手指就是指针）不画鼠标箭头：再画一个箭头只会挡视线。
+        boolean absoluteTouch = preferences.getBoolean("absolute_touch", true);
+        xServerView.getRenderer().setCursorVisible(!absoluteTouch && (profile == null || profile.isCursorVisible()));
     }
 
     private void extractGraphicsDriverFiles() {

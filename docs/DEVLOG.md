@@ -370,3 +370,170 @@ MuMu：长按 demo1 → 搜索封面 → VNDB → 搜 `Summer Pockets` → 结�
 - `compileSdk 37` 的 SDK 包在不同渠道叫 `platforms;android-37` 或 `android-37.0`，workflow 里两种都试
 - runner 只有 16GB 内存，`gradle.properties` 里的 `-Xmx8g` 刚好够打包 89MB 的 `rootfs.tzst`
 - 仓库带约 420MB 资源（rootfs / wincomponents / dxwrapper 等 tzst），clone 与上传都慢，属预期
+
+## 15. 2026-12-05：跑久了整块卡死 —— 把「停住之后拉不回来」这条路从代码里删掉
+
+现象：连续玩约 3 小时，容器整块卡死，点哪儿都没反应；GalGame 进度只在内存里、没有自动存档，全丢。
+
+排查结论：
+
+1. **「切到后台暂停容器」默认是开的**（`pause_on_background` 默认 `true`）。任何一次 `onPause`
+   —— 锁屏、来电、通知全屏、分屏、切应用 —— 都会给所有 wine 进程发 `SIGSTOP`。
+2. **恢复逻辑有两处会永久失效**：
+   - `ProcessHelper.getChildProcesses()` 的 `catch` 写在整个 `for` 循环外面，**任意一条 /proc 读失败
+     就 `return Collections.emptyList()`**。wine 里进程每秒都在生灭，这个概率不低；一旦命中，
+     `onResume` 拿到的就是空列表，一个进程都没恢复。
+   - 恢复只发「状态被识别成 STOPPED」的进程，状态映射只认大写 `T`；`t`、正在 `D` 态切换的进程全部漏掉。
+   - `pstat.name` 对 comm 做了 `substring(2)`，名字本身错位，guest 判定不可靠。
+3. 结果是：整个容器停在 `SIGSTOP` 上，画面定格在最后一帧，输入全部无效；进程和进度都还在内存里，
+   却永远醒不过来 —— 这就是「卡死、什么都操作不了」。
+
+处理（一律不重启容器，重启等于丢进度）：
+
+- **默认不再暂停**：`pause_on_background` 默认值改为 `false`。进度只在内存里，任何「停住」都是风险。
+- **恢复不看状态**：新增 `core/GuestProcessControl`。扫描逐条容错（单条失败只丢这一条），恢复时对所有
+  guest 进程一律 `SIGCONT`（对运行中的进程是空操作），并把「父进程是 guest」的子进程一并纳入；
+  `onResume` 连发三轮（0 / 800ms / 2500ms）。
+- **前台不允许存在 STOPPED 进程**：新增 `core/ContainerWatchdog`，每秒调和一次 —— 只要界面可见且有
+  guest 进程停着，立刻补 `SIGCONT`。与暂停开关无关，即使暂停被打开，也不可能再停住超过 1 秒。
+- **回到前台立刻要一帧**：`RENDERMODE_WHEN_DIRTY` 下没有 damage 不会重绘，旧的定格帧会让人误判还卡着。
+
+## 16. 2026-12-05：DXVK 版本对齐 —— 闪屏的根因是「显示的版本」和「实际加载的版本」不是同一个
+
+现象：DXVK 配置里选的是 `1.10.3`，游戏跑起来却闪屏。用户的原话：这个选择要和 Winlator 一样、
+版本一样，不然会闪屏。
+
+排查：
+
+1. 上游 11.2.04 的内置 DXVK 只有三版：`1.12.0-sarek` / `2.4.1` / `2.7.1-binsem-gpl`，
+   **没有 1.10.3**。老的 Winlator（v10 基线）默认就是 1.10.3。
+2. `GeneralComponents.extractFile()` 的兜底是静默的：请求的版本既不在内置列表、也没装过时，
+   它直接换成 `defaultVersion`（Turnip 下是 **2.4.1**）解压，界面上却还显示着 `1.10.3`。
+   → 用户以为在跑 1.10.3，实际跑的是 2.4.1；D3D9 的 GalGame 在 Turnip/Adreno 上就是这样闪的。
+3. 顺带发现 `extractFile` 对空版本号的处理是拼成 `dxvk-null.tzst`，同样静默落空。
+
+处理：
+
+- **把 1.10.3 变成内置版本**：从 DXVK 官方 v1.10.3 发行包重新打包 `dxvk-1.10.3.tzst`
+  （`system32/`=x64、`syswow64/`=x32，与上游 2.4.1 包同构），加进 `assets/dxwrapper/`，
+  并写进 `getBuiltinComponentNames(DXVK)`。现在是 `1.10.3 / 1.12.0-sarek / 2.4.1 / 2.7.1-binsem-gpl`。
+- **回退不再静默**：`extractFile` 里请求版本不可用时会 `Log.w` 打出「请求版本 → 实际版本」，
+  logcat 与 `Torii-health.log` 能直接对上。
+- **空版本号直接按默认版本处理**，不再拼出 `dxvk-null.tzst`。
+- **默认容器档案改用 1.10.3**：`GalboxContainerProfile` 的 `PROFILE_VERSION` 从 `1` 升到 `2`，
+  新建容器写 `dxwrapperConfig=version=1.10.3`；`ensure()` 只在容器的 `dxwrapperConfig` 为空时补，
+  用户显式选过版本的不动。
+
+验证：`assembleRelease` 通过，APK 里 `assets/dxwrapper/dxvk-1.10.3.tzst`（7.5MB）在内，
+四个 DXVK 版本都能在下拉框里选到。
+
+## 17. 2026-12-05：GitHub Release + 应用内覆盖更新 + 密钥口令轮换
+
+### 为什么此前「GitHub 上没有 Release」
+
+两个原因叠在一起：仓库一直是 **Private**（私有仓库的 Release 也不能匿名下载，页面上也不显示），
+而且 CI 只跑了 `assembleDebug` / `assembleRelease` 传 artifact，**从来没有建过 Release 对象**。
+所以 Releases 栏一直写着 "No releases published"。
+
+### 现在
+
+- 仓库转 **public**（`PATCH /repos/{owner}/{repo}` 的 `private=false`），About / Topics / Release 都对匿名可见。
+- 打了 tag `v0.2.0`，Release 里挂了 `Torii-0.2.0-release.apk`（230MB，release 签名）。
+- **APK 必须用同一把密钥签名**：CI 构建没有 keystore，会用 debug 签名，那种包不能覆盖本机这个版本
+  （签名不同 → 系统要求先卸载 → 数据全没）。所以 Release 资产只放本地签名的包。
+
+### 应用内更新
+
+`galbox/update/ToriiUpdater.kt` + 设置页「关于 → 应用更新」：
+
+1. `GET /repos/Anderwer/Torii/releases/latest` → 取 `tag_name` 与第一个 `*.apk` 资产；
+2. 版本号按点分段比较，比当前 `versionName` 大才提示「发现新版本 vX（大小）」；
+3. 下载到 `filesDir/update/torii-<ver>.apk`（带百分比）；
+4. `ACTION_VIEW` + `FileProvider` + `application/vnd.android.package-archive` 交给系统安装器。
+   同一把签名 → 系统按「升级」处理，**容器和游戏数据全部保留**。
+5. `targetSdk 28` 下需要 `REQUEST_INSTALL_PACKAGES`；没授权时直接跳
+   `ACTION_MANAGE_UNKNOWN_APP_SOURCES`。
+
+国内网络：`api.github.com` 直连经常不通，所以按「直连 → `gh-proxy.com`」两条路试，
+哪个查通就把同一个前缀复用到 APK 下载上。实测 `ghfast.top`、`ghproxy.net` 对 `api.github.com`
+一律返回 403（它们只代理 github.com / raw），已经从候选里删掉。
+
+首次点「立即更新」时系统还没允许「安装未知应用」：会跳授权页，回来后按钮仍是**「立即更新」**
+（状态是 `NeedPermission`，不会退化成「重新检查」）。
+
+模拟器（MuMu，全局代理指向宿主 10808）实测：`检查更新` → 「发现新版本 0.2.0（220.0 MB）」→
+`立即更新` → 「下载中 1% → 11%」→ 授权页 → 回到「立即更新」。下载与安装 URI 的代码路径一次跑通。
+
+### 顺手删掉「语言」开关
+
+设置页原本有 简体中文 / 日本語 / English 三段 chip，`AppSettingsStore.setLanguage()` 也真的写进了
+SharedPreferences，但 **没有任何一套 `values-ja` / `values-en` 资源**，`values/strings.xml` 本身就是中文，
+所以拨过去界面一个字都不会变 —— 死开关。整个 Section 删掉（以及它关联的 `language` state）。
+`AppSettingsStore` 的语言 API 留着（`AppLocaleController` 还在用，默认就是 zh）。
+
+### 密钥口令轮换（GitGuardian 告警）
+
+`app/build.gradle` 里曾把口令作为默认值写着（`?: "galbox2026"`），仓库转 public 当天被 GitGuardian
+扫到并邮件告警「Keystore Password exposed」。处理：
+
+- `keytool -storepasswd` 轮换密钥库口令（**只换口令，密钥和证书不变**，证书 SHA-256 仍是
+  `db9d5466…`，历史 APK 的签名连续性不受影响）；
+- 口令从 `build.gradle` 里彻底删掉，改读根目录 `keystore.properties`（`.gitignore` 已覆盖）
+  或 `-PTORII_STORE_PASSWORD`；
+- 旧口令只存在于历史提交里，轮换后已不可用于任何操作。
+
+## 18. 2026-12-05：直接触控 —— 点哪就是哪
+
+原来的触摸是「触控板」语义：手指只负责相对位移，指针靠灵敏度 + 加速挪过去。用户要的是
+UU远程那种平板触控 —— **手指落在哪，Windows 指针就在哪**。
+
+做法：新增第 4 种实现 `TouchpadViewV4`（绝对坐标），`TOUCHPAD_MODE_V4 = 3`，
+默认启用（`absolute_touch=true`），设置 → 操作 → 触控方式可以切回触控板。
+
+| 操作 | 行为 |
+|---|---|
+| 按下 | 指针立刻跳到触点（先 `injectPointerMove` 再判定，不会点错位置） |
+| 轻点 | 原地补一次左键按下/抬起 |
+| 拖动 | 位移 > 10px 就按住左键跟手移动，松手抬起（滑块、拖拽都成立） |
+| 按住 500ms 不动 | 右键 |
+| 双指上下滑 | 滚轮（每 40px 一格） |
+| 双指轻点 | 右键 |
+| 四指轻点 | 打开侧边抽屉 |
+
+坐标换算走和渲染同一套 `ViewTransformation`：有黑边（非全屏）时先减 `viewOffset` 再按
+`1/aspect` 缩放；全屏时按 `inner/outer` 缩放。换算完再 clamp 到 `screenInfo` 内，
+所以不会出现「点上面、下面亮」。
+
+`TouchpadView` 这个门面同步加了 V4 分支（`createImpl` / `applySettings` / `onExternalMouseEvent` /
+`onCapturedPointer` / `computeDeltaPoint` / `mouseMove` / `swapMouseButtons`），V1–V3 一行没动。
+
+`XServerDisplayActivity.applyTouchMode()` 在两处调用：`setupUI` 创建 touchpad 时、以及 `onResume`。
+打开 `absolute_touch` 时它会覆盖输入配置档里的触控板模式；关掉则完全回到配置档的行为。
+
+## 19. 2026-12-05：启动卡在「正在启动容器」——无声死亡 + 每次升级重解压补丁
+
+现象：真机上点开游戏，遮罩一直停在「正在启动容器」，不报错也不进桌面。
+
+两个独立成因，都在启动路径上：
+
+1. **后台线程无声死亡**。`onCreate` 里 `Executors.newSingleThreadExecutor().execute(...)` 跑
+   `setupWineSystemFiles / extractGraphicsDriverFiles / changeWineAudioDriver / setupXEnvironment`，
+   里面任何异常都只会让那条线程死掉 —— 遮罩的关闭写在 `onMapWindow`（等 guest 窗口出现），
+   于是界面永远停着，logcat 里也看不到东西。
+2. **版本号一变就重解压补丁**。`setupWineSystemFiles` 原来的条件是
+   `!container.getExtra("appVersion").equals(appVersion)` → `applyGeneralPatches()` →
+   删 `/opt/apps`、解 `rootfs_patches.tzst`（几百 MB 小文件）、解 `pulseaudio.tzst`、
+   `WineUtils.applySystemTweaks`。手机上这一步就是几分钟黑屏，看着和卡死没区别。
+   0.3.0 把 versionCode 从 34 推到 35，正好踩中。
+
+处理：
+
+- 启动流程整段 try/catch，异常时关掉遮罩并弹「容器启动失败」，不再无声卡住。
+- 补丁应用改由独立的 `PATCH_VERSION` 常量控制，与 APK 版本解耦；老容器只要 `appVersion` 有值
+  （说明补丁至少跑过一次）就直接记 `patchesVersion`，不再为了版本号变化重来一遍。
+- 加载遮罩的文字跟着阶段走（正在准备 Wine 系统文件 / 正在解压图形驱动 / 正在配置音频驱动 /
+  正在启动容器），卡住时一眼看出停在哪一步。
+
+
+
+

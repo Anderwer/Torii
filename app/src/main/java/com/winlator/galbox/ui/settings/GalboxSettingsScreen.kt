@@ -38,6 +38,7 @@ import com.winlator.galbox.core.settings.GameCardColumnSettings
 import com.winlator.galbox.theme.AppComponentShape
 import com.winlator.galbox.theme.AppThemeColors
 import com.winlator.galbox.theme.PageTextColor
+import com.winlator.galbox.update.ToriiUpdater
 import com.winlator.galbox.theme.SecondaryTextColor
 import com.winlator.galbox.theme.ShelfCardSurface
 import com.winlator.galbox.theme.TextColor
@@ -58,7 +59,8 @@ internal fun GalboxSettingsScreen(modifier: Modifier = Modifier) {
     var colorHex by remember { mutableStateOf(AppSettingsStore.getThemeColorHex(context)) }
     var corner by remember { mutableStateOf(AppSettingsStore.getAppCornerRadius(context)) }
     var cardStyle by remember { mutableStateOf(AppSettingsStore.getGameCardStyle(context)) }
-    var language by remember { mutableStateOf(AppSettingsStore.getLanguage(context)) }
+    val defaultPrefs = remember { androidx.preference.PreferenceManager.getDefaultSharedPreferences(context) }
+    var absoluteTouch by remember { mutableStateOf(defaultPrefs.getBoolean(KEY_ABSOLUTE_TOUCH, true)) }
     val scraperVersion by AppSettingsStore.coverScraperSettingsVersion.collectSettingAsState()
     var onlyMissing by remember(scraperVersion) { mutableStateOf(AppSettingsStore.isCoverScraperOnlyMissing(context)) }
     var vndbLarge by remember(scraperVersion) { mutableStateOf(AppSettingsStore.isVndbLargeCover(context)) }
@@ -185,6 +187,22 @@ internal fun GalboxSettingsScreen(modifier: Modifier = Modifier) {
             )
         }
 
+        Section(stringResource(R.string.galbox_settings_input)) {
+            ChipRow(
+                label = stringResource(R.string.galbox_settings_touch_mode),
+                options = listOf(
+                    "absolute" to stringResource(R.string.galbox_settings_touch_absolute),
+                    "touchpad" to stringResource(R.string.galbox_settings_touch_touchpad),
+                ),
+                selected = if (absoluteTouch) "absolute" else "touchpad",
+                onSelect = { value ->
+                    absoluteTouch = value == "absolute"
+                    // 容器那边（XServerDisplayActivity）读的是默认 SharedPreferences，这里必须写同一份。
+                    defaultPrefs.edit().putBoolean(KEY_ABSOLUTE_TOUCH, absoluteTouch).apply()
+                },
+            )
+        }
+
         Section(stringResource(R.string.galbox_settings_cover)) {
             SwitchRow(
                 label = stringResource(R.string.galbox_settings_cover_only_missing),
@@ -236,22 +254,6 @@ internal fun GalboxSettingsScreen(modifier: Modifier = Modifier) {
             }
         }
 
-        Section(stringResource(R.string.galbox_settings_language)) {
-            ChipRow(
-                label = "",
-                options = listOf(
-                    AppSettingsStore.LANGUAGE_ZH to stringResource(R.string.galbox_settings_language_zh),
-                    AppSettingsStore.LANGUAGE_JA to stringResource(R.string.galbox_settings_language_ja),
-                    AppSettingsStore.LANGUAGE_EN to stringResource(R.string.galbox_settings_language_en),
-                ),
-                selected = language,
-                onSelect = { value ->
-                    language = value
-                    AppSettingsStore.setLanguage(context, value)
-                },
-            )
-        }
-
         Section(stringResource(R.string.galbox_settings_about)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -262,6 +264,14 @@ internal fun GalboxSettingsScreen(modifier: Modifier = Modifier) {
                 )
                 Text(text = appVersion(context), color = SecondaryTextColor, fontSize = 13.sp)
             }
+            Box(
+                Modifier
+                    .padding(vertical = 14.dp)
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(SecondaryTextColor.copy(alpha = 0.15f))
+            )
+            UpdateBlock(context)
         }
 
         Spacer(Modifier.height(28.dp))
@@ -271,6 +281,9 @@ internal fun GalboxSettingsScreen(modifier: Modifier = Modifier) {
 private val ThemeSwatches = listOf(
     "#307DEF", "#2E7D78", "#9A6C1A", "#C6443C", "#7E57C2", "#43A047",
 )
+
+/** 触控方式：true = 直接触控（绝对坐标），false = 触控板（相对位移）。XServerDisplayActivity 读同一个 key。 */
+private const val KEY_ABSOLUTE_TOUCH = "absolute_touch"
 
 @Composable
 private fun Section(title: String, content: @Composable () -> Unit) {
@@ -413,4 +426,128 @@ private fun SourceRow(
             )
         }
     }
+}
+
+/* ────────────────────────────── 应用更新 ────────────────────────────── */
+
+private sealed interface UpdateUi {
+    data object Idle : UpdateUi
+    data object Checking : UpdateUi
+    data class Latest(val current: String) : UpdateUi
+    data class Available(
+        val release: ToriiUpdater.Release,
+        val current: String,
+        val prefix: String,
+    ) : UpdateUi
+    data class Downloading(val progress: Int) : UpdateUi
+    /** 检查到新版本，但系统还没允许「安装未知应用」：授权回来后按钮仍是「立即更新」。 */
+    data class NeedPermission(
+        val release: ToriiUpdater.Release,
+        val prefix: String,
+    ) : UpdateUi
+    data class Failed(val message: String) : UpdateUi
+}
+
+/**
+ * 「检查更新 → 下载 → 覆盖安装」三段式，全在一个行内完成。
+ *
+ * <p>覆盖安装不会清数据：新 APK 用同一把密钥签名，系统按升级处理，容器和游戏都留着。
+ */
+@Composable
+private fun UpdateBlock(context: android.content.Context) {
+    var state by remember { mutableStateOf<UpdateUi>(UpdateUi.Idle) }
+
+    fun startCheck() {
+        state = UpdateUi.Checking
+        ToriiUpdater.check(context) { result ->
+            state = when (result) {
+                is ToriiUpdater.CheckResult.Available -> UpdateUi.Available(result.release, result.current, result.prefix)
+                is ToriiUpdater.CheckResult.Latest -> UpdateUi.Latest(result.current)
+                is ToriiUpdater.CheckResult.Failed -> UpdateUi.Failed(result.message)
+            }
+        }
+    }
+
+    fun startDownload(release: ToriiUpdater.Release, prefix: String) {
+        if (!ToriiUpdater.canInstall(context)) {
+            // 授权页回来后按钮还是「立即更新」，不用从「重新检查」再来一遍。
+            ToriiUpdater.openInstallPermissionSettings(context)
+            state = UpdateUi.NeedPermission(release, prefix)
+            return
+        }
+        state = UpdateUi.Downloading(0)
+        ToriiUpdater.download(
+            context = context,
+            release = release,
+            prefix = prefix,
+            onProgress = { state = UpdateUi.Downloading(it) },
+            onDone = { file ->
+                state = UpdateUi.Idle
+                runCatching { ToriiUpdater.install(context, file) }
+            },
+            onFailed = { state = UpdateUi.Failed(it) },
+        )
+    }
+
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = stringResource(R.string.galbox_settings_update),
+                color = TextColor,
+                fontSize = 14.sp,
+            )
+            Spacer(Modifier.height(4.dp))
+            val failed = state is UpdateUi.Failed
+            Text(
+                text = when (val current = state) {
+                    is UpdateUi.Idle -> stringResource(R.string.galbox_update_hint)
+                    is UpdateUi.Checking -> stringResource(R.string.galbox_update_checking)
+                    is UpdateUi.Latest -> stringResource(R.string.galbox_update_latest, current.current)
+                    is UpdateUi.Available -> stringResource(
+                        R.string.galbox_update_found,
+                        current.release.version,
+                        formatSize(current.release.sizeBytes),
+                    )
+                    is UpdateUi.NeedPermission -> stringResource(R.string.galbox_update_need_permission)
+                    is UpdateUi.Downloading -> stringResource(R.string.galbox_update_downloading, current.progress)
+                    is UpdateUi.Failed -> current.message
+                },
+                color = if (failed) Color(0xFFC6443C) else SecondaryTextColor,
+                fontSize = 12.sp,
+            )
+        }
+        Spacer(Modifier.size(12.dp))
+        val action: (() -> Unit)? = when (val current = state) {
+            is UpdateUi.Idle, is UpdateUi.Latest, is UpdateUi.Failed -> ({ startCheck() })
+            is UpdateUi.Available -> ({ startDownload(current.release, current.prefix) })
+            is UpdateUi.NeedPermission -> ({ startDownload(current.release, current.prefix) })
+            else -> null
+        }
+        if (action != null) {
+            Box(
+                modifier = Modifier
+                    .clip(AppComponentShape)
+                    .background(AppThemeColors.primary)
+                    .clickable { action() }
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+            ) {
+                Text(
+                    text = when (state) {
+                        is UpdateUi.Available, is UpdateUi.NeedPermission -> stringResource(R.string.galbox_update_action_update)
+                        is UpdateUi.Idle -> stringResource(R.string.galbox_update_action_check)
+                        else -> stringResource(R.string.galbox_update_action_recheck)
+                    },
+                    color = Color.White,
+                    fontSize = 13.sp,
+                )
+            }
+        }
+    }
+}
+
+private fun formatSize(bytes: Long): String = when {
+    bytes <= 0 -> "—"
+    bytes >= 1024L * 1024L * 1024L -> String.format("%.1f GB", bytes / (1024.0 * 1024 * 1024))
+    bytes >= 1024L * 1024L -> String.format("%.1f MB", bytes / (1024.0 * 1024))
+    else -> String.format("%d KB", bytes / 1024)
 }

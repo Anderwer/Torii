@@ -2543,6 +2543,10 @@
     <string name="galbox_settings_color">主题色</string>
     <string name="galbox_settings_corner">应用圆角</string>
     <string name="galbox_settings_layout">游戏布局</string>
+    <string name="galbox_settings_input">操作</string>
+    <string name="galbox_settings_touch_mode">触控方式</string>
+    <string name="galbox_settings_touch_absolute">直接触控</string>
+    <string name="galbox_settings_touch_touchpad">触控板</string>
     <string name="galbox_settings_columns">每行卡片数</string>
     <string name="galbox_settings_language">语言</string>
     <string name="galbox_settings_language_zh">简体中文</string>
@@ -2550,6 +2554,16 @@
     <string name="galbox_settings_language_en">English</string>
     <string name="galbox_settings_about">关于</string>
     <string name="galbox_settings_version">版本</string>
+    <string name="galbox_settings_update">应用更新</string>
+    <string name="galbox_update_hint">从 GitHub Releases 覆盖安装，容器和游戏都保留</string>
+    <string name="galbox_update_checking">正在检查…</string>
+    <string name="galbox_update_latest">已是最新版 %s</string>
+    <string name="galbox_update_found">发现新版本 %1$s（%2$s）</string>
+    <string name="galbox_update_downloading">下载中 %1$d%%</string>
+    <string name="galbox_update_action_check">检查更新</string>
+    <string name="galbox_update_action_update">立即更新</string>
+    <string name="galbox_update_action_recheck">重新检查</string>
+    <string name="galbox_update_need_permission">请打开「安装未知应用」开关，然后点「立即更新」</string>
     <string name="galbox_search_cover">搜索封面</string>
     <string name="galbox_settings_cover">封面来源</string>
     <string name="galbox_settings_cover_only_missing">只补没封面的游戏</string>

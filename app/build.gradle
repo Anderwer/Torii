@@ -10,21 +10,31 @@ android {
         applicationId 'io.github.anderwer.torii'
         minSdkVersion 26
         targetSdkVersion 28
-        versionCode 33
-        versionName "0.1.0"
+        versionCode 49
+        versionName "0.4.4"
     }
 
 
     signingConfigs {
         release {
             // 密钥库不进版本库；本地有就用，没有（例如 CI）就回落到 debug 签名。
-            // 口令可用 gradle.properties / -P 覆盖，避免明文躺在公开仓库里。
+            // 口令一个字都不写在 build.gradle 里：从根目录 keystore.properties（.gitignore）
+            // 或 -P/gradle.properties 读。曾经把口令写成默认值，仓库转公开后直接吃到
+            // GitGuardian 的明文密钥告警 —— 这条别再改回去。
             def keystore = rootProject.file("torii-release.jks")
-            if (keystore.exists()) {
+            def keystoreProps = new Properties()
+            def propsFile = rootProject.file("keystore.properties")
+            if (propsFile.isFile()) propsFile.withInputStream { keystoreProps.load(it) }
+
+            def storePwd = project.findProperty("TORII_STORE_PASSWORD") ?: keystoreProps.getProperty("storePassword")
+            def aliasName = project.findProperty("TORII_KEY_ALIAS") ?: keystoreProps.getProperty("keyAlias", "galbox")
+            def keyPwd = project.findProperty("TORII_KEY_PASSWORD") ?: keystoreProps.getProperty("keyPassword")
+
+            if (keystore.exists() && storePwd != null) {
                 storeFile keystore
-                storePassword(project.findProperty("TORII_STORE_PASSWORD") ?: "galbox2026")
-                keyAlias(project.findProperty("TORII_KEY_ALIAS") ?: "galbox")
-                keyPassword(project.findProperty("TORII_KEY_PASSWORD") ?: "galbox2026")
+                storePassword(storePwd)
+                keyAlias(aliasName)
+                keyPassword(keyPwd)
             }
         }
     }

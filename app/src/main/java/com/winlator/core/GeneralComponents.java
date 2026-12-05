@@ -128,7 +128,10 @@ public abstract class GeneralComponents {
                 items = new String[]{DefaultVersion.TURNIP, "25.3.0"};
                 break;
             case DXVK:
-                items = new String[]{DefaultVersion.MINOR_DXVK, DefaultVersion.MAJOR_DXVK, "2.7.1-binsem-gpl"};
+                // 1.10.3 是 GalGame 上最稳的一版（也是老 Winlator 的默认值）：
+                // 2.x 在 Turnip/Adreno 上跑 D3D9 的 GalGame 会闪屏。它必须排在内置列表里，
+                // 否则从旧容器带过来的 version=1.10.3 会静默回退到 2.4.1 —— 用户看到的正是闪屏。
+                items = new String[]{DefaultVersion.MINOR_DXVK, "1.10.3", DefaultVersion.MAJOR_DXVK, "2.7.1-binsem-gpl"};
                 break;
             case VKD3D:
                 items = new String[]{DefaultVersion.VKD3D};
@@ -209,15 +212,22 @@ public abstract class GeneralComponents {
     public static void extractFile(Type type, Context context, String identifier, String defaultVersion, TarCompressorUtils.OnExtractFileListener onExtractFileListener) {
         File destination = type.getDestination(context);
 
-        if (isBuiltinComponent(type, identifier)) {
-            String sourcePath = type.assetFolder()+"/"+type.lowerName()+"-"+identifier+".tzst";
+        String requested = identifier != null ? identifier.trim() : "";
+        if (requested.isEmpty()) requested = defaultVersion;
+
+        if (isBuiltinComponent(type, requested)) {
+            String sourcePath = type.assetFolder()+"/"+type.lowerName()+"-"+requested+".tzst";
             TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, context, sourcePath, destination, onExtractFileListener);
         }
         else {
             File componentDir = getComponentDir(type, context);
-            File source = new File(componentDir, type.lowerName()+"-"+identifier+".tzst");
+            File source = new File(componentDir, type.lowerName()+"-"+requested+".tzst");
             boolean success = TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, source, destination, onExtractFileListener);
             if (!success) {
+                // 容器里写的版本既不在内置列表、也没有安装过。以前这里静默换成默认版本，
+                // 结果界面上还显示「1.10.3」，实际跑的却是 2.4.1，D3D9 的 GalGame 就会闪屏。
+                // 现在回退时明确记一笔，日志里能对上到底加载了哪一版。
+                android.util.Log.w("GeneralComponents", type.name()+" 版本 "+requested+" 不可用，回退到默认版本 "+defaultVersion);
                 String sourcePath = type.assetFolder()+"/"+type.lowerName()+"-"+defaultVersion+".tzst";
                 TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, context, sourcePath, destination, onExtractFileListener);
             }

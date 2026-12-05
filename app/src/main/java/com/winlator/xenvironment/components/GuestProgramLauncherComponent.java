@@ -8,12 +8,15 @@ import androidx.preference.PreferenceManager;
 
 import com.winlator.box64.Box64Preset;
 import com.winlator.box64.Box64PresetManager;
+import com.winlator.core.AppUtils;
 import com.winlator.core.Callback;
 import com.winlator.core.DefaultVersion;
 import com.winlator.core.EnvVars;
 import com.winlator.core.FileUtils;
 import com.winlator.core.GeneralComponents;
+import com.winlator.core.GuestProcessControl;
 import com.winlator.core.LocaleHelper;
+import com.winlator.core.PatchUtils;
 import com.winlator.core.ProcessHelper;
 import com.winlator.widget.LogView;
 import com.winlator.xconnector.UnixSocketConfig;
@@ -130,12 +133,35 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
             command = rootDir + "/usr/local/bin/box64 " + rootDir + winePath + "/bin/" + guestExecutable;
         }
         
+        ensureExecutable(new File(rootDir, "/usr/local/bin/box64"));
+        ensureExecutable(new File(rootDir, winePath + "/bin/wine"));
+        // rootfs 里内嵌的宿主路径（box64 的 PT_INTERP 等）必须指向本包名，否则 exec 直接 EACCES。
+        PatchUtils.ensureAliasSymlink(environment.getContext().getDataDir());
+        PatchUtils.repairRootfs(rootDir);
         return ProcessHelper.exec(command, envVars, rootDir, (status) -> {
             synchronized (lock) {
                 pid = -1;
             }
             if (terminationCallback != null) terminationCallback.call(status);
         });
+    }
+
+    /**
+     * 执行前确认二进制带 x 位。
+     *
+     * <p>解压器写文件后都会 chmod 0771，但 rootfs 也可能由升级、恢复容器或手工拷贝铺进来：
+     * 权限一丢，ProcessBuilder 只会抛一句 "error=13, Permission denied"，容器就永远停在
+     * 「正在启动容器」。这里缺 x 位就补上再执行。
+     */
+    private static void ensureExecutable(File file) {
+        try {
+            android.system.StructStat stat = android.system.Os.stat(file.getAbsolutePath());
+            boolean executable = (stat.st_mode & android.system.OsConstants.S_IXUSR) != 0;
+            if (!executable || !file.canExecute()) FileUtils.chmod(file, 0771);
+        }
+        catch (Throwable ignored) {
+            FileUtils.chmod(file, 0771);
+        }
     }
 
     private void extractBox64File() {
@@ -198,33 +224,26 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
     public void onPause() {
         Context context = environment.getContext();
         SharedPreferences preferences = PreferenceManager.getDefaultSharedPreferences(context);
-        if (!preferences.getBoolean("pause_on_background", true)) return;
+        // 默认不暂停。GalGame 的进度只在内存里、绝大多数没有自动存档，任何一次「停住之后
+        // 没被拉回来」都是整段剧情白玩。只有用户显式打开「切到后台暂停容器」才走 SIGSTOP。
+        if (!preferences.getBoolean("pause_on_background", false)) return;
 
         synchronized (lock) {
-            if (pid != -1) {
-                List<ProcessHelper.PStat> processes = ProcessHelper.getChildProcesses();
-                for (int i = processes.size()-1; i >= 0; i--) {
-                    ProcessHelper.PStat process = processes.get(i);
-                    if (process.guestProcess && process.state != ProcessHelper.PState.STOPPED) {
-                        ProcessHelper.suspendProcess(process.pid);
-                    }
-                }
-            }
+            if (pid == -1) return;
+            GuestProcessControl.suspendAll();
         }
     }
 
     @Override
     public void onResume() {
         synchronized (lock) {
-            if (pid != -1) {
-                List<ProcessHelper.PStat> processes = ProcessHelper.getChildProcesses();
-                for (int i = 0; i < processes.size(); i++) {
-                    ProcessHelper.PStat process = processes.get(i);
-                    if (process.guestProcess && process.state == ProcessHelper.PState.STOPPED) {
-                        ProcessHelper.resumeProcess(process.pid);
-                    }
-                }
-            }
+            if (pid == -1) return;
+            // 恢复时不看进程状态：SIGCONT 对运行中的进程是无害空操作，
+            // 而漏掉任何一个被 SIGSTOP 的进程，容器就会永久停在那一帧上。
+            GuestProcessControl.resumeAll();
         }
+        // 补两轮：暂停期间新起的子进程、正在状态切换中的进程，第一轮扫不到。
+        AppUtils.runDelayed(GuestProcessControl::resumeAll, 800);
+        AppUtils.runDelayed(GuestProcessControl::resumeAll, 2500);
     }
 }

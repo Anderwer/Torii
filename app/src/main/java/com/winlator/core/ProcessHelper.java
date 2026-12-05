@@ -96,7 +96,10 @@ public abstract class ProcessHelper {
 
             if (terminationCallback != null) createWaitForThread(process, terminationCallback);
         }
-        catch (Exception e) {}
+        catch (Exception e) {
+            // 这里以前是空的 catch —— 容器起不来时一点线索都没有。
+            android.util.Log.e("ToriiProcess", "exec 失败：" + command, e);
+        }
         return pid;
     }
 

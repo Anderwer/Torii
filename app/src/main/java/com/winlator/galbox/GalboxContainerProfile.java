@@ -19,11 +19,19 @@ import org.json.JSONObject;
 public final class GalboxContainerProfile {
 
     /** 配置档版本；改动下面的参数时递增，已有容器会自动升级。 */
-    private static final String PROFILE_VERSION = "1";
+    private static final String PROFILE_VERSION = "4";
     private static final String EXTRA_PROFILE = "galboxProfile";
 
     private static final String GRAPHICS_DRIVER = "turnip,gladio";
     private static final String CPU_LIST = "4,5,6,7";
+    /**
+     * DXVK 版本必须和用户原来的 Winlator 对齐。
+     *
+     * <p>2.x 跑 D3D9 的 GalGame 在 Turnip/Adreno 上会闪屏（每帧 presentation 的 swapchain
+     * 申请方式不一样）；1.10.3 是老的默认值，实测不闪。版本写进 dxwrapperConfig，
+     * 而不是只靠 DefaultVersion，避免以后换基线时又被悄悄改掉。
+     */
+    private static final String DXVK_VERSION = "1.10.3";
 
     private GalboxContainerProfile() {}
 
@@ -41,6 +49,9 @@ public final class GalboxContainerProfile {
             // 这条是在真机上逐项对比旧容器配置定位到的，不要改回默认值。
             data.put("graphicsDriver", "turnip,gladio");
             data.put("dxwrapper", "dxvk");
+            data.put("dxwrapperConfig", "version="+DXVK_VERSION+",framerate=60,maxDeviceMemory=0");
+            // 环境变量用 Container.DEFAULT_ENV_VARS（已逐字对齐手机上不闪屏的那台 Winlator）
+            data.put("envVars", Container.DEFAULT_ENV_VARS);
             // 大核优先，和实测能跑的那套一致
             data.put("cpuList", "4,5,6,7");
             data.put("cpuListWoW64", "4,5,6,7");
@@ -75,6 +86,17 @@ public final class GalboxContainerProfile {
         if (container.getCPUList() == null) container.setCPUList(CPU_LIST);
         if (container.getCPUListWoW64() == null) container.setCPUListWoW64(CPU_LIST);
         if (container.getHUDMode() != 0) container.setHUDMode((byte) 0);
+        // 环境变量与 dxwrapperConfig 直接对齐手机上不闪屏的那台 Winlator：
+        // 上游塞进去的 MESA_VK_WSI_DEBUG / DXVK_HUD / MESA_GL_VERSION_OVERRIDE 等全部去掉，
+        // 补上 turnip 需要的 FD_DEV_FEATURES；dxwrapper 额外带 framerate=60。
+        if (!Container.DEFAULT_ENV_VARS.equals(container.getEnvVars())) {
+            container.setEnvVars(Container.DEFAULT_ENV_VARS);
+        }
+        String dxwrapperConfig = container.getDXWrapperConfig();
+        if (dxwrapperConfig == null || dxwrapperConfig.isEmpty()
+            || !dxwrapperConfig.contains("framerate")) {
+            container.setDXWrapperConfig("version="+DXVK_VERSION+",framerate=60,maxDeviceMemory=0");
+        }
 
         container.putExtra(EXTRA_PROFILE, PROFILE_VERSION);
         container.saveData();

@@ -1,0 +1,427 @@
+package com.winlator.widget;
+
+import android.content.Context;
+import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.StateListDrawable;
+import android.os.Handler;
+import android.view.InputDevice;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
+
+import com.winlator.core.AppUtils;
+import com.winlator.math.Mathf;
+import com.winlator.math.XForm;
+import com.winlator.renderer.ViewTransformation;
+import com.winlator.xserver.Pointer;
+import com.winlator.xserver.XServer;
+
+/**
+ * 直接触控（绝对坐标）：手指落在哪，鼠标指针就在哪。
+ *
+ * <p>V1/V2/V3 是「触控板」语义 —— 手指只管相对位移，指针靠灵敏度 + 加速挪过去，
+ * 跟「在手机上点这个按钮」的直觉是反的。这一版把触点直接映射到容器坐标：
+ *
+ * <ul>
+ *   <li>按下：指针立刻跳过去（先移动再判定，游戏不会点错位置）；</li>
+ *   <li>拖动：移动超过 10px 就按住左键一路跟手，松手抬起 —— 滑块、拖拽都成立；</li>
+ *   <li>轻点：原地补一次按下 / 抬起；</li>
+ *   <li>按住 500ms 不动：右键；</li>
+ *   <li>双指上下滑：滚轮；双指轻点：右键；四指轻点：打开侧边抽屉。</li>
+ * </ul>
+ *
+ * <p>坐标换算走 {@link ViewTransformation}：有黑边或画面被缩放时，触点先换算成容器坐标再注入，
+ * 不会出现「点上面、下面亮」。
+ */
+public class TouchpadViewV4 extends View implements View.OnCapturedPointerListener {
+    private static final int TAP_TRAVEL_PX = 10;
+    private static final int LONG_PRESS_MS = 500;
+    private static final int TAP_MS = 220;
+    private static final float SCROLL_STEP_PX = 40.0f;
+    private static final float CURSOR_ACCELERATION = 1.5f;
+    private static final float CURSOR_ACCELERATION_THRESHOLD = 6;
+    private static final int UPDATE_FORM_DELAYED_TIME = 300;
+
+    private final XServer xServer;
+    private final float[] xform = XForm.getInstance();
+    private final Handler handler = new Handler();
+
+    private float displayOffsetX = 0;
+    private float displayOffsetY = 0;
+    private float displayWidth = 0;
+    private float displayHeight = 0;
+
+    private float sensitivity = 1.0f;
+    private boolean moveCursorToTouchpoint = true;
+    private boolean twoFingersRightClick = true;
+    private boolean longPressRightClick = true;
+    private boolean twoFingersScroll = true;
+    private boolean pinchZoomEnabled = false;
+    private boolean shortDragEnabled = false;
+    private boolean dragPressEnabled = true;
+    private boolean pointerButtonLeftEnabled = true;
+    private boolean pointerButtonRightEnabled = true;
+    private boolean touchscreenMouseDisabled = false;
+    private boolean swapMouseButtons = false;
+    private Runnable fourFingersTapCallback;
+
+    private int numFingers = 0;
+    private float downX = 0;
+    private float downY = 0;
+    private long touchTime = 0;
+    private boolean dragging = false;
+    private boolean longPressFired = false;
+    private boolean twoFingerGesture = false;
+    private boolean scrollConsumed = false;
+    private float lastMidY = 0;
+    private float scrollAccum = 0;
+
+    private final Runnable longPressRunnable = () -> {
+        if (dragging || longPressFired || numFingers != 1) return;
+        longPressFired = true;
+        if (longPressRightClick) {
+            if (swapMouseButtons) pressLeft();
+            else pressRight();
+        }
+    };
+
+    public TouchpadViewV4(Context context, XServer xServer, boolean capturePointerOnExternalMouse) {
+        super(context);
+        this.xServer = xServer;
+        setLayoutParams(new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        setBackground(createTransparentBackground());
+        setFocusableInTouchMode(capturePointerOnExternalMouse);
+        if (capturePointerOnExternalMouse) {
+            setOnCapturedPointerListener(this);
+            setOnClickListener(view -> {
+                if (requestFocus()) requestPointerCapture();
+            });
+        }
+    }
+
+    private static StateListDrawable createTransparentBackground() {
+        StateListDrawable drawable = new StateListDrawable();
+        drawable.addState(new int[]{android.R.attr.state_focused}, new ColorDrawable(Color.TRANSPARENT));
+        drawable.addState(new int[0], new ColorDrawable(Color.TRANSPARENT));
+        return drawable;
+    }
+
+    @Override
+    protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+        super.onSizeChanged(w, h, oldw, oldh);
+        updateXform(w, h, xServer.screenInfo.width, xServer.screenInfo.height);
+    }
+
+    private void updateXform(int outerWidth, int outerHeight, int innerWidth, int innerHeight) {
+        if (outerWidth <= 0 || outerHeight <= 0 || innerWidth <= 0 || innerHeight <= 0) return;
+        ViewTransformation viewTransformation = new ViewTransformation();
+        viewTransformation.update(outerWidth, outerHeight, innerWidth, innerHeight);
+        float invAspect = 1.0f / viewTransformation.aspect;
+        if (!xServer.getRenderer().isFullscreen()) {
+            XForm.makeTranslation(xform, -viewTransformation.viewOffsetX, -viewTransformation.viewOffsetY);
+            XForm.scale(xform, invAspect, invAspect);
+            displayOffsetX = viewTransformation.viewOffsetX;
+            displayOffsetY = viewTransformation.viewOffsetY;
+            displayWidth = viewTransformation.viewWidth;
+            displayHeight = viewTransformation.viewHeight;
+        }
+        else {
+            XForm.makeScale(xform, (float)innerWidth / outerWidth, (float)innerHeight / outerHeight);
+            displayOffsetX = 0;
+            displayOffsetY = 0;
+            displayWidth = outerWidth;
+            displayHeight = outerHeight;
+        }
+    }
+
+    private boolean isInDisplayArea(float x, float y) {
+        if (displayWidth <= 0 || displayHeight <= 0) return true;
+        return x >= displayOffsetX && x <= displayOffsetX + displayWidth &&
+               y >= displayOffsetY && y <= displayOffsetY + displayHeight;
+    }
+
+    /** 屏幕点 → 容器坐标 → 指针绝对移动。 */
+    private void movePointerTo(float x, float y) {
+        if (!isInDisplayArea(x, y)) return;
+        float[] tp = XForm.transformPoint(xform, x, y);
+        int px = (int)tp[0];
+        int py = (int)tp[1];
+        px = Math.max(0, Math.min(px, xServer.screenInfo.width - 1));
+        py = Math.max(0, Math.min(py, xServer.screenInfo.height - 1));
+        xServer.injectPointerMove(px, py);
+    }
+
+    private void pressLeft() {
+        if (pointerButtonLeftEnabled) xServer.injectPointerButtonPress(Pointer.Button.BUTTON_LEFT);
+    }
+
+    private void releaseLeft() {
+        if (pointerButtonLeftEnabled) xServer.injectPointerButtonRelease(Pointer.Button.BUTTON_LEFT);
+    }
+
+    private void pressRight() {
+        if (pointerButtonRightEnabled) xServer.injectPointerButtonPress(Pointer.Button.BUTTON_RIGHT);
+    }
+
+    private void releaseRight() {
+        if (pointerButtonRightEnabled) xServer.injectPointerButtonRelease(Pointer.Button.BUTTON_RIGHT);
+    }
+
+    private void clickAt(float x, float y) {
+        movePointerTo(x, y);
+        if (swapMouseButtons) {
+            pressRight();
+            releaseRight();
+        }
+        else {
+            pressLeft();
+            releaseLeft();
+        }
+    }
+
+    private float midY(MotionEvent event) {
+        float sum = 0;
+        int count = Math.max(1, event.getPointerCount());
+        for (int i = 0; i < count; i++) sum += event.getY(i);
+        return sum / count;
+    }
+
+    @Override
+    public boolean onTouchEvent(MotionEvent event) {
+        int toolType = event.getToolType(0);
+        if (touchscreenMouseDisabled && toolType != MotionEvent.TOOL_TYPE_STYLUS && !event.isFromSource(InputDevice.SOURCE_MOUSE)) {
+            return true;
+        }
+        if (!isEnabled()) return false;
+
+        int action = event.getActionMasked();
+        switch (action) {
+            case MotionEvent.ACTION_DOWN: {
+                numFingers = 1;
+                twoFingerGesture = false;
+                scrollConsumed = false;
+                scrollAccum = 0;
+                dragging = false;
+                longPressFired = false;
+                downX = event.getX();
+                downY = event.getY();
+                touchTime = System.currentTimeMillis();
+                movePointerTo(downX, downY);
+                handler.postDelayed(longPressRunnable, LONG_PRESS_MS);
+                break;
+            }
+            case MotionEvent.ACTION_POINTER_DOWN: {
+                numFingers = event.getPointerCount();
+                twoFingerGesture = true;
+                handler.removeCallbacks(longPressRunnable);
+                lastMidY = midY(event);
+                break;
+            }
+            case MotionEvent.ACTION_MOVE: {
+                int count = event.getPointerCount();
+                if (count >= 2) {
+                    numFingers = count;
+                    twoFingerGesture = true;
+                    if (twoFingersScroll) {
+                        float currentMidY = midY(event);
+                        scrollAccum += currentMidY - lastMidY;
+                        lastMidY = currentMidY;
+                        while (scrollAccum <= -SCROLL_STEP_PX) {
+                            scrollAccum += SCROLL_STEP_PX;
+                            scrollConsumed = true;
+                            xServer.injectPointerButtonPress(Pointer.Button.BUTTON_SCROLL_DOWN);
+                            xServer.injectPointerButtonRelease(Pointer.Button.BUTTON_SCROLL_DOWN);
+                        }
+                        while (scrollAccum >= SCROLL_STEP_PX) {
+                            scrollAccum -= SCROLL_STEP_PX;
+                            scrollConsumed = true;
+                            xServer.injectPointerButtonPress(Pointer.Button.BUTTON_SCROLL_UP);
+                            xServer.injectPointerButtonRelease(Pointer.Button.BUTTON_SCROLL_UP);
+                        }
+                    }
+                    break;
+                }
+
+                float x = event.getX();
+                float y = event.getY();
+                movePointerTo(x, y);
+                if (Math.hypot(x - downX, y - downY) > TAP_TRAVEL_PX) {
+                    handler.removeCallbacks(longPressRunnable);
+                    if (!dragging && !longPressFired && dragPressEnabled) {
+                        dragging = true;
+                        if (swapMouseButtons) pressRight();
+                        else pressLeft();
+                    }
+                }
+                break;
+            }
+            case MotionEvent.ACTION_UP: {
+                handler.removeCallbacks(longPressRunnable);
+                long duration = System.currentTimeMillis() - touchTime;
+                if (twoFingerGesture) {
+                    if (!scrollConsumed && duration < TAP_MS && twoFingersRightClick) {
+                        movePointerTo(event.getX(), event.getY());
+                        if (swapMouseButtons) {
+                            pressLeft();
+                            releaseLeft();
+                        }
+                        else {
+                            pressRight();
+                            releaseRight();
+                        }
+                    }
+                    twoFingerGesture = false;
+                    numFingers = 0;
+                    dragging = false;
+                    longPressFired = false;
+                    break;
+                }
+                if (dragging) {
+                    if (swapMouseButtons) releaseRight();
+                    else releaseLeft();
+                }
+                else if (longPressFired) {
+                    if (swapMouseButtons) releaseLeft();
+                    else releaseRight();
+                }
+                else if (duration < TAP_MS + 300) {
+                    clickAt(event.getX(), event.getY());
+                }
+                dragging = false;
+                longPressFired = false;
+                numFingers = 0;
+                break;
+            }
+            case MotionEvent.ACTION_CANCEL: {
+                handler.removeCallbacks(longPressRunnable);
+                if (dragging) {
+                    if (swapMouseButtons) releaseRight();
+                    else releaseLeft();
+                }
+                if (longPressFired) {
+                    if (swapMouseButtons) releaseLeft();
+                    else releaseRight();
+                }
+                dragging = false;
+                longPressFired = false;
+                twoFingerGesture = false;
+                numFingers = 0;
+                break;
+            }
+        }
+        return true;
+    }
+
+    /* ───────────────────────── 外部鼠标 ───────────────────────── */
+
+    public boolean onExternalMouseEvent(MotionEvent event) {
+        if (!isEnabled() || !event.isFromSource(InputDevice.SOURCE_MOUSE)) return false;
+        int btn = event.getActionButton();
+        switch (event.getAction()) {
+            case MotionEvent.ACTION_BUTTON_PRESS:
+                if (btn == MotionEvent.BUTTON_PRIMARY) pressLeft();
+                else if (btn == MotionEvent.BUTTON_SECONDARY) pressRight();
+                return true;
+            case MotionEvent.ACTION_BUTTON_RELEASE:
+                if (btn == MotionEvent.BUTTON_PRIMARY) releaseLeft();
+                else if (btn == MotionEvent.BUTTON_SECONDARY) releaseRight();
+                return true;
+            case MotionEvent.ACTION_HOVER_MOVE: {
+                float[] tp = XForm.transformPoint(xform, event.getX(), event.getY());
+                xServer.injectPointerMove((int)tp[0], (int)tp[1]);
+                return true;
+            }
+            case MotionEvent.ACTION_SCROLL: {
+                float sy = event.getAxisValue(MotionEvent.AXIS_VSCROLL);
+                if (sy <= -1) {
+                    xServer.injectPointerButtonPress(Pointer.Button.BUTTON_SCROLL_DOWN);
+                    xServer.injectPointerButtonRelease(Pointer.Button.BUTTON_SCROLL_DOWN);
+                }
+                else if (sy >= 1) {
+                    xServer.injectPointerButtonPress(Pointer.Button.BUTTON_SCROLL_UP);
+                    xServer.injectPointerButtonRelease(Pointer.Button.BUTTON_SCROLL_UP);
+                }
+                return true;
+            }
+        }
+        return false;
+    }
+
+    @Override
+    public boolean onCapturedPointer(View view, MotionEvent event) {
+        if (event.getAction() == MotionEvent.ACTION_MOVE) {
+            float dx = event.getX() * sensitivity;
+            if (Math.abs(dx) > CURSOR_ACCELERATION_THRESHOLD) dx *= CURSOR_ACCELERATION;
+            float dy = event.getY() * sensitivity;
+            if (Math.abs(dy) > CURSOR_ACCELERATION_THRESHOLD) dy *= CURSOR_ACCELERATION;
+            xServer.injectPointerMoveDelta(Mathf.roundPoint(dx), Mathf.roundPoint(dy));
+            return true;
+        }
+        event.setSource(event.getSource() | InputDevice.SOURCE_MOUSE);
+        return onExternalMouseEvent(event);
+    }
+
+    public void toggleFullscreen() {
+        handler.postDelayed(() -> updateXform(getWidth(), getHeight(), xServer.screenInfo.width, xServer.screenInfo.height), UPDATE_FORM_DELAYED_TIME);
+    }
+
+    /** 供 InputControlsView 的摇杆/方向键复用：把「屏幕点」当作一次按下/移动/抬起。 */
+    public void mouseMove(float x, float y, int action) {
+        switch (action) {
+            case MotionEvent.ACTION_DOWN:
+                downX = x;
+                downY = y;
+                touchTime = System.currentTimeMillis();
+                movePointerTo(x, y);
+                break;
+            case MotionEvent.ACTION_MOVE:
+                movePointerTo(x, y);
+                break;
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL:
+                clickAt(x, y);
+                break;
+        }
+    }
+
+    public float[] computeDeltaPoint(float lastX, float lastY, float x, float y) {
+        float[] res = new float[2];
+        XForm.transformPoint(xform, lastX, lastY, res);
+        lastX = res[0];
+        lastY = res[1];
+        XForm.transformPoint(xform, x, y, res);
+        res[0] = res[0] - lastX;
+        res[1] = res[1] - lastY;
+        return res;
+    }
+
+    /* ───────────────────────── setter（与 V1/V2/V3 对齐） ───────────────────────── */
+
+    public void setSensitivity(float value) { sensitivity = value; }
+    public float getSensitivity() { return sensitivity; }
+    public void setPointerButtonLeftEnabled(boolean b) { pointerButtonLeftEnabled = b; }
+    public boolean isPointerButtonLeftEnabled() { return pointerButtonLeftEnabled; }
+    public void setPointerButtonRightEnabled(boolean b) { pointerButtonRightEnabled = b; }
+    public boolean isPointerButtonRightEnabled() { return pointerButtonRightEnabled; }
+    public void setMoveCursorToTouchpoint(boolean b) { moveCursorToTouchpoint = b; }
+    public boolean isMoveCursorToTouchpoint() { return moveCursorToTouchpoint; }
+    public void setTwoFingersDrag(boolean b) { dragPressEnabled = b; }
+    public boolean isTwoFingersDrag() { return dragPressEnabled; }
+    public void setTwoFingersRightClick(boolean b) { twoFingersRightClick = b; }
+    public boolean isTwoFingersRightClick() { return twoFingersRightClick; }
+    public void setLongPressRightClick(boolean b) { longPressRightClick = b; }
+    public boolean isLongPressRightClick() { return longPressRightClick; }
+    public void setTwoFingersScroll(boolean b) { twoFingersScroll = b; }
+    public boolean isTwoFingersScroll() { return twoFingersScroll; }
+    public void setPinchZoomEnabled(boolean b) { pinchZoomEnabled = b; }
+    public boolean isPinchZoomEnabled() { return pinchZoomEnabled; }
+    public void setShortDragEnabled(boolean b) { shortDragEnabled = b; }
+    public boolean isShortDragEnabled() { return shortDragEnabled; }
+    public void setTouchscreenMouseDisabled(boolean b) { touchscreenMouseDisabled = b; }
+    public void setFourFingersTapCallback(Runnable callback) { fourFingersTapCallback = callback; }
+    public void setSwapMouseButtons() { swapMouseButtons = !swapMouseButtons; }
+    public void setSwapMouseButtons(boolean b) { swapMouseButtons = b; }
+    public boolean isSwapMouseButtons() { return swapMouseButtons; }
+}

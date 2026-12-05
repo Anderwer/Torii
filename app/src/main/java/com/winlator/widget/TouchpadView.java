@@ -12,6 +12,8 @@ public class TouchpadView extends FrameLayout {
     public static final byte TOUCHPAD_MODE_V1 = 0;
     public static final byte TOUCHPAD_MODE_V2 = 1;
     public static final byte TOUCHPAD_MODE_V3 = 2;
+    /** 直接触控：手指点哪，指针就在哪（绝对坐标，不是触控板语义）。 */
+    public static final byte TOUCHPAD_MODE_V4 = 3;
     public static final byte MAX_TAP_TRAVEL_DISTANCE = 10;
     public static final short MAX_TAP_MILLISECONDS = 200;
     public static final float CURSOR_ACCELERATION = 1.5f;
@@ -51,6 +53,8 @@ public class TouchpadView extends FrameLayout {
             impl = new TouchpadViewV2(context, xServer, capturePointerOnExternalMouse);
         } else if (touchpadMode == TOUCHPAD_MODE_V3) {
             impl = new TouchpadViewV3(context, xServer, capturePointerOnExternalMouse);
+        } else if (touchpadMode == TOUCHPAD_MODE_V4) {
+            impl = new TouchpadViewV4(context, xServer, capturePointerOnExternalMouse);
         } else {
             impl = new TouchpadViewV1(context, xServer, capturePointerOnExternalMouse);
         }
@@ -102,6 +106,20 @@ public class TouchpadView extends FrameLayout {
             v3.setShortDragEnabled(shortDragEnabled);
             v3.setTwoFingersScroll(twoFingersScroll);
             v3.setEnabled(isEnabled());
+        } else if (impl instanceof TouchpadViewV4) {
+            TouchpadViewV4 v4 = (TouchpadViewV4) impl;
+            v4.setSensitivity(sensitivity);
+            v4.setPointerButtonLeftEnabled(pointerButtonLeftEnabled);
+            v4.setPointerButtonRightEnabled(pointerButtonRightEnabled);
+            v4.setMoveCursorToTouchpoint(moveCursorToTouchpoint);
+            v4.setFourFingersTapCallback(fourFingersTapCallback);
+            v4.setTwoFingersDrag(twoFingersDrag);
+            v4.setTwoFingersRightClick(twoFingersRightClick);
+            v4.setLongPressRightClick(longPressRightClick);
+            v4.setPinchZoomEnabled(pinchZoomEnabled);
+            v4.setShortDragEnabled(shortDragEnabled);
+            v4.setTwoFingersScroll(twoFingersScroll);
+            v4.setEnabled(isEnabled());
         }
     }
 
@@ -300,6 +318,8 @@ public class TouchpadView extends FrameLayout {
             return ((TouchpadViewV2) impl).onExternalMouseEvent(event);
         } else if (impl instanceof TouchpadViewV3) {
             return ((TouchpadViewV3) impl).onExternalMouseEvent(event);
+        } else if (impl instanceof TouchpadViewV4) {
+            return ((TouchpadViewV4) impl).onExternalMouseEvent(event);
         }
         return false;
     }
@@ -311,6 +331,8 @@ public class TouchpadView extends FrameLayout {
             return ((TouchpadViewV2) impl).onCapturedPointer(view, event);
         } else if (impl instanceof TouchpadViewV3) {
             return ((TouchpadViewV3) impl).onCapturedPointer(view, event);
+        } else if (impl instanceof TouchpadViewV4) {
+            return ((TouchpadViewV4) impl).onCapturedPointer(view, event);
         }
         return false;
     }
@@ -322,6 +344,8 @@ public class TouchpadView extends FrameLayout {
             return ((TouchpadViewV2) impl).computeDeltaPoint(lastX, lastY, x, y);
         } else if (impl instanceof TouchpadViewV3) {
             return ((TouchpadViewV3) impl).computeDeltaPoint(lastX, lastY, x, y);
+        } else if (impl instanceof TouchpadViewV4) {
+            return ((TouchpadViewV4) impl).computeDeltaPoint(lastX, lastY, x, y);
         }
         return new float[]{0, 0};
     }
@@ -333,6 +357,8 @@ public class TouchpadView extends FrameLayout {
             ((TouchpadViewV2) impl).mouseMove(x, y, action);
         } else if (impl instanceof TouchpadViewV3) {
             ((TouchpadViewV3) impl).mouseMove(x, y, action);
+        } else if (impl instanceof TouchpadViewV4) {
+            ((TouchpadViewV4) impl).mouseMove(x, y, action);
         }
     }
 
@@ -354,6 +380,8 @@ public class TouchpadView extends FrameLayout {
             ((TouchpadViewV2) impl).setSwapMouseButtons();
         } else if (impl instanceof TouchpadViewV3) {
             ((TouchpadViewV3) impl).setSwapMouseButtons();
+        } else if (impl instanceof TouchpadViewV4) {
+            ((TouchpadViewV4) impl).setSwapMouseButtons();
         }
     }
 
@@ -364,6 +392,8 @@ public class TouchpadView extends FrameLayout {
             return ((TouchpadViewV2) impl).isSwapMouseButtons();
         } else if (impl instanceof TouchpadViewV3) {
             return ((TouchpadViewV3) impl).isSwapMouseButtons();
+        } else if (impl instanceof TouchpadViewV4) {
+            return ((TouchpadViewV4) impl).isSwapMouseButtons();
         }
         return false;
     }

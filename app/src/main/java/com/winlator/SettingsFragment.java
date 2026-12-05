@@ -164,7 +164,7 @@ public class SettingsFragment extends Fragment {
         cbUseAndroidClipboardOnWine.setChecked(preferences.getBoolean("use_android_clipboard_on_wine", false));
 
         final CheckBox cbPauseOnBackground = view.findViewById(R.id.CBPauseOnBackground);
-        cbPauseOnBackground.setChecked(preferences.getBoolean("pause_on_background", true));
+        cbPauseOnBackground.setChecked(preferences.getBoolean("pause_on_background", false));
 
         final CheckBox cbAllowExternalLaunch = view.findViewById(R.id.CBAllowExternalLaunch);
         cbAllowExternalLaunch.setChecked(preferences.getBoolean(ExternalLaunchActivity.PREF_ALLOW_EXTERNAL_LAUNCH, true));

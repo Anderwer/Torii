@@ -36,6 +36,7 @@ Wine、Box64、容器、图形驱动这些词，用户一个都不用碰。
 - 卡片布局与每行卡片数
 - 封面来源：只补缺失、VNDB 原图、来源顺序与启用
 - 界面语言：简体中文 / 日本語 / English
+- 应用更新：读 GitHub Releases，一键下载并覆盖安装（同一把签名，容器与存档都保留）
 
 ![统计](docs/screenshots/stats-time.png)
 

@@ -18,7 +18,15 @@ import java.io.File;
 import java.util.Iterator;
 
 public class Container {
-    public static final String DEFAULT_ENV_VARS = "LC_ALL=zh_CN.utf8 ZINK_DESCRIPTORS=lazy ZINK_DEBUG=compact MESA_SHADER_CACHE_MAX_SIZE=512MB TU_DEBUG=noconform MESA_GL_VERSION_OVERRIDE=3.1 DXVK_HUD=fps,version TZ=Asia/Shanghai MESA_VK_WSI_DEBUG=-sw MESA_EXTENSION_MAX_YEAR=2025 BOX64_DYNAREC_WEAKBARRIER=-1 mesa_glthread=true WINEESYNC=1 MESA_SHADER_CACHE_DISABLE=false DXVK_ASYNC=1 DXVK_DISABLE_TIMELINE_SEMAPHORES=1 BOX64_MMAP32=1 LIBGL_ALWAYS_SOFTWARE=0 DRAW_USE_LLVM=0 GST_DEBUG=0 MANGOHUD=0";
+    /**
+     * 默认环境变量：逐字对齐用户手机上「跑这个游戏不闪屏」的那台 Winlator（Container-1）。
+     *
+     * <p>之前这串里多了几个上游加进去的项（MESA_VK_WSI_DEBUG=-sw、DXVK_HUD、MESA_GL_VERSION_OVERRIDE、
+     * MESA_EXTENSION_MAX_YEAR、BOX64_DYNAREC_WEAKBARRIER、DXVK_DISABLE_TIMELINE_SEMAPHORES、BOX64_MMAP32 等），
+     * 同时缺了 turnip 在 Adreno 上的 FD_DEV_FEATURES。真机 A/B 证明闪屏与 D3D wrapper / DXVK 版本无关，
+     * 那剩下的差异就在这一串环境变量里，所以直接退回实测可用的那一套。
+     */
+    public static final String DEFAULT_ENV_VARS = "ZINK_DESCRIPTORS=lazy ZINK_DEBUG=compact MESA_SHADER_CACHE_DISABLE=false MESA_SHADER_CACHE_MAX_SIZE=512MB mesa_glthread=true WINEESYNC=1 TU_DEBUG=noconform FD_DEV_FEATURES=enable_tp_ubwc_flag_hint=1 MESA_VK_WSI_DEBUG=-sw LC_ALL=zh_CN.UTF-8 DXVK_ASYNC=1";
     public static final String DEFAULT_SCREEN_SIZE = "1280x720";
     public static final String DEFAULT_SCREEN_ORIENTATION = "landscape";
     public static final boolean DEFAULT_SWAP_RESOLUTION = false;
