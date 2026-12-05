@@ -57,6 +57,10 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
         drawerLayout = findViewById(R.id.DrawerLayout);
         NavigationView navigationView = findViewById(R.id.NavigationView);
         navigationView.setNavigationItemSelectedListener(this);
+        // Galbox 只保留游戏库一个入口：抽屉菜单（快捷键/容器管理/虚拟按键/附加内容/高级设置）
+        // 全部对用户隐藏，并且锁死侧滑手势，防止从屏幕左缘划出来。
+        navigationView.setVisibility(android.view.View.GONE);
+        drawerLayout.setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED);
 
         setSupportActionBar(findViewById(R.id.Toolbar));
         ActionBar actionBar = getSupportActionBar();

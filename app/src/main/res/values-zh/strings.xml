@@ -1,6 +1,6 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Galbox</string>
+    <string name="app_name">Torii</string>
     <string name="run">运行</string>
     <string name="edit">编辑</string>
     <string name="remove">删除</string>
@@ -622,4 +622,12 @@
     <string name="galbox_container_failed">运行环境创建失败</string>
     <string name="galbox_container_name">游戏容器</string>
     <string name="galbox_auto_exe">已自动选择 %1$s，可在卡片菜单「启动文件」里更换</string>
+
+    <string name="galbox_launch">启动</string>
+    <string name="galbox_pick_exe">启动文件</string>
+
+    <string name="galbox_cover">更换封面</string>
+    <string name="galbox_cover_applying">正在应用封面…</string>
+    <string name="galbox_cover_done">封面已更新</string>
+    <string name="galbox_cover_failed">封面更新失败</string>
 </resources>

@@ -25,3 +25,5 @@ local.properties
 
 keystore.properties
 *.jks
+*.apk
+*.aab

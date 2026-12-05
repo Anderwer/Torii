@@ -17,6 +17,7 @@ import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.compose.ui.platform.ComposeView;
 import androidx.fragment.app.Fragment;
 import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
@@ -26,6 +27,9 @@ import com.winlator.XServerDisplayActivity;
 import com.winlator.container.Container;
 import com.winlator.container.ContainerManager;
 import com.winlator.core.AppUtils;
+import com.winlator.galbox.ui.GalboxLibraryActions;
+import com.winlator.galbox.ui.GalboxLibraryBinder;
+import com.winlator.galbox.ui.GalboxLibraryHost;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -40,18 +44,13 @@ public class GalboxHomeFragment extends Fragment {
 
     private static final int REQ_IMPORT_DIR = 0x6A01;
     private static final int REQ_EXPORT_DIR = 0x6A02;
+    private static final int REQ_COVER = 0x6A03;
 
-    private RecyclerView recyclerView;
-    private View emptyView;
-    private View progressPanel;
-    private TextView progressLabel;
-    private ProgressBar progressBar;
-    private TextView cancelButton;
-
-    private CardAdapter adapter;
+    private ComposeView composeView;
     private ContainerManager manager;
     private final List<GalboxGame> games = new ArrayList<>();
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
+    private final GalboxLibraryHost host = new GalboxLibraryHost();
 
     /** 正在进行的任务是否已被取消。 */
     private volatile boolean taskCancelled;
@@ -64,36 +63,52 @@ public class GalboxHomeFragment extends Fragment {
     @Nullable
     @Override
     public View onCreateView(@NonNull LayoutInflater inflater, @Nullable ViewGroup container, @Nullable Bundle savedInstanceState) {
-        return inflater.inflate(R.layout.galbox_home_fragment, container, false);
+        // 界面整体由 Compose 绘制（Tyranor Next 视觉体系），Fragment 只保留业务动作
+        composeView = new ComposeView(requireContext());
+        return composeView;
     }
 
     @Override
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
-        Context context = requireContext();
-        manager = new ContainerManager(context);
-
-        recyclerView = view.findViewById(R.id.RVGames);
-        emptyView = view.findViewById(R.id.LLEmpty);
-        progressPanel = view.findViewById(R.id.LLProgress);
-        progressLabel = view.findViewById(R.id.TVProgressLabel);
-        progressBar = view.findViewById(R.id.PBProgress);
-        cancelButton = view.findViewById(R.id.BTCancelTask);
-
-        adapter = new CardAdapter();
-        recyclerView.setLayoutManager(new GridLayoutManager(context, computeSpanCount()));
-        recyclerView.setAdapter(adapter);
-
-        View.OnClickListener importClick = v -> pickImportDirectory();
-        view.findViewById(R.id.BTImport).setOnClickListener(importClick);
-        view.findViewById(R.id.BTImportEmpty).setOnClickListener(importClick);
-        cancelButton.setOnClickListener(v -> {
-            taskCancelled = true;
-            progressLabel.setText(R.string.galbox_cancelling);
-        });
-
+        manager = new ContainerManager(requireContext());
+        enterEdgeToEdge();
+        GalboxLibraryBinder.bind(composeView, host, libraryActions);
         reload();
     }
+
+    /**
+     * 游戏库整页由 Compose 绘制，Winlator 自带的 Toolbar 与系统栏底色都不要了：
+     * 隐藏 ActionBar、关掉 decor 的 inset 分发、把状态栏 / 导航栏改成透明并换成深色图标，
+     * 让 Tyranor 的粒子背景一直铺到屏幕边缘。
+     */
+    private void enterEdgeToEdge() {
+        Activity activity = getActivity();
+        if (activity == null) return;
+        if (activity instanceof androidx.appcompat.app.AppCompatActivity) {
+            androidx.appcompat.app.ActionBar bar = ((androidx.appcompat.app.AppCompatActivity) activity).getSupportActionBar();
+            if (bar != null) bar.hide();
+        }
+        android.view.Window window = activity.getWindow();
+        androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false);
+        window.setStatusBarColor(android.graphics.Color.TRANSPARENT);
+        window.setNavigationBarColor(android.graphics.Color.TRANSPARENT);
+        androidx.core.view.WindowInsetsControllerCompat controller =
+                androidx.core.view.WindowCompat.getInsetsController(window, window.getDecorView());
+        controller.setAppearanceLightStatusBars(true);
+        controller.setAppearanceLightNavigationBars(true);
+    }
+
+    private final GalboxLibraryActions libraryActions = new GalboxLibraryActions() {
+        @Override public void launch(GalboxGame game) { launchGame(game); }
+        @Override public void importGame() { pickImportDirectory(); }
+        @Override public void pickLaunchExe(GalboxGame game) { GalboxHomeFragment.this.pickLaunchExe(game); }
+        @Override public void exportGame(GalboxGame game) { pickExportDirectory(game); }
+        @Override public void renameGame(GalboxGame game) { GalboxHomeFragment.this.renameGame(game); }
+        @Override public void removeGame(GalboxGame game) { confirmRemove(game); }
+        @Override public void reloadLibrary() { reload(); }
+        @Override public void pickCover(GalboxGame game) { GalboxHomeFragment.this.pickCover(game); }
+    };
 
     @Override
     public void onResume() {
@@ -124,15 +139,13 @@ public class GalboxHomeFragment extends Fragment {
 
         games.clear();
         games.addAll(GalboxLibrary.listAll(manager.getContainers()));
-        adapter.notifyDataSetChanged();
-        emptyView.setVisibility(games.isEmpty() ? View.VISIBLE : View.GONE);
-        recyclerView.setVisibility(games.isEmpty() ? View.GONE : View.VISIBLE);
+        host.getGames().setValue(new ArrayList<>(games));
     }
 
     private void launchGame(GalboxGame game) {
-        android.util.Log.d("Galbox", "launchGame: " + game);
+        android.util.Log.d("Torii", "launchGame: " + game);
         if (!game.isAvailable()) {
-            android.util.Log.w("Galbox", "game dir missing: " + game.dir());
+            android.util.Log.w("Torii", "game dir missing: " + game.dir());
             AppUtils.showToast(requireContext(), getString(R.string.galbox_game_missing));
             return;
         }
@@ -142,31 +155,13 @@ public class GalboxHomeFragment extends Fragment {
             Intent intent = new Intent(requireActivity(), XServerDisplayActivity.class);
             intent.putExtra("container_id", game.container.id);
             intent.putExtra("shortcut_path", game.shortcutPath());
-            android.util.Log.d("Galbox", "startActivity container=" + game.container.id + " shortcut=" + game.shortcutPath());
+            android.util.Log.d("Torii", "startActivity container=" + game.container.id + " shortcut=" + game.shortcutPath());
             startActivity(intent);
         }
         catch (Throwable t) {
-            android.util.Log.e("Galbox", "launch failed", t);
+            android.util.Log.e("Torii", "launch failed", t);
             AppUtils.showToast(requireContext(), "启动失败: " + t);
         }
-    }
-
-    private void showGameMenu(View anchor, GalboxGame game) {
-        PopupMenu menu = new PopupMenu(requireContext(), anchor);
-        menu.getMenu().add(0, 1, 0, R.string.galbox_launch_exe);
-        menu.getMenu().add(0, 2, 1, R.string.galbox_export);
-        menu.getMenu().add(0, 3, 2, R.string.galbox_rename);
-        menu.getMenu().add(0, 4, 3, R.string.galbox_remove);
-        menu.setOnMenuItemClickListener(item -> {
-            switch (item.getItemId()) {
-                case 1: pickLaunchExe(game); return true;
-                case 2: pickExportDirectory(game); return true;
-                case 3: renameGame(game); return true;
-                case 4: confirmRemove(game); return true;
-            }
-            return false;
-        });
-        menu.show();
     }
 
     // ------------------------------------------------------------------ 选择启动 exe
@@ -247,6 +242,7 @@ public class GalboxHomeFragment extends Fragment {
     }
 
     private GalboxGame pendingExportGame;
+    private GalboxGame pendingCoverGame;
 
     @Override
     public void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
@@ -262,6 +258,83 @@ public class GalboxHomeFragment extends Fragment {
 
         if (requestCode == REQ_IMPORT_DIR) startImportScan(uri);
         else if (requestCode == REQ_EXPORT_DIR && pendingExportGame != null) startExport(pendingExportGame, uri);
+        else if (requestCode == REQ_COVER && pendingCoverGame != null) applyCover(pendingCoverGame, uri);
+    }
+
+    // ------------------------------------------------------------------ 自定义封面
+
+    /** 让用户从系统相册 / 文件里挑一张图作为该游戏的封面。 */
+    private void pickCover(GalboxGame game) {
+        pendingCoverGame = game;
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("image/*");
+        try {
+            startActivityForResult(intent, REQ_COVER);
+        }
+        catch (Throwable t) {
+            AppUtils.showToast(requireContext(), getString(R.string.galbox_no_file_picker));
+        }
+    }
+
+    /** 把选中的图片居中裁成 3:4、缩放到 512×683，再写进容器图标目录并改写 .desktop。 */
+    private void applyCover(GalboxGame game, Uri uri) {
+        showProgress(getString(R.string.galbox_cover_applying));
+        Context appContext = requireContext().getApplicationContext();
+        executor.execute(() -> {
+            boolean ok = false;
+            try {
+                File tmp = new File(appContext.getCacheDir(), "galbox_cover.png");
+                android.graphics.Bitmap src = decodeBounded(appContext, uri, 2048);
+                if (src != null) {
+                    int w = src.getWidth(), h = src.getHeight();
+                    float target = 3f / 4f;
+                    int cropW, cropH;
+                    if (w / (float) h > target) { cropH = h; cropW = Math.round(h * target); }
+                    else { cropW = w; cropH = Math.round(w / target); }
+                    android.graphics.Bitmap crop = android.graphics.Bitmap.createBitmap(
+                            src, (w - cropW) / 2, (h - cropH) / 2, cropW, cropH);
+                    android.graphics.Bitmap scaled = android.graphics.Bitmap.createScaledBitmap(crop, 512, 683, true);
+                    try (java.io.FileOutputStream out = new java.io.FileOutputStream(tmp)) {
+                        scaled.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out);
+                    }
+                    ok = GalboxLibrary.setCustomCover(game.container, game, tmp);
+                }
+            }
+            catch (Throwable t) {
+                android.util.Log.w("Torii", "applyCover failed", t);
+            }
+            final boolean success = ok;
+            Activity activity = getActivity();
+            if (activity == null) return;
+            activity.runOnUiThread(() -> {
+                hideProgress();
+                AppUtils.showToast(requireContext(), getString(
+                        success ? R.string.galbox_cover_done : R.string.galbox_cover_failed));
+                if (success) reload();
+            });
+        });
+    }
+
+    /** 按最长边上限降采样解码，避免大图直接 OOM。 */
+    private static android.graphics.Bitmap decodeBounded(Context context, Uri uri, int maxEdge) {
+        try {
+            android.graphics.BitmapFactory.Options bounds = new android.graphics.BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            try (java.io.InputStream in = context.getContentResolver().openInputStream(uri)) {
+                android.graphics.BitmapFactory.decodeStream(in, null, bounds);
+            }
+            int sample = 1;
+            while (bounds.outWidth / (sample * 2) >= maxEdge || bounds.outHeight / (sample * 2) >= maxEdge) sample *= 2;
+            android.graphics.BitmapFactory.Options opts = new android.graphics.BitmapFactory.Options();
+            opts.inSampleSize = sample;
+            try (java.io.InputStream in = context.getContentResolver().openInputStream(uri)) {
+                return android.graphics.BitmapFactory.decodeStream(in, null, opts);
+            }
+        }
+        catch (Throwable t) {
+            return null;
+        }
     }
 
     private void startImportScan(Uri treeUri) {
@@ -419,24 +492,24 @@ public class GalboxHomeFragment extends Fragment {
     // ------------------------------------------------------------------ 进度
 
     private void showProgress(String label) {
-        progressPanel.setVisibility(View.VISIBLE);
-        progressLabel.setText(label);
-        progressBar.setProgress(0);
-        cancelButton.setVisibility(View.VISIBLE);
+        host.getBusy().setValue(true);
+        host.getBusyLabel().setValue(label);
+        host.getBusyProgress().setValue(0f);
     }
 
     private void hideProgress() {
-        progressPanel.setVisibility(View.GONE);
+        host.getBusy().setValue(false);
+        host.getBusyLabel().setValue(null);
     }
 
     private void updateProgress(String file, int done, int total, long bytesDone, long bytesTotal, String title) {
-        if (progressPanel.getVisibility() != View.VISIBLE) return;
-        progressLabel.setText(file);
+        if (!host.getBusy().getValue()) return;
+        host.getBusyLabel().setValue(file);
         if (bytesTotal > 0) {
-            progressBar.setProgress((int) (bytesDone * 1000 / bytesTotal));
+            host.getBusyProgress().setValue((float) bytesDone / (float) bytesTotal);
         }
         else if (total > 0) {
-            progressBar.setProgress(done * 1000 / total);
+            host.getBusyProgress().setValue((float) done / (float) total);
         }
     }
 
@@ -445,67 +518,5 @@ public class GalboxHomeFragment extends Fragment {
         if (bytes >= 1024L * 1024) return String.format(java.util.Locale.ROOT, "%.0f MB", bytes / 1048576.0);
         if (bytes >= 1024) return String.format(java.util.Locale.ROOT, "%.0f KB", bytes / 1024.0);
         return bytes + " B";
-    }
-
-    // ------------------------------------------------------------------ 适配器
-
-    private class CardAdapter extends RecyclerView.Adapter<CardAdapter.Holder> {
-
-        class Holder extends RecyclerView.ViewHolder {
-            final ImageView cover;
-            final TextView placeholder;
-            final TextView title;
-            final TextView sub;
-            final ImageView menu;
-
-            Holder(View view) {
-                super(view);
-                cover = view.findViewById(R.id.IVCover);
-                placeholder = view.findViewById(R.id.TVCoverPlaceholder);
-                title = view.findViewById(R.id.TVTitle);
-                sub = view.findViewById(R.id.TVSub);
-                menu = view.findViewById(R.id.BTMenu);
-            }
-        }
-
-        @NonNull
-        @Override
-        public Holder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
-            return new Holder(LayoutInflater.from(parent.getContext()).inflate(R.layout.galbox_game_card, parent, false));
-        }
-
-        @Override
-        public void onBindViewHolder(@NonNull Holder holder, int position) {
-            final GalboxGame game = games.get(position);
-            holder.title.setText(game.title);
-
-            if (game.icon != null) {
-                holder.cover.setImageBitmap(game.icon);
-                holder.cover.setVisibility(View.VISIBLE);
-                holder.placeholder.setVisibility(View.GONE);
-            }
-            else {
-                holder.cover.setVisibility(View.GONE);
-                holder.placeholder.setVisibility(View.VISIBLE);
-                holder.placeholder.setText(game.title.isEmpty() ? "?" : game.title.substring(0, 1));
-            }
-
-            String exe = game.exeRel();
-            holder.sub.setText(exe.isEmpty() ? game.container.getName() : exe);
-
-            // FLCard 自己声明了 clickable，监听必须挂在它身上，否则事件被它吞掉
-            View card = holder.itemView.findViewById(R.id.FLCard);
-            View.OnClickListener launch = v -> launchGame(game);
-            card.setOnClickListener(launch);
-            holder.cover.setOnClickListener(launch);
-            holder.placeholder.setOnClickListener(launch);
-            holder.title.setOnClickListener(launch);
-            holder.menu.setOnClickListener(v -> showGameMenu(v, game));
-        }
-
-        @Override
-        public int getItemCount() {
-            return games.size();
-        }
     }
 }

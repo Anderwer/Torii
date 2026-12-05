@@ -227,6 +227,23 @@ public final class GalboxLibrary {
         return register(container, game.title, exeRel, game.iconFile);
     }
 
+    /**
+     * 用手选的一张图片替换游戏封面。
+     *
+     * 图标名带上时间戳：`.desktop` 里的 `Icon=` 会变，界面按 uri 缓存的封面位图自然失效，
+     * 不需要额外去清缓存。图片由调用方先裁成 3:4 并写成 PNG。
+     */
+    public static boolean setCustomCover(Container container, GalboxGame game, File pngFile) {
+        if (pngFile == null || !pngFile.isFile() || pngFile.length() == 0L) return false;
+        String safe = game.title.replaceAll("[^A-Za-z0-9_-]", "_");
+        File stamped = new File(pngFile.getParentFile(),
+                safe + "_c" + (System.currentTimeMillis() / 1000L) + ".png");
+        if (!pngFile.renameTo(stamped)) return false;
+        boolean ok = register(container, game.title, game.exeRel(), stamped);
+        // register 已把图片复制进容器 icons 目录，临时文件可以删掉
+        stamped.delete();
+        return ok;
+    }
     /** 记录一次启动时间，用于首页排序。 */
     public static void markPlayed(Container container, String name) {
         File file = shortcutFile(container, name);
