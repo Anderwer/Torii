@@ -36,6 +36,7 @@ public class GalgameSideBar extends View {
     private static final int ACT_WHEEL_UP = 3;
     private static final int ACT_WHEEL_DOWN = 4;
     private static final int ACT_EXIT = 5;       // 交给 Activity 弹确认框，确认后才退出
+    private static final int ACT_FULLSCREEN = 6; // 发 Alt+Enter：引擎自己切全屏
 
     private static class Button {
         final String label;
@@ -91,6 +92,7 @@ public class GalgameSideBar extends View {
         leftButtons.add(new Button("历史↑", ACT_WHEEL_UP));
         leftButtons.add(new Button("历史↓", ACT_WHEEL_DOWN));
 
+        rightButtons.add(new Button("全屏", ACT_FULLSCREEN));
         rightButtons.add(new Button("系统", ACT_KEY_TAP, XKeycode.KEY_ESC));
         rightButtons.add(new Button("右键", ACT_RIGHT_CLICK));
         rightButtons.add(new Button("退出", ACT_EXIT));
@@ -226,6 +228,12 @@ public class GalgameSideBar extends View {
                 case ACT_WHEEL_DOWN:
                     xServer.injectPointerButtonPress(Pointer.Button.BUTTON_SCROLL_DOWN);
                     xServer.injectPointerButtonRelease(Pointer.Button.BUTTON_SCROLL_DOWN);
+                    break;
+                case ACT_FULLSCREEN:
+                    xServer.injectKeyPress(XKeycode.KEY_ALT_L);
+                    xServer.injectKeyPress(XKeycode.KEY_ENTER);
+                    xServer.injectKeyRelease(XKeycode.KEY_ENTER);
+                    xServer.injectKeyRelease(XKeycode.KEY_ALT_L);
                     break;
                 case ACT_EXIT:
                     if (onExitRequested != null) post(onExitRequested);

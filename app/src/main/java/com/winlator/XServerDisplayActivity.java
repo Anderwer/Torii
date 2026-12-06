@@ -57,7 +57,9 @@ import com.winlator.core.DefaultVersion;
 import com.winlator.core.EnvVars;
 import com.winlator.core.FileUtils;
 import com.winlator.core.GeneralComponents;
+import com.winlator.core.GameWindowMaximizer;
 import com.winlator.core.KeyValueSet;
+import com.winlator.core.LocaleEmulatorCompat;
 import com.winlator.core.LocaleHelper;
 import com.winlator.core.PreloaderDialog;
 import com.winlator.core.ProcessHelper;
@@ -102,6 +104,7 @@ import com.winlator.xserver.Atom;
 import com.winlator.xserver.Property;
 import com.winlator.xserver.ScreenInfo;
 import com.winlator.xserver.Window;
+import com.winlator.xserver.XKeycode;
 import com.winlator.xserver.WindowManager;
 import com.winlator.xserver.XServer;
 
@@ -159,6 +162,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     private GalgameSideBar galgameSideBar;
     /** 诊断开关：/sdcard/galbox_wine_debug 存在时把 wine 日志写到 Download/torii-wine.log 并打开 WINEDEBUG */
     private boolean debugWine;
+    /** 本次会话是否把汉化补丁的 LocaleEmulator 换成了空桩（换过就要把语言切成日文） */
+    private boolean localeEmulatorPatched;
     private DebugDialog debugDialog;
     public int frameRatingWindowId = -1;
 
@@ -323,6 +328,14 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                     updateCursorVisibility();
                     preloaderDialog.closeOnUiThread();
                     flags[0] = true;
+                    // 游戏窗口出现了：等它把第一帧画完，自动发一次 Alt+Enter 切全屏。
+                    // 绝大多数 Galgame 引擎（包括这套 TamoSys）都把 Alt+Enter 当「切换全屏」，
+                    // 不切的话窗口只有 1960×1102 这种尺寸，桌面里会空出一大圈黑。
+                    if (preferences.getBoolean("auto_fullscreen", true)) {
+                        AppUtils.runDelayed(XServerDisplayActivity.this::toggleGuestFullscreen, 4000);
+                        AppUtils.runDelayed(XServerDisplayActivity.this::maximizeGuestWindow, 12000);
+                        AppUtils.runDelayed(XServerDisplayActivity.this::maximizeGuestWindow, 25000);
+                    }
                 }
 
                 if (flags[1] && window.attributes.isViewable() && window.isDesktopWindow()) {
@@ -629,6 +642,26 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         }
     }
 
+    /** 兜底：在游戏窗口标题栏双击，让 wine 的窗口管理器把它最大化铺满桌面。 */
+    private void maximizeGuestWindow() {
+        try {
+            GameWindowMaximizer.doubleClickTitleBar(xServer);
+        }
+        catch (Throwable ignored) {}
+        if (galgameSideBar != null) galgameSideBar.invalidate();
+    }
+
+    /** 给容器里发一次 Alt+Enter：绝大多数 Galgame 引擎靠它切全屏。 */
+    private void toggleGuestFullscreen() {
+        try {
+            xServer.injectKeyPress(XKeycode.KEY_ALT_L);
+            xServer.injectKeyPress(XKeycode.KEY_ENTER);
+            xServer.injectKeyRelease(XKeycode.KEY_ENTER);
+            xServer.injectKeyRelease(XKeycode.KEY_ALT_L);
+        }
+        catch (Throwable ignored) {}
+    }
+
     /** 黑边快捷键条的「退出」：先弹一次确认，确认了才真的关掉容器回游戏库。 */
     private void confirmExitContainer() {
         if (isFinishing()) return;
@@ -657,10 +690,34 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         ForegroundService.stopSession(this);
     }
 
+    /** 这次要启动的游戏目录（dosToUnix 后的父目录）；拿不到就返回 null。 */
+    private File resolveGameDir() {
+        try {
+            String dosPath = null;
+            if (shortcut != null && shortcut.path != null) dosPath = shortcut.path;
+            else {
+                String execPath = getIntent().getStringExtra("exec_path");
+                if (execPath != null) dosPath = WineUtils.unixToDOSPath(execPath, container);
+            }
+            if (dosPath == null) return null;
+            return new File(FileUtils.getDirname(WineUtils.dosToUnixPath(dosPath, container)));
+        }
+        catch (Throwable t) {
+            return null;
+        }
+    }
+
     private void setupWineSystemFiles() {
+
         String appVersion = String.valueOf(AppUtils.getVersionCode(this));
         String rfsVersion = String.valueOf(rootFS.getVersion());
         boolean containerDataChanged = false;
+
+        // 汉化补丁自带的 Locale Emulator 在 wine 里加载必失败（它的核心 DLL 依赖 LEProc 的共享节 +
+        // wine 没有的 ntdll 导出），失败会让整个启动器退出 → 全黑。这里把它换成空桩，
+        // 真正的“转区”改由 LC_ALL=ja_JP.UTF-8 交给 wine 自己（效果等价，且不碰 ntdll 内部）。
+        File gameDir = resolveGameDir();
+        if (gameDir != null) localeEmulatorPatched = LocaleEmulatorCompat.patch(this, gameDir);
 
         // 常用 Windows 运行库（VC++ 7.1 / 11.0 / 12.0 / 14.x、MFC42、MFC71、ATL）。
         // wine 只自带 2005/2010 两代，现在的 x86 小黄油大多是 VS2015+ 编的：缺 MSVCP140 /
@@ -768,6 +825,15 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 if (!tz.isEmpty()) envVars.put("TZ", tz);
             }
             if (!envVars.has("WINEESYNC")) envVars.put("WINEESYNC", "1");
+
+            // 把汉化补丁的 LocaleEmulator 换成空桩后，转区这件事交给 wine：
+            // LC_ALL=ja_JP.UTF-8 会让 GetACP() 返回 932，游戏看到的代码页就是日文，
+            // 和 LE 想达到的效果一样，但不用碰 ntdll 内部 / 不需要 LEProc 宿主。
+            if (localeEmulatorPatched) {
+                envVars.put("LC_ALL", "ja_JP.UTF-8");
+                envVars.put("LANG", "ja_JP.UTF-8");
+                envVars.put("TZ", "Asia/Tokyo");
+            }
 
             guestProgramLauncherComponent.setBox64Preset(launchArgs != null ? launchArgs.getExtra("box64Preset", container.getBox64Preset()) : container.getBox64Preset());
             guestProgramLauncherComponent.setBox64Version(launchArgs != null ? launchArgs.getExtra("box64Version", container.getBox64Version()) : container.getBox64Version());
