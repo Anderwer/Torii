@@ -853,3 +853,24 @@ Range（`206 bytes=1024`）。需要 `assets[].id`，所以 `Release` / `Runtime
 
 踩坑记录：删 `downloadOne` 时按「到 `fetchJson` 为止」切片，把夹在中间的 `fetchText` /
 `shortMessage` 一起删了，编译报一串 Unresolved reference；补回即可。
+## 30. 2026-12-06：换应用图标（粉发猫耳 + 深梅子底色）
+
+素材是用户给的一张 1254×1254 平涂画。做法（`Pillow`，脚本在本地 scratch，不进仓库）：
+
+1. **抠底**：原作底色是纯 `#323233`，按 RGB 距离 26/90 做二段阈值 + 0.7px 高斯羽化 —— 平涂图的
+   抗锯齿边缘因此没有白边，也没有被啃掉的锯齿。
+2. **新底色**：垂直渐变 `#36222C → #683850`（深梅子），右上角再加一团 `#FF96B4` 的暖粉光晕，
+   最后叠一层椭圆暗角。选深色而不是浅色：发色 `#F5B7B9`、皮肤 `#FDF0E3`，浅底会把轮廓糊掉，
+   48px 下就只剩一团浅色；深梅子能把剪影托出来。
+3. **构图**：以「两眼之间」(464, 804) 为中心裁 900×900 再放大到 1024 —— 脸居中、刘海压顶，
+   眼睛大致在垂直中线。裁切框左边/下边落在原图的截断边上，缩放后正好贴画布边缘，
+   所以不会出现「一刀切」的直线。
+4. **产物**：`mipmap-*/ic_launcher.png`（圆角 22%）、`ic_launcher_round.png`（圆形）、
+   `ic_launcher_foreground.png`（108dp，透明底，供自适应图标叠加）、5 个密度齐全。
+   自适应底色 `@color/ic_launcher_background` 由 `#FFFFFF` 改成 `#5A3548`。
+   `ic_launcher_monochrome`（主题图标）继续用原来的矢量剪影 —— 主题图标要的是轮廓，不是照片。
+5. `res/drawable-hdpi/logo.png` 与仓库根 `logo.png` **不动**：那是 "Torii 鳥居" 的文字标，
+   不是应用图标。
+
+APK 里资源被 shrinker 改名（`res/o-.png` 等），用 `aapt2 dump resources | grep mipmap/ic_launcher`
+可以核对到 5 个密度 + anydpi 的 adaptive XML 都在。

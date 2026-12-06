@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="ic_launcher_background">#FFFFFF</color>
+    <!-- 图标底色：深梅子。与新图标（粉发 + 奶油脸）配套，比原来的纯白/纯黑更贴。 -->
+    <color name="ic_launcher_background">#5A3548</color>
 </resources>
