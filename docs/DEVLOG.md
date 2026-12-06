@@ -912,3 +912,29 @@ APK 里资源被 shrinker 改名（`res/o-.png` 等），用 `aapt2 dump resourc
 
 经验：以后做自适应图标，前景内容（尤其是"整张图要完整可见"的素材）按 66-72% 内缩，
 剩下的交给系统的形状遮罩；满幅只适合"主体出血"的设计。
+## 33. 2026-12-06：返回键弹旧抽屉 + 游戏内退出后黑屏卡住
+
+### 返回键
+
+`XServerDisplayActivity.onBackPressed()` 原本是「打开 Winlator 侧边抽屉」，抽屉里全是旧版菜单
+（手机键盘 / 虚拟按键 / 切换全屏 / 鼠标跟手 / 任务管理），游戏里误触很突兀。
+改为：只在抽屉已经开着（四指轻点打开过）时用它关闭，否则什么都不做。
+
+### 游戏内退出不结束容器
+
+根因：容器里等的是 `wine explorer /desktop=<name>` —— 桌面/窗口管理器是**常驻**的，
+游戏关掉它也不会退出。于是 `GuestProgramLauncherComponent.setTerminationCallback((status) -> exit())`
+永远等不到，画面就停在黑桌面上。
+
+处理：在 `XServerDisplayActivity` 里按 **exe 名**轮询 `/proc`：
+
+- 名字来源：`shortcut.path`（快捷方式）或 `exec_path` 的 basename，取不到就不启用；
+- `GuestProcessControl.countMatching()`（新增）：`/proc/<pid>/cmdline` 匹配（Entry 多存了一份完整
+  `cmdline`，因为 exe 路径往往不是 argv0）；
+- 每 2 秒一次，启动后 12 秒内不判定；
+- 判定条件：**连续 3 次（6 秒）数到 0**，且这 6 秒内 `onUpdateWindowContent` 没更新过
+  （画面还在动就说明没退，避免「多进程游戏主 exe 先退」这类误伤）；
+- 满足就 `exit()`（原有流程：停环境 → 回游戏库）。
+
+踩坑：`startGuestWatch()` 调 `GuestProcessControl` 时忘了 import，javac 只报
+「XServerDisplayActivity.java:203: 找不到符号」，补 import 即可。

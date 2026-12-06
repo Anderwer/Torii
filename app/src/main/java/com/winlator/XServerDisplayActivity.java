@@ -56,6 +56,7 @@ import com.winlator.core.DefaultVersion;
 import com.winlator.core.EnvVars;
 import com.winlator.core.FileUtils;
 import com.winlator.core.GeneralComponents;
+import com.winlator.core.GuestProcessControl;
 import com.winlator.core.KeyValueSet;
 import com.winlator.core.LocaleHelper;
 import com.winlator.core.PreloaderDialog;
@@ -172,6 +173,42 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         public void run() {
             flushPlaytime();
             if (playtimeUri != null && playtimeLastTick > 0) playtimeHandler.postDelayed(this, PLAYTIME_TICK_MS);
+        }
+    };
+
+    /* ── 游戏自己退出后回游戏库 ────────────────────────────────────────────
+     * 容器里等的是 `wine explorer`（窗口管理器/桌面，常驻），游戏关掉它也不会退出，
+     * 所以 GuestProgramLauncherComponent 的终止回调永远等不到 —— 表现就是「游戏内退出 →
+     * 只剩一张黑桌面，容器还在」。这里按 exe 名轮询 /proc：
+     * 连续 3 次（6 秒）找不到该 exe，并且这 6 秒画面没有任何更新，才认定游戏真的退了。
+     */
+    private static final long GUEST_WATCH_TICK_MS = 2000L;
+    private static final long GUEST_WATCH_GRACE_MS = 12000L;
+    private static final long GUEST_WATCH_IDLE_CONTENT_MS = 6000L;
+    private static final int GUEST_WATCH_MAX_MISSES = 3;
+    private String guestWatchName;
+    private long guestWatchStart;
+    private volatile long lastWindowContentTime;
+    private int guestWatchMisses;
+    private final Handler guestWatchHandler = new Handler(Looper.getMainLooper());
+    private final Runnable guestWatch = new Runnable() {
+        @Override
+        public void run() {
+            if (guestWatchName == null) return;
+            long now = SystemClock.elapsedRealtime();
+            if (now - guestWatchStart < GUEST_WATCH_GRACE_MS) {
+                guestWatchHandler.postDelayed(this, GUEST_WATCH_TICK_MS);
+                return;
+            }
+            boolean contentQuiet = now - lastWindowContentTime > GUEST_WATCH_IDLE_CONTENT_MS;
+            int matched = GuestProcessControl.countMatching(guestWatchName);
+            guestWatchMisses = (matched > 0 || !contentQuiet) ? 0 : guestWatchMisses + 1;
+            if (guestWatchMisses >= GUEST_WATCH_MAX_MISSES) {
+                guestWatchName = null;
+                if (!isFinishing()) exit();
+                return;
+            }
+            guestWatchHandler.postDelayed(this, GUEST_WATCH_TICK_MS);
         }
     };
     private Win32AppWorkarounds win32AppWorkarounds;
@@ -307,6 +344,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         xServer.windowManager.addOnWindowModificationListener(new WindowManager.OnWindowModificationListener() {
             @Override
             public void onUpdateWindowContent(Window window) {
+                lastWindowContentTime = SystemClock.elapsedRealtime();
                 if (window.id == frameRatingWindowId) frameRating.update();
             }
 
@@ -421,6 +459,35 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         }
     }
 
+    /** 这次会话要等的 exe 名（如 game.exe）；拿不到就返回 null，等于不启用。 */
+    private String resolveGuestWatchName() {
+        try {
+            if (shortcut != null && !shortcut.isLinkPath() && shortcut.path != null) {
+                String name = FileUtils.getName(shortcut.path);
+                if (name.toLowerCase(java.util.Locale.ROOT).endsWith(".exe")) return name;
+            }
+            String execPath = getIntent().getStringExtra("exec_path");
+            if (execPath != null) {
+                String name = FileUtils.getName(execPath);
+                if (name.toLowerCase(java.util.Locale.ROOT).endsWith(".exe")) return name;
+            }
+        }
+        catch (Throwable ignored) {}
+        return null;
+    }
+
+    private void startGuestWatch() {
+        if (isGenerateWineprefix()) return;
+        String name = resolveGuestWatchName();
+        if (name == null) return;
+        guestWatchName = name;
+        guestWatchStart = SystemClock.elapsedRealtime();
+        guestWatchMisses = 0;
+        if (lastWindowContentTime == 0) lastWindowContentTime = guestWatchStart;
+        guestWatchHandler.removeCallbacks(guestWatch);
+        guestWatchHandler.postDelayed(guestWatch, GUEST_WATCH_TICK_MS);
+    }
+
     /** 会话开始（回到前台）：起计时器。只统计「真的在前台玩」的时间，切后台不累加。 */
     private void startPlaytimeSession() {
         if (playtimeUri == null) return;
@@ -496,6 +563,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     @Override
     protected void onDestroy() {
         stopPlaytimeSession();
+        guestWatchName = null;
+        guestWatchHandler.removeCallbacks(guestWatch);
         if (containerWatchdog != null) {
             containerWatchdog.stop();
             containerWatchdog = null;
@@ -511,11 +580,10 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
     @Override
     public void onBackPressed() {
-        if (environment != null) {
-            if (!drawerLayout.isDrawerOpen(GravityCompat.START)) {
-                drawerLayout.openDrawer(GravityCompat.START);
-            }
-            else drawerLayout.closeDrawers();
+        // 返回键不再弹 Winlator 那套侧边抽屉（那里全是旧版菜单，进游戏后误触弹出来很突兀）。
+        // 只有抽屉恰好是开着的（四指轻点打开）时才用它来关闭。
+        if (drawerLayout != null && drawerLayout.isDrawerOpen(GravityCompat.START)) {
+            drawerLayout.closeDrawers();
         }
     }
 
@@ -788,6 +856,9 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         }
         environment.startEnvironmentComponents();
 
+        // 游戏自己在容器里退出时，容器不会跟着退（等的是常驻的 wine explorer），
+        // 这里起一条轮询，发现游戏 exe 没了就把会话收掉、回游戏库。
+        startGuestWatch();
         winHandler.start();
         envVars.clear();
         graphicsDriver = null;
