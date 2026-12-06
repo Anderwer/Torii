@@ -57,6 +57,7 @@ import com.winlator.core.DefaultVersion;
 import com.winlator.core.EnvVars;
 import com.winlator.core.FileUtils;
 import com.winlator.core.GeneralComponents;
+import com.winlator.core.GameScreenSizeStore;
 import com.winlator.core.GameWindowMaximizer;
 import com.winlator.core.KeyValueSet;
 import com.winlator.core.LocaleEmulatorCompat;
@@ -166,6 +167,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     private boolean localeEmulatorPatched;
     /** 这次会话是否已经把「游戏窗口尺寸」学进容器配置（只学一次） */
     private boolean learnedGameScreenSize;
+    /** Galbox 建容器时的默认分辨率；没学到过的游戏回到这里 */
+    private static final String GALBOX_DEFAULT_SCREEN_SIZE = "1280x720";
     private DebugDialog debugDialog;
     public int frameRatingWindowId = -1;
 
@@ -275,7 +278,12 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             String dxwrapperConfig = container.getDXWrapperConfig();
             String graphicsDriverConfig = container.getGraphicsDriverConfig();
             audioDriverConfig = new KeyValueSet(container.getAudioDriverConfig());
-            screenInfo = resolveScreenInfo(container.getScreenSize());
+            // 分辨率按游戏记：Galbox 所有游戏共用一个容器，写进容器会互相打架。
+            // 学过就用学到的，没学过回到 Galbox 的默认值，绝不用容器里可能被别的游戏改过的值。
+            String learnedScreenSize = GameScreenSizeStore.get(this, gameKey());
+            screenInfo = learnedScreenSize != null
+                ? new ScreenInfo(learnedScreenSize)
+                : resolveScreenInfo(GALBOX_DEFAULT_SCREEN_SIZE);
             screenOrientation = container.getScreenOrientation();
             swapResolution = container.isSwapResolution();
 
@@ -782,6 +790,22 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
      * 窗口比桌面大，wine 只会把它摆得乱七八糟还裁掉一截，看起来就像「没全屏、还不在中间」。
      * 这里学到游戏真正想要的尺寸后写进容器，下一次启动桌面就等于窗口，画面自然铺满。
      */
+    /**
+     * 这个游戏的稳定标识（用来记「它自己开多大窗口」）。
+     *
+     * <p>优先用启动文件的 DOS 路径：Galbox 里一个游戏一个快捷方式，路径唯一且重命名游戏不会变。
+     */
+    private String gameKey() {
+        try {
+            if (shortcut != null && shortcut.path != null && !shortcut.path.isEmpty()) return shortcut.path;
+            String execPath = getIntent().getStringExtra("exec_path");
+            if (execPath != null && !execPath.isEmpty()) return execPath;
+            if (container != null) return "container:" + container.id;
+        }
+        catch (Throwable ignored) {}
+        return null;
+    }
+
     private void learnGameScreenSize(Window window) {
         if (learnedGameScreenSize) return;
         learnedGameScreenSize = true;
@@ -800,8 +824,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         if ((width & 1) != 0) width--;
         if ((height & 1) != 0) height--;
 
-        container.setScreenSize(width + "x" + height);
-        container.saveData();
+        GameScreenSizeStore.put(this, gameKey(), width, height);
     }
     private void setupWineSystemFiles() {
 
