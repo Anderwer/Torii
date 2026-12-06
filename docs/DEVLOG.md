@@ -997,3 +997,46 @@ APK 里资源被 shrinker 改名（`res/o-.png` 等），用 `aapt2 dump resourc
 **文件手术教训（这次又踩一次）**：用「按行号切片」删那段 57 行的代码时，行号是对的，但后续又用正则
 逐行过滤，把 `startGuestWatch()` 调用和注释一起吃掉 —— 编译前用 `Select-String` 逐个确认残留引用
 （`startGuestWatch|sawGameWindow|guestWatch`）才没漏。动大文件一律「先切片、再逐条 grep 验证」。
+## 36. 2026-12-06：容器自动补运行库（20 个 DLL），修好 DimensionToTsuLovers 的黑屏
+
+### 病灶
+
+`DimensionToTsuLovers_cn.exe`（TamoSys 引擎，32 位）的导入链：
+
+```
+exe → Plugin/DimensionToTsuLovers_cn.dll → d3d11.dll + MSVCP140.dll
+                                        + MSVCP140_ATOMIC_WAIT.dll + VCRUNTIME140.dll
+                                        + api-ms-win-crt-* (UCRT)
+```
+
+而 `assets/wincomponents` 只有 `vcrun2005` / `vcrun2010` —— 没有 140 系列。缺 `MSVCP140.dll` 时
+wine 加载插件直接失败，进程还没进 `DllMain` 就没了 → 桌面全黑、连窗口都不出。
+
+### 做法
+
+新增 `core/RuntimeDllInstaller`：把 `assets/runtimes/syswow64/*.dll` 复制进容器的
+`drive_c/windows/syswow64`（wine 的 wow64 前缀里 32 位 DLL 就该放这儿），原生 DLL 优先于 builtin。
+在 `setupWineSystemFiles()` 开头调用，**幂等**：`isReady()` 先核对每个文件在不在，齐了就完全不碰 IO。
+
+装进去的 20 个：
+
+| 版本线 | 文件 |
+|---|---|
+| VC++ 7.1 | msvcp71 msvcr71 |
+| VC++ 11.0 | msvcp110 msvcr110 atl110 |
+| VC++ 12.0 | msvcp120 msvcr120 vccorlib120 |
+| VC++ 14.x | msvcp140(_1/_2/atomic_wait/codecvt_ids) vcruntime140 concrt140 |
+| MFC | mfc42 mfc42u mfc71 mfc71u atl100 |
+
+未收录：VC++ 8.0/9.0（本机没装这两个 redist）、mfc140/mfc140u（4.7+5.4MB 太大）、
+`vcruntime140_1.dll` 的 x86 版（本机只有 x64）。真遇到再说。
+
+### 体积
+
+APK 13.3MB → **17.0MB**（DLL 压缩后约 3.7MB）。这是一次性代价，之后每次更新仍是这个大小。
+
+### 另一件事
+
+`F:\galgame` 里 1224 个 DLL 全是吉里吉里插件（wuvorbis/krmovie/layerExDraw…），
+运行时类只有 `d3d9.dll`、`d3dcompiler_47.dll`、`libpng16.dll` 三个 —— 从游戏目录捞运行库这条路
+基本走不通，正解还是从系统的 `System32 / SysWOW64` 里拿。

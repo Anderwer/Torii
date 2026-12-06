@@ -61,6 +61,7 @@ import com.winlator.core.KeyValueSet;
 import com.winlator.core.LocaleHelper;
 import com.winlator.core.PreloaderDialog;
 import com.winlator.core.ProcessHelper;
+import com.winlator.core.RuntimeDllInstaller;
 import com.winlator.core.ScreenSize;
 import com.winlator.core.ContainerWatchdog;
 import com.winlator.core.StringUtils;
@@ -657,6 +658,15 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         String appVersion = String.valueOf(AppUtils.getVersionCode(this));
         String rfsVersion = String.valueOf(rootFS.getVersion());
         boolean containerDataChanged = false;
+
+        // 常用 Windows 运行库（VC++ 7.1 / 11.0 / 12.0 / 14.x、MFC42、MFC71、ATL）。
+        // wine 只自带 2005/2010 两代，现在的 x86 小黄油大多是 VS2015+ 编的：缺 MSVCP140 /
+        // VCRUNTIME140 时插件 DLL 进不去 DllMain，表现是「窗口建出来、画面永远是黑的」。
+        // 装进 drive_c/windows/syswow64，wine 加载原生 DLL 优先，一次装好长期有效；幂等。
+        File winDir = new File(rootFS.getRootDir(), RootFS.WINEPREFIX + "/drive_c/windows");
+        if (!RuntimeDllInstaller.isReady(this, winDir)) {
+            if (RuntimeDllInstaller.install(this, winDir)) containerDataChanged = true;
+        }
 
         boolean wineprefixWasUpdated = WineUtils.isWineprefixWasUpdated(container);
         boolean rootfsChanged = !container.getExtra("rfsVersion").equals(rfsVersion);
