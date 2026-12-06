@@ -874,3 +874,23 @@ Range（`206 bytes=1024`）。需要 `assets[].id`，所以 `Release` / `Runtime
 
 APK 里资源被 shrinker 改名（`res/o-.png` 等），用 `aapt2 dump resources | grep mipmap/ic_launcher`
 可以核对到 5 个密度 + anydpi 的 adaptive XML 都在。
+## 31. 2026-12-06：图标修正确 —— 自适应图标的前景根本不吃 mipmap
+
+上一版换图标后，桌面显示的是「深梅子底 + 蓝色 Windows 窗格」。原因：
+
+- 自适应图标 `mipmap-anydpi-v26/ic_launcher.xml` 里 `<foreground android:drawable="@drawable/ic_launcher_foreground"/>`，
+  引用的是 **drawable**；
+- 仓库里 `res/drawable/ic_launcher_foreground.xml` 是一个遗留矢量图（Winlator 时代的蓝色窗格 logo）；
+- 我只替换了 `mipmap-*/ic_launcher.png` 等 **mipmap** 资源 —— 那只有老式（非自适应）图标会用到。
+  于是背景（`@color/ic_launcher_background`）按我的改动生效了，前景还是旧 logo。
+
+修法：
+
+1. 删 `drawable/ic_launcher_foreground.xml`；
+2. 前景改成 `drawable-{mdpi,hdpi,xhdpi,xxhdpi,xxxhdpi}/ic_launcher_foreground.png`（108dp 尺寸），
+   `@drawable/ic_launcher_foreground` 自然解析到 PNG；
+3. `mipmap-*/ic_launcher_foreground.png` 删掉，避免两套同名资源打架。
+
+另外按用户要求**恢复原构图**：取消「按两眼之间重新裁切 + 放大 1.18」的做法，改回原图 1:1 缩放到 1024，
+只把底色换成深梅子渐变（暖粉柔光挪到脸后面）。教训：换图标前先确认 `adaptive-icon` 引用的到底是
+`@drawable/…` 还是 `@mipmap/…`，两套都可能存在。
