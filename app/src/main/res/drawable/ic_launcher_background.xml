@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 自适应图标底色：与新图标同色系的深梅子渐变（上 #36222C → 下 #683850）。
+     前景（人像）缩到 72% 内缩后，外圈露出的就是这段渐变，和画里自带的底色接得上。 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <gradient
+        android:angle="270"
+        android:startColor="#36222C"
+        android:endColor="#683850"
+        android:type="linear" />
+</shape>
