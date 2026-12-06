@@ -115,11 +115,11 @@ fun GalboxLibraryScreen(host: GalboxLibraryHost, actions: GalboxLibraryActions) 
     var coverBindError by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
-    // 书架只认 ScanGame，转换一次即可（游戏列表变化时重建）
-    val scanGames = remember(games) {
-        games.mapNotNull { runCatching { it.toScanGame() }.getOrNull() }
-    }
     val context = LocalContext.current
+    // 书架只认 ScanGame，转换一次即可（游戏列表变化时重建）
+    val scanGames = remember(games, context) {
+        games.mapNotNull { runCatching { it.toScanGame(context) }.getOrNull() }
+    }
     val scrapeState by CoverScrapeTaskManager.state.collectAsStateWithLifecycle()
     // 批量刮削结束后重新读库：封面文件路径变了，界面要靠新对象才能刷新
     LaunchedEffect(scrapeState.running, scrapeState.eventId) {
@@ -178,7 +178,7 @@ fun GalboxLibraryScreen(host: GalboxLibraryHost, actions: GalboxLibraryActions) 
     }
 
     sheetPath?.let { path -> games.firstOrNull { it.shortcutPath() == path } }?.let { game ->
-        val scan = remember(game) { game.toScanGame() }
+        val scan = remember(game, context) { game.toScanGame(context) }
         val labelPickExe = stringResource(R.string.galbox_pick_exe)
         val labelExport = stringResource(R.string.galbox_export)
         val labelRename = stringResource(R.string.galbox_rename)
@@ -229,7 +229,7 @@ fun GalboxLibraryScreen(host: GalboxLibraryHost, actions: GalboxLibraryActions) 
     }
 
     menuPath?.let { path -> games.firstOrNull { it.shortcutPath() == path } }?.let { game ->
-        val scan = remember(game) { game.toScanGame() }
+        val scan = remember(game, context) { game.toScanGame(context) }
         GameQuickActionsDialog(
             game = scan,
             onDismiss = { menuPath = null },
@@ -250,7 +250,7 @@ fun GalboxLibraryScreen(host: GalboxLibraryHost, actions: GalboxLibraryActions) 
     // 封面搜索：选来源 → 搜关键词 → 点选绑定。目标同样按路径从最新列表解析。
     val coverTarget = coverSearchPath?.let { p -> games.firstOrNull { it.shortcutPath() == p } }
     if (coverTarget != null) {
-        val scan = remember(coverTarget) { coverTarget.toScanGame() }
+        val scan = remember(coverTarget, context) { coverTarget.toScanGame(context) }
         val source = coverSearchSource
         if (source == null) {
             CoverSourcePickerDialog(

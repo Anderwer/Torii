@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.sp
 import com.winlator.R
 import com.winlator.galbox.GalboxGame
 import com.winlator.galbox.GalboxLibrary
+import com.winlator.galbox.core.game.GameDisplayNameStore
 import com.winlator.galbox.core.game.playtime.GamePlaytimeRepository
 import com.winlator.galbox.theme.AppComponentShape
 import com.winlator.galbox.theme.AppThemeColors
@@ -241,6 +242,9 @@ private fun GameStatRow(
         StatSort.Size -> if (millis > 0L) formatHours(millis) else "—"
     }
     val fraction = (primaryValue.toFloat() / maxPrimary.toFloat()).coerceIn(0f, 1f)
+    val context = LocalContext.current
+    // 显示名可自定义（写中文也行），磁盘上的目录名不动
+    val displayTitle = GameDisplayNameStore.get(context, game.shortcutPath()) ?: game.title
 
     Row(
         modifier = Modifier
@@ -266,7 +270,7 @@ private fun GameStatRow(
                     modifier = Modifier.fillMaxSize(),
                 )
             } else {
-                Text(game.title.take(1), color = SecondaryTextColor, fontSize = 22.sp)
+                Text(displayTitle.take(1), color = SecondaryTextColor, fontSize = 22.sp)
             }
         }
 
@@ -274,7 +278,7 @@ private fun GameStatRow(
 
         Column(Modifier.weight(1f)) {
             Text(
-                text = game.title,
+                text = displayTitle,
                 color = TextColor,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Medium,
@@ -313,7 +317,7 @@ private fun GameStatRow(
                             .fillMaxWidth(fraction)
                             .fillMaxHeight()
                             .clip(RoundedCornerShape(2.dp))
-                            .background(barColor(game.title)),
+                            .background(barColor(displayTitle)),
                     )
                 }
             }

@@ -10,6 +10,9 @@ import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
 import android.view.KeyEvent;
 import android.view.Menu;
 import android.view.MenuItem;
@@ -48,6 +51,7 @@ import com.ewt45.winlator.E02_KeyInput;
 import com.winlator.contentdialog.VirGLConfigDialog;
 import com.winlator.contentdialog.WineD3DConfigDialog;
 import com.winlator.core.AppUtils;
+import com.winlator.galbox.core.game.playtime.GamePlaytimeRepository;
 import com.winlator.core.DefaultVersion;
 import com.winlator.core.EnvVars;
 import com.winlator.core.FileUtils;
@@ -152,6 +156,24 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     private MagnifierView magnifierView;
     private DebugDialog debugDialog;
     public int frameRatingWindowId = -1;
+
+    /* ── 游玩时长记账 ──────────────────────────────────────────────────────
+     * 统计页按快捷方式路径（shortcut_path）累计时长，所以这里也用同一个 key。
+     * 每 60 秒把已经玩掉的时间写进 prefs：进程被杀、系统清理、断电最多只丢 1 分钟，
+     * 而不是「一晚上全丢」—— 之前 GamePlaytimeRepository.record 根本没人调，统计永远是 0。
+     */
+    private static final long PLAYTIME_TICK_MS = 60000L;
+    private static final long PLAYTIME_MIN_CHUNK_MS = 10000L;
+    private String playtimeUri;
+    private long playtimeLastTick;
+    private final Handler playtimeHandler = new Handler(Looper.getMainLooper());
+    private final Runnable playtimeTicker = new Runnable() {
+        @Override
+        public void run() {
+            flushPlaytime();
+            if (playtimeUri != null && playtimeLastTick > 0) playtimeHandler.postDelayed(this, PLAYTIME_TICK_MS);
+        }
+    };
     private Win32AppWorkarounds win32AppWorkarounds;
     private String screenEffectProfile;
 
@@ -221,7 +243,10 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             if (wineInfo != WineInfo.MAIN_WINE_INFO) rootFS.setWinePath(wineInfo.path);
 
             String shortcutPath = getIntent().getStringExtra("shortcut_path");
-            if (shortcutPath != null && !shortcutPath.isEmpty()) shortcut = new Shortcut(container, new File(shortcutPath));
+            if (shortcutPath != null && !shortcutPath.isEmpty()) {
+                shortcut = new Shortcut(container, new File(shortcutPath));
+                playtimeUri = shortcutPath;
+            }
 
             launchArgs = new LaunchArgs(parseLaunchOverrides(), shortcut, getIntent().hasExtra("exec_path"));
 
@@ -396,10 +421,39 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         }
     }
 
+    /** 会话开始（回到前台）：起计时器。只统计「真的在前台玩」的时间，切后台不累加。 */
+    private void startPlaytimeSession() {
+        if (playtimeUri == null) return;
+        playtimeLastTick = SystemClock.elapsedRealtime();
+        playtimeHandler.removeCallbacks(playtimeTicker);
+        playtimeHandler.postDelayed(playtimeTicker, PLAYTIME_TICK_MS);
+    }
+
+    /** 把这次 tick 里玩掉的时间入账；[playtimeLastTick] 随之前移，可重复调用。 */
+    private void flushPlaytime() {
+        if (playtimeUri == null || playtimeLastTick <= 0) return;
+        long now = SystemClock.elapsedRealtime();
+        long elapsed = now - playtimeLastTick;
+        playtimeLastTick = now;
+        if (elapsed < PLAYTIME_MIN_CHUNK_MS) return;
+        try {
+            GamePlaytimeRepository.record(this, playtimeUri, elapsed);
+        }
+        catch (Throwable ignored) {}
+    }
+
+    /** 会话结束（切后台 / 退出 / 销毁）：结算最后一段并停表。 */
+    private void stopPlaytimeSession() {
+        playtimeHandler.removeCallbacks(playtimeTicker);
+        flushPlaytime();
+        playtimeLastTick = 0;
+    }
+
     @Override
     public void onResume() {
         super.onResume();
         sessionVisible = true;
+        startPlaytimeSession();
         if (environment != null) {
             xServerView.onResume();
             environment.onResume();
@@ -419,6 +473,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     @Override
     public void onPause() {
         ForegroundService.onPauseSession(this);
+        // 先结算游玩时长，再让容器进后台：切后台不累计，但已经玩掉的那段必须落盘。
+        stopPlaytimeSession();
         // 切后台前把指针按键状态清零：容器被 SIGSTOP 之后系统仍可能吞掉 UP，
         // 回到前台时那个「按住的左键」会让游戏一直处在拖拽状态，点哪都没反应。
         if (xServer != null) xServer.forceReleasePointerButtons();
@@ -439,6 +495,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
     @Override
     protected void onDestroy() {
+        stopPlaytimeSession();
         if (containerWatchdog != null) {
             containerWatchdog.stop();
             containerWatchdog = null;

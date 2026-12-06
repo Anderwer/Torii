@@ -25,6 +25,7 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.winlator.R;
 import com.winlator.XServerDisplayActivity;
 import com.winlator.container.Container;
+import com.winlator.galbox.core.game.GameDisplayNameStore;
 import com.winlator.container.ContainerManager;
 import com.winlator.core.AppUtils;
 import com.winlator.galbox.ui.GalboxLibraryActions;
@@ -463,13 +464,19 @@ public class GalboxHomeFragment extends Fragment {
 
     private void renameGame(GalboxGame game) {
         android.widget.EditText input = new android.widget.EditText(requireContext());
-        input.setText(game.title);
+        input.setSingleLine(true);
+        String custom = GameDisplayNameStore.get(requireContext(), game.shortcutPath());
+        input.setText(custom != null ? custom : game.title);
+        input.setSelection(input.getText().length());
         new AlertDialog.Builder(requireContext())
             .setTitle(R.string.galbox_rename)
             .setView(input)
             .setPositiveButton(R.string.galbox_ok, (d, w) -> {
-                if (GalboxLibrary.rename(game.container, game, input.getText().toString())) reload();
-                else AppUtils.showToast(requireContext(), getString(R.string.galbox_rename_failed));
+                // 只改「显示名」：想写中文、符号都行，磁盘上的目录名和 .desktop 快捷方式不动，
+                // 所以不会把容器里的路径搞歪，也不会因为中文目录名让游戏打不开。
+                // 清空输入即恢复成原来的名字。
+                GameDisplayNameStore.set(requireContext(), game.shortcutPath(), String.valueOf(input.getText()));
+                reload();
             })
             .setNegativeButton(R.string.galbox_cancel, null)
             .show();

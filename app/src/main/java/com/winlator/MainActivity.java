@@ -31,6 +31,7 @@ import com.winlator.core.AppUtils;
 import com.winlator.core.Callback;
 import com.winlator.core.LocaleHelper;
 import com.winlator.core.PreloaderDialog;
+import com.winlator.core.RuntimePack;
 import com.winlator.xenvironment.RootFSInstaller;
 
 public class MainActivity extends AppCompatActivity implements NavigationView.OnNavigationItemSelectedListener {
@@ -98,6 +99,34 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
                 showFragment(new ContainerFileManagerFragment(containerId, startPath));
             }
         }
+
+        drawerLayout.postDelayed(this::warnIfRuntimePackMissing, 1200L);
+    }
+
+    /**
+     * 精简安装包（约 12.5MB）里没有运行环境，靠的是「装过一次完整版」导出的私有副本。
+     * 副本缺失时只把话说清楚，不阻断任何操作：已经装好的游戏照常能启动，
+     * 只有新建容器 / 切换驱动才真的会用到那些被搬出去的资源。
+     */
+    private void warnIfRuntimePackMissing() {
+        if (RuntimePack.isReady(this)) return;
+        try (java.io.InputStream probe = getAssets().open("rootfs.tzst")) {
+            return; // 安装包里还带着运行环境（完整版），不需要提示
+        }
+        catch (java.io.IOException ignored) {}
+
+        SharedPreferences warned = getSharedPreferences("torii_runtime", MODE_PRIVATE);
+        String key = "warned_" + AppUtils.getVersionCode(this);
+        if (warned.getBoolean(key, false) || isFinishing()) return;
+        warned.edit().putBoolean(key, true).apply();
+
+        new androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("运行环境未就绪")
+            .setMessage("这一版是精简安装包，运行环境（约 208MB）需要先装一次完整版才会生成到这里。\n\n"
+                + "已经装好的游戏不受影响；新建容器或切换驱动之前，请先安装一次 v0.4.7 完整包"
+                + "（Releases 里那个 230MB 的 APK，覆盖安装即可，不用卸载）。")
+            .setPositiveButton("知道了", null)
+            .show();
     }
 
     @Override

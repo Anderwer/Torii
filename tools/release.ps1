@@ -1,4 +1,4 @@
-<#
+﻿<#
 发布助手：把「发布说明 + APK」发成 GitHub Release，并发完回读校验。
 
 存在的理由（踩过）：`Invoke-RestMethod -Body <字符串>` 会按 ASCII 发送，中文全部变成 '?'。

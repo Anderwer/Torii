@@ -687,6 +687,40 @@ APK 的 v2/v3 签名是对**整个文件**算摘要再签名的，改任何一�
   每个新提交都校验了 `tree.sha` 与旧提交一致，校验不过就中止、不动任何 ref。
 - 新增 `tools/release.ps1`：以后发版只走这个脚本，它强制 UTF-8 字节 + charset，并且发完
   GET 回来检查说明里有没有 `????`，有就直接抛错。
+  （脚本本身要存成 **UTF-8 with BOM**：这台机器的 PowerShell 是 5.1，读无 BOM 的 .ps1 会按
+  系统 ANSI（936）解码，中文直接变成乱码并抛出「字符串缺少终止符」。）
+
+## 24. 2026-12-06：游玩时长永远是 0 + 首页不能写中文名
+
+### 时长
+
+`GamePlaytimeRepository.record()` 写好了却**从来没有调用点** —— 仓库、统计页、`observe` 都在，
+就是没人往里写，所以统计页永远显示 `0h`，每款游戏都是 `—`。
+
+处理：由容器会话自己记账（`XServerDisplayActivity`）：
+
+- `onResume` 起 60 秒 tick，每次 tick 把已玩时间写进 prefs：进程被杀 / 系统清理 / 断电最多丢 1 分钟；
+- `onPause`（切后台）、`onDestroy`、退出时结算最后一段；
+- key 用 `shortcut_path`，与统计页读的 key 完全一致，不需要重新导入；
+- 用 `SystemClock.elapsedRealtime()` 而非墙上时钟，改系统时间不影响。
+
+之前那一晚没有被记录过，补不回来。
+
+### 中文名
+
+`GalboxLibrary.rename()` 是把 `C:\Galgame\<目录名>` 和 `.desktop` 一起改名 —— 等于搬运容器里的
+真实路径，慢、有风险，中文目录名还可能让游戏打不开。现在「重命名」只改**显示名**：
+
+- 新增 `galbox/core/game/GameDisplayNameStore`（SharedPreferences，key 为快捷方式路径）；
+- `GalboxGame.toScanGame(context)` 用覆盖名替换 `title`，书架 / 详情抽屉 / 统计页三处一起生效；
+- 输入框清空 = 恢复原名，磁盘上零改动。
+
+### 发布
+
+`0.4.8` 是**第一个代码包**：`13,116,581 B`（12.5MB），APK 内 `.tzst`/`.sf2` 条目数为 0。
+运行环境从 `Android/data/<包名>/files/runtime/` 读（由 0.4.7 完整版导出）。
+副本缺失时 `MainActivity` 会弹一次明确提示（不阻断：已有游戏照常启动）。
+
 
 
 

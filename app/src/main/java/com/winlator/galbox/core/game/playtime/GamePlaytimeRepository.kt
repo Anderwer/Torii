@@ -44,6 +44,7 @@ object GamePlaytimeRepository {
         if (gameUri.isBlank()) 0L else flowFor(context, gameUri).value.totalMillis
 
     /** 记录一次游玩；[sessionMillis] 由调用方用计时器算好。 */
+    @JvmStatic
     fun record(context: Context, gameUri: String, sessionMillis: Long) {
         if (gameUri.isBlank() || sessionMillis <= 0L) return
         val flow = flowFor(context, gameUri)
