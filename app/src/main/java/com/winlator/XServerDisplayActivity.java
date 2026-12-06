@@ -164,6 +164,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     private boolean debugWine;
     /** 本次会话是否把汉化补丁的 LocaleEmulator 换成了空桩（换过就要把语言切成日文） */
     private boolean localeEmulatorPatched;
+    /** 这次会话是否已经把「游戏窗口尺寸」学进容器配置（只学一次） */
+    private boolean learnedGameScreenSize;
     private DebugDialog debugDialog;
     public int frameRatingWindowId = -1;
 
@@ -328,6 +330,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                     updateCursorVisibility();
                     preloaderDialog.closeOnUiThread();
                     flags[0] = true;
+                    learnGameScreenSize(window);
                     // 游戏窗口出现了：等它把第一帧画完，自动发一次 Alt+Enter 切全屏。
                     // 绝大多数 Galgame 引擎（包括这套 TamoSys）都把 Alt+Enter 当「切换全屏」，
                     // 不切的话窗口只有 1960×1102 这种尺寸，桌面里会空出一大圈黑。
@@ -772,6 +775,34 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         }
     }
 
+    /**
+     * 把这次窗口的尺寸记成容器的屏幕尺寸。
+     *
+     * <p>Galbox 建容器时固定写 1280×720，但很多 Galgame 自己开 1600×900 / 1960×1102 的窗口 ——
+     * 窗口比桌面大，wine 只会把它摆得乱七八糟还裁掉一截，看起来就像「没全屏、还不在中间」。
+     * 这里学到游戏真正想要的尺寸后写进容器，下一次启动桌面就等于窗口，画面自然铺满。
+     */
+    private void learnGameScreenSize(Window window) {
+        if (learnedGameScreenSize) return;
+        learnedGameScreenSize = true;
+
+        int width = window.getWidth();
+        int height = window.getHeight();
+        if (width < 320 || height < 200) return;
+
+        ScreenInfo current = screenInfo;
+        if (Math.abs(width - current.width) <= 8 && Math.abs(height - current.height) <= 8) return;
+
+        int maxWidth = AppUtils.getScreenWidth();
+        int maxHeight = AppUtils.getScreenHeight();
+        width = Math.min(width, maxWidth);
+        height = Math.min(height, maxHeight);
+        if ((width & 1) != 0) width--;
+        if ((height & 1) != 0) height--;
+
+        container.setScreenSize(width + "x" + height);
+        container.saveData();
+    }
     private void setupWineSystemFiles() {
 
         String appVersion = String.valueOf(AppUtils.getVersionCode(this));
