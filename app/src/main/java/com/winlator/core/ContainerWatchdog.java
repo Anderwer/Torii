@@ -21,6 +21,7 @@ public class ContainerWatchdog implements Runnable {
     private static final long TICK_MS = 1000L;
 
     private final BooleanSupplier visible;
+    private volatile Runnable inputHealthGuard;
     private HandlerThread thread;
     private Handler handler;
     private volatile boolean running;
@@ -28,6 +29,11 @@ public class ContainerWatchdog implements Runnable {
 
     public ContainerWatchdog(BooleanSupplier visible) {
         this.visible = visible;
+    }
+
+    /** 每次 tick 顺带跑一次输入状态自愈（不允许阻塞，也不允许写文件）。 */
+    public void setInputHealthGuard(Runnable inputHealthGuard) {
+        this.inputHealthGuard = inputHealthGuard;
     }
 
     public void start() {
@@ -65,6 +71,14 @@ public class ContainerWatchdog implements Runnable {
 
     private void tick() {
         if (!isVisible()) return;
+
+        if (inputHealthGuard != null) {
+            try {
+                inputHealthGuard.run();
+            }
+            catch (Throwable ignored) {}
+        }
+
         int stopped = GuestProcessControl.stoppedCount();
         if (stopped <= 0) return;
 

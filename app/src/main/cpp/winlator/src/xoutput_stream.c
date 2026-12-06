@@ -2,6 +2,9 @@
 #include <string.h>
 #include <jni.h>
 #include <unistd.h>
+#include <errno.h>
+#include <sys/socket.h>
+#include <sys/time.h>
 
 #include "winlator.h"
 #include "socket_utils.h"
@@ -33,6 +36,13 @@ static XOutputStream* XOutputStream_allocate(int fd, int initialCapacity) {
     outputStream->buffer.data = calloc(initialCapacity, 1);
     outputStream->buffer.capacity = initialCapacity;
     outputStream->buffer.limit = initialCapacity;
+
+    // 写不出去时最多等 10 秒。默认是无限阻塞：guest 一旦不再读这个 socket（它的消息循环
+    // 卡住、或者进程已经死了但 fd 还没被回收），write() 就会把调用线程永远挂在 JNI 里 ——
+    // 输入事件是 UI 线程写出去的，于是整个界面冻结在最后一帧上，看起来就是「游戏卡死」。
+    struct timeval sendTimeout = {10, 0};
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &sendTimeout, sizeof(sendTimeout));
+
     return outputStream;
 }
 
@@ -43,19 +53,48 @@ static void XOutputStream_destroy(XOutputStream* outputStream) {
 }
 
 static jboolean XOutputStream_send(XOutputStream* outputStream) {
-    if (outputStream->buffer.position == 0) return JNI_TRUE;
-    outputStream->buffer.limit = outputStream->buffer.position;
+    int total = outputStream->buffer.position;
+    outputStream->buffer.limit = total;
     outputStream->buffer.position = 0;
-
-    int bytesSent;
-    if (outputStream->ancillaryFd > 0) {
-        bytesSent = send_fds(outputStream->fd, &outputStream->ancillaryFd, 1, outputStream->buffer.data, outputStream->buffer.limit);
-        outputStream->ancillaryFd = 0;
+    if (total <= 0) {
+        outputStream->buffer.limit = outputStream->buffer.capacity;
+        return JNI_TRUE;
     }
-    else bytesSent = write(outputStream->fd, outputStream->buffer.data, outputStream->buffer.limit);
 
+    char* data = (char*)outputStream->buffer.data;
+    int written = 0;
+    jboolean ok = JNI_TRUE;
+
+    // 必须把整块写完。原来的实现只调用一次 write() 就重置 position：只要 write()
+    // 少写了一段（socket 缓冲区将满时就会发生），剩下的字节就被静默丢掉，
+    // guest 的 X11 流从此错位 —— 之后的每个事件都被解析成垃圾，输入会「逐渐失效」，
+    // 而且是永久性的，只能重开容器。这就是「跑久了鼠标先失灵、然后彻底卡死」的成因之一。
+    while (written < total) {
+        int remaining = total - written;
+        int result;
+
+        if (outputStream->ancillaryFd > 0) {
+            result = send_fds(outputStream->fd, &outputStream->ancillaryFd, 1, data + written, remaining);
+            if (result >= 0) outputStream->ancillaryFd = 0;
+        }
+        else result = write(outputStream->fd, data + written, remaining);
+
+        if (result > 0) {
+            written += result;
+            continue;
+        }
+        if (result < 0 && errno == EINTR) continue;
+
+        // 写不动了（对端已死 / 超时）。不能只丢一半：X11 流错位比断线更难排查。
+        // 半关闭连接，让 epoll 线程按正常路径回收这个客户端。
+        shutdown(outputStream->fd, SHUT_RDWR);
+        ok = JNI_FALSE;
+        break;
+    }
+
+    outputStream->buffer.position = 0;
     outputStream->buffer.limit = outputStream->buffer.capacity;
-    return bytesSent >= 0 ? JNI_TRUE : JNI_FALSE;
+    return ok;
 }
 
 JNIEXPORT jlong JNICALL

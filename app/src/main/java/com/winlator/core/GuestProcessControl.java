@@ -34,6 +34,9 @@ import java.util.Locale;
  */
 public final class GuestProcessControl {
 
+    /** 我们自己发过 SIGSTOP、还没恢复的 pid。只恢复自己停的，不跟别人的停止态较劲。 */
+    private static final HashSet<Integer> suspendedPids = new HashSet<>();
+
     private GuestProcessControl() {}
 
     public static final class Entry {
@@ -45,7 +48,11 @@ public final class GuestProcessControl {
         public boolean guest;
 
         public boolean isStopped() {
-            return state == 'T' || state == 't';
+            // 只认大写 T（整组 SIGSTOP 停下）。小写 t 是「被 ptrace 跟踪」的停止态，
+            // wine 的异常处理 / winedbg 会短暂进入这个状态，它是正常现象 ——
+            // 把它当成「卡住」会让守护线程每秒对着一个正在被跟踪的进程灌 SIGCONT，
+            // 反而把它从调试停止态里拽出来，跑久了就是各种莫名卡顿。
+            return state == 'T';
         }
 
         public String describe() {
@@ -137,28 +144,43 @@ public final class GuestProcessControl {
     /**
      * 无条件恢复所有 guest 进程。
      *
-     * <p>不看进程当前状态，也不判断它是被谁停住的：SIGCONT 对已经在跑的进程是空操作，
-     * 对停住的进程才是它需要的。宁多发几千次信号，也不留一个停住的进程。
+     * <p>恢复范围：我们自己发过 SIGSTOP 的进程（记录在 {@link #suspendedPids}）＋ 当前处于
+     * 整组停止态（{@code T}）的 guest 进程。两条合起来足以保证「我们停住的，一定被恢复」，
+     * 同时不会去碰被 ptrace 跟踪的正常进程（{@code t}）。
      *
      * @return 收到 SIGCONT 的进程数量
      */
     public static int resumeAll() {
         List<Entry> entries = scan();
-        int count = 0;
+
+        HashSet<Integer> targets = new HashSet<>();
+        synchronized (suspendedPids) {
+            targets.addAll(suspendedPids);
+            suspendedPids.clear();
+        }
         for (Entry entry : entries) {
-            if (!entry.guest) continue;
-            if (signal(entry.pid, OsConstants.SIGCONT)) count++;
+            if (entry.guest && entry.isStopped()) targets.add(entry.pid);
+        }
+
+        int count = 0;
+        for (Integer pid : targets) {
+            if (signal(pid, OsConstants.SIGCONT)) count++;
         }
         return count;
     }
 
-    /** 暂停所有 guest 进程（「切到后台暂停容器」用）。 */
+    /** 暂停所有 guest 进程（「切到后台暂停容器」用），并记住停下来的是谁。 */
     public static int suspendAll() {
         List<Entry> entries = scan();
         int count = 0;
         for (Entry entry : entries) {
             if (!entry.guest || entry.isStopped()) continue;
-            if (signal(entry.pid, OsConstants.SIGSTOP)) count++;
+            if (signal(entry.pid, OsConstants.SIGSTOP)) {
+                synchronized (suspendedPids) {
+                    suspendedPids.add(entry.pid);
+                }
+                count++;
+            }
         }
         return count;
     }

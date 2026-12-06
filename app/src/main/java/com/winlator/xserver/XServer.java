@@ -16,6 +16,8 @@ import com.winlator.xserver.extensions.SyncExtension;
 import com.winlator.xserver.extensions.XComposite;
 import com.winlator.xserver.extensions.XInputExtension;
 
+import android.os.SystemClock;
+
 import java.nio.charset.Charset;
 import java.util.EnumMap;
 import java.util.concurrent.locks.ReentrantLock;
@@ -149,6 +151,7 @@ public class XServer {
         try (XLock lock = lock(Lockable.WINDOW_MANAGER, Lockable.INPUT_DEVICE)) {
             pointer.setPosition(x, y);
         }
+        markInput();
     }
 
     public void injectPointerMoveDelta(int dx, int dy) {
@@ -159,12 +162,61 @@ public class XServer {
             XInputExtension xInputExtension = getExtension(XInputExtension.class);
             if (xInputExtension != null) xInputExtension.sendRawMotion(dx, dy);
         }
+        markInput();
     }
 
-    // 鼠标键引用计数（借鉴触控优化版）：多个元素按住同一键时，只有最后一个释放才真正松开，
-    // 避免单独的鼠标键按钮点击静默打断点击触摸板的按住状态
+    // 鼠标键引用计数：多个元素按住同一键时，只有最后一个释放才真正松开，
+    // 避免单独的鼠标键按钮点击静默打断点击触摸板的按住状态。
+    // 注意：计数只用于「延迟」松开，绝不用来「丢弃」松开 —— 见 injectPointerButtonRelease。
     private int lbtn;
     private int rbtn;
+    private volatile long lastInputUptime = SystemClock.uptimeMillis();
+
+    /** 记录一次「人真的在操作」的时间点，供输入状态自愈判断用。 */
+    private void markInput() {
+        lastInputUptime = SystemClock.uptimeMillis();
+    }
+
+    /** 距离最后一次任何输入（指针移动、按键、键盘）过去了多少毫秒。 */
+    public long millisSinceLastInput() {
+        return SystemClock.uptimeMillis() - lastInputUptime;
+    }
+
+    /** 还有鼠标键处于「按下」状态吗（自愈判断入口）。 */
+    public boolean hasPressedPointerButtons() {
+        return !pointer.getButtonMask().isEmpty();
+    }
+
+    /**
+     * 把指针按键状态强制清空（并解除按下时产生的隐式抓取）。
+     *
+     * <p>存在的意义：触控序列的 release 可能被系统吞掉（来电、下拉通知、切后台、多指中断），
+     * 一旦漏掉，guest 会一直以为左键按着 —— 表现就是「点哪都没反应，但键盘还能推进剧情」。
+     * 只要有任何一处发现状态不自洽，调这个函数就能把指针救回来，不需要重启容器。
+     */
+    public void forceReleasePointerButtons() {
+        lbtn = 0;
+        rbtn = 0;
+
+        try (XLock lock = lock(Lockable.WINDOW_MANAGER, Lockable.INPUT_DEVICE)) {
+            for (Pointer.Button button : Pointer.Button.values()) {
+                if (pointer.isButtonPressed(button)) pointer.setButton(button, false);
+            }
+
+            XInputExtension xInputExtension = getExtension(XInputExtension.class);
+            if (xInputExtension != null) {
+                xInputExtension.sendRawButtonState(Pointer.Button.BUTTON_LEFT.code(), false);
+                xInputExtension.sendRawButtonState(Pointer.Button.BUTTON_RIGHT.code(), false);
+                xInputExtension.sendRawButtonState(Pointer.Button.BUTTON_MIDDLE.code(), false);
+            }
+
+            // 隐式抓取是「按下时抓、松开全部键时放」配对的，漏掉 release 就会永久占着抓取，
+            // 之后所有指针事件都被投递给那个旧窗口，同样表现为「鼠标失灵」。
+            if (grabManager.isReleaseWithButtons()) grabManager.deactivatePointerGrab();
+        }
+
+        markInput();
+    }
 
     public void injectPointerButtonPress(Pointer.Button buttonCode) {
         if (buttonCode == Pointer.Button.BUTTON_LEFT) lbtn++;
@@ -175,12 +227,16 @@ public class XServer {
             XInputExtension xInputExtension = getExtension(XInputExtension.class);
             if (xInputExtension != null) xInputExtension.sendRawButtonState(buttonCode.code(), true);
         }
+        markInput();
     }
 
     public void injectPointerButtonRelease(Pointer.Button buttonCode) {
-        // 左/右键走引用计数：只有最后一个持有者释放时才真正松开；中键/滚轮不计数，直接释放
+        // 左/右键走引用计数：只有最后一个持有者释放时才真正松开；中键/滚轮不计数，直接释放。
+        //
+        // 这里故意没有「计数为 0 就直接 return」：那种写法把一次漏掉的按压变成了永久状态。
+        // 计数天然会漂移（多指、元素被禁用、触控被系统取消），而 pointer.setButton(false)
+        // 本身是幂等的 —— 松开一个本来就没按的键什么都不做，所以宁可多松一次。
         if (buttonCode == Pointer.Button.BUTTON_LEFT) {
-            if (lbtn == 0) return;
             if (lbtn > 1) {
                 lbtn--;
                 return;
@@ -188,7 +244,6 @@ public class XServer {
             lbtn = 0;
         }
         else if (buttonCode == Pointer.Button.BUTTON_RIGHT) {
-            if (rbtn == 0) return;
             if (rbtn > 1) {
                 rbtn--;
                 return;
@@ -201,6 +256,7 @@ public class XServer {
             XInputExtension xInputExtension = getExtension(XInputExtension.class);
             if (xInputExtension != null) xInputExtension.sendRawButtonState(buttonCode.code(), false);
         }
+        markInput();
     }
 
     public void injectKeyPress(XKeycode xKeycode) {
@@ -211,12 +267,14 @@ public class XServer {
         try (XLock lock = lock(Lockable.WINDOW_MANAGER, Lockable.INPUT_DEVICE)) {
             keyboard.setKeyPress(xKeycode.id, keysym);
         }
+        markInput();
     }
 
     public void injectKeyRelease(XKeycode xKeycode) {
         try (XLock lock = lock(Lockable.WINDOW_MANAGER, Lockable.INPUT_DEVICE)) {
             keyboard.setKeyRelease(xKeycode.id);
         }
+        markInput();
     }
 
     private Extension[] setupExtensions() {

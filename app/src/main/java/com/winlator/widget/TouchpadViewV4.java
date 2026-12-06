@@ -78,6 +78,17 @@ public class TouchpadViewV4 extends View implements View.OnCapturedPointerListen
     private float lastMidY = 0;
     private float scrollAccum = 0;
 
+    // ── 按下/松开的唯一权威状态 ────────────────────────────────────────────
+    // 这对字段替代了「靠全局引用计数兜底」的写法。多指、来电、下拉通知、切后台都可能让
+    // 系统吞掉 ACTION_UP，只要有一次漏掉 release，guest 就会永久以为左键按着：
+    // 画面还在动、键盘还能推进剧情，但点哪都没反应。现在按键的归属记在视图自己身上，
+    // 任何一次收尾都会把按住的键全部放掉。
+    private boolean leftHeld = false;
+    private boolean rightHeld = false;
+    private boolean touchDown = false;
+    private int lastInjectedX = -1;
+    private int lastInjectedY = -1;
+
     private final Runnable longPressRunnable = () -> {
         if (dragging || longPressFired || numFingers != 1) return;
         longPressFired = true;
@@ -142,7 +153,7 @@ public class TouchpadViewV4 extends View implements View.OnCapturedPointerListen
                y >= displayOffsetY && y <= displayOffsetY + displayHeight;
     }
 
-    /** 屏幕点 → 容器坐标 → 指针绝对移动。 */
+    /** 屏幕点 → 容器坐标 → 指针绝对移动。像素没变就不发，避免一次拖动灌进几千条无用事件。 */
     private void movePointerTo(float x, float y) {
         if (!isInDisplayArea(x, y)) return;
         float[] tp = XForm.transformPoint(xform, x, y);
@@ -150,23 +161,45 @@ public class TouchpadViewV4 extends View implements View.OnCapturedPointerListen
         int py = (int)tp[1];
         px = Math.max(0, Math.min(px, xServer.screenInfo.width - 1));
         py = Math.max(0, Math.min(py, xServer.screenInfo.height - 1));
+        if (px == lastInjectedX && py == lastInjectedY) return;
+        lastInjectedX = px;
+        lastInjectedY = py;
         xServer.injectPointerMove(px, py);
     }
 
     private void pressLeft() {
-        if (pointerButtonLeftEnabled) xServer.injectPointerButtonPress(Pointer.Button.BUTTON_LEFT);
+        if (!pointerButtonLeftEnabled || leftHeld) return;
+        leftHeld = true;
+        xServer.injectPointerButtonPress(Pointer.Button.BUTTON_LEFT);
     }
 
+    /** 只松开「本视图按下的」键：多按一次会把别的输入元素的按住状态一起清掉。 */
     private void releaseLeft() {
-        if (pointerButtonLeftEnabled) xServer.injectPointerButtonRelease(Pointer.Button.BUTTON_LEFT);
+        if (!leftHeld) return;
+        leftHeld = false;
+        xServer.injectPointerButtonRelease(Pointer.Button.BUTTON_LEFT);
     }
 
     private void pressRight() {
-        if (pointerButtonRightEnabled) xServer.injectPointerButtonPress(Pointer.Button.BUTTON_RIGHT);
+        if (!pointerButtonRightEnabled || rightHeld) return;
+        rightHeld = true;
+        xServer.injectPointerButtonPress(Pointer.Button.BUTTON_RIGHT);
     }
 
     private void releaseRight() {
-        if (pointerButtonRightEnabled) xServer.injectPointerButtonRelease(Pointer.Button.BUTTON_RIGHT);
+        if (!rightHeld) return;
+        rightHeld = false;
+        xServer.injectPointerButtonRelease(Pointer.Button.BUTTON_RIGHT);
+    }
+
+    /** 一次手势收尾时无条件调用：不管走的是哪条分支，离开时都不能带着按下的键。 */
+    private void releaseHeldButtons() {
+        releaseLeft();
+        releaseRight();
+    }
+
+    public boolean isTouchDown() {
+        return touchDown;
     }
 
     private void clickAt(float x, float y) {
@@ -199,6 +232,17 @@ public class TouchpadViewV4 extends View implements View.OnCapturedPointerListen
         int action = event.getActionMasked();
         switch (action) {
             case MotionEvent.ACTION_DOWN: {
+                // 新的一次触控序列。上一轮如果因为系统吞掉 UP（来电、下拉通知、切后台、
+                // 手势导航抢触摸）而残留了按住的键，这里一次清干净 —— 否则 guest 会一直
+                // 以为左键还按着，表现就是「点哪都没反应，但键盘还能推进剧情」。
+                if (leftHeld || rightHeld) {
+                    leftHeld = false;
+                    rightHeld = false;
+                    xServer.forceReleasePointerButtons();
+                }
+                lastInjectedX = -1;
+                lastInjectedY = -1;
+                touchDown = true;
                 numFingers = 1;
                 twoFingerGesture = false;
                 scrollConsumed = false;
@@ -213,10 +257,25 @@ public class TouchpadViewV4 extends View implements View.OnCapturedPointerListen
                 break;
             }
             case MotionEvent.ACTION_POINTER_DOWN: {
+                // 单指 → 多指：单指阶段按住的键必须在此刻放开。多指手势的收尾走 ACTION_UP
+                // 的双指分支，那条路径不再负责单指阶段的键，漏在这里就是永久卡住。
+                releaseHeldButtons();
+                dragging = false;
+                longPressFired = false;
                 numFingers = event.getPointerCount();
                 twoFingerGesture = true;
                 handler.removeCallbacks(longPressRunnable);
                 lastMidY = midY(event);
+                break;
+            }
+            case MotionEvent.ACTION_POINTER_UP: {
+                // 多指 → 单指：双指手势到此为止，剩下的手指按新的一段手势处理。
+                if (event.getPointerCount() - 1 <= 1) {
+                    releaseHeldButtons();
+                    twoFingerGesture = false;
+                    numFingers = 1;
+                    scrollAccum = 0;
+                }
                 break;
             }
             case MotionEvent.ACTION_MOVE: {
@@ -259,9 +318,10 @@ public class TouchpadViewV4 extends View implements View.OnCapturedPointerListen
             }
             case MotionEvent.ACTION_UP: {
                 handler.removeCallbacks(longPressRunnable);
+                touchDown = false;
                 long duration = System.currentTimeMillis() - touchTime;
                 if (twoFingerGesture) {
-                    if (!scrollConsumed && duration < TAP_MS && twoFingersRightClick) {
+                    if (!scrollConsumed && duration < TAP_MS && twoFingersRightClick && !leftHeld && !rightHeld) {
                         movePointerTo(event.getX(), event.getY());
                         if (swapMouseButtons) {
                             pressLeft();
@@ -272,19 +332,15 @@ public class TouchpadViewV4 extends View implements View.OnCapturedPointerListen
                             releaseRight();
                         }
                     }
+                    releaseHeldButtons();
                     twoFingerGesture = false;
                     numFingers = 0;
                     dragging = false;
                     longPressFired = false;
                     break;
                 }
-                if (dragging) {
-                    if (swapMouseButtons) releaseRight();
-                    else releaseLeft();
-                }
-                else if (longPressFired) {
-                    if (swapMouseButtons) releaseLeft();
-                    else releaseRight();
+                if (dragging || longPressFired || leftHeld || rightHeld) {
+                    releaseHeldButtons();
                 }
                 else if (duration < TAP_MS + 300) {
                     clickAt(event.getX(), event.getY());
@@ -296,14 +352,8 @@ public class TouchpadViewV4 extends View implements View.OnCapturedPointerListen
             }
             case MotionEvent.ACTION_CANCEL: {
                 handler.removeCallbacks(longPressRunnable);
-                if (dragging) {
-                    if (swapMouseButtons) releaseRight();
-                    else releaseLeft();
-                }
-                if (longPressFired) {
-                    if (swapMouseButtons) releaseLeft();
-                    else releaseRight();
-                }
+                touchDown = false;
+                releaseHeldButtons();
                 dragging = false;
                 longPressFired = false;
                 twoFingerGesture = false;
@@ -313,6 +363,16 @@ public class TouchpadViewV4 extends View implements View.OnCapturedPointerListen
         }
         return true;
     }
+
+    @Override
+    public void setEnabled(boolean enabled) {
+        if (!enabled) {
+            releaseHeldButtons();
+            touchDown = false;
+        }
+        super.setEnabled(enabled);
+    }
+
 
     /* ───────────────────────── 外部鼠标 ───────────────────────── */
 

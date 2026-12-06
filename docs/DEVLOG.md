@@ -534,6 +534,75 @@ UU远程那种平板触控 —— **手指落在哪，Windows 指针就在哪**�
 - 加载遮罩的文字跟着阶段走（正在准备 Wine 系统文件 / 正在解压图形驱动 / 正在配置音频驱动 /
   正在启动容器），卡住时一眼看出停在哪一步。
 
+## 20. 2026-12-06：跑久了「鼠标点不动、键盘还能推进剧情」，最后整块卡死
+
+现象（真机复现）：
+
+1. 玩一段时间后，点屏幕没有任何反应 —— 但画面还在动，剧情还在跑；
+2. 换成框架自带的键盘按键，剧情还能推进；
+3. 再过一会儿键盘也不管用了；
+4. 最后画面定在最后一帧，整块卡死。
+
+用户问是不是内存 / 显存不足。**不是**，理由很直接：如果是 OOM，进程会被系统杀掉、画面直接黑掉或
+退出；如果是显存（Adreno 是共享内存，且 `maxDeviceMemory=0` 不设上限），症状是花屏、黑屏、
+驱动报错。这里两者都不成立 —— **画面和音频一直正常，坏掉的只有输入**。
+
+### 真正的成因：guest 以为「左键一直按着」
+
+X11 里一次点击 = `ButtonPress` + `ButtonRelease` 一对。`InputDeviceManager` 在按下时会给窗口
+装一个**隐式抓取**，只有「所有按键都松开」时才解除。所以只要漏掉一次 `ButtonRelease`：
+
+- 游戏收到的每一次点击都变成「按下但不松手」，Win32 侧看起来就是按键一直被按住 →
+  `WM_LBUTTONDOWN` 不再产生 → **点哪都没反应**；
+- 键盘走的是另一条路径（`focusedWindow` + `KeyPress`），不受影响 → **键盘还能推进剧情**；
+- 游戏一旦进入「等鼠标松开」的状态，就不再抽取 X 事件，键盘事件也堆在外面没人处理 →
+  **键盘也不行**；消息循环停住，画面不再重绘 → **卡死**。
+
+问题在于「漏掉一次 release」这件事，代码里有三条路都能走到：
+
+| # | 位置 | 机制 |
+|---|---|---|
+| 1 | `TouchpadViewV4.onTouchEvent` | 单指按住拖动（左键已按下）→ 第二根手指落下（`ACTION_POINTER_DOWN`）→ 抬手时 `ACTION_UP` 走双指分支，而双指分支只把 `dragging` 置 false，**从头到尾没有释放左键** |
+| 2 | `XServer.injectPointerButtonRelease` | 左/右键用引用计数，`lbtn == 0` 时直接 `return`。上面漏一次，计数就永远停在 1；之后每次「点一下」都是 +1 再 -1 回到 1，**每一次 release 都被这行丢掉**，状态永久卡死 |
+| 3 | 系统吞掉 `ACTION_UP` | 来电、下拉通知、手势导航抢触摸、切后台，`ACTION_UP` 可能根本不来 |
+
+第 2 条是把「一次意外」放大成「永久故障」的关键：它让自愈变得不可能。
+
+### 顺带查出的第二个坑：X11 流会被写坏
+
+`xoutput_stream.c` 的 `XOutputStream_send()` 只调用一次 `write()` 就把缓冲区 `position` 归零。
+socket 发送缓冲区将满时 `write()` 会**少写一段**，剩下的字节被静默丢掉 —— guest 的 X11 字节流
+从此错位，之后每个事件都被解析成垃圾。这类故障的典型表现同样是「输入逐渐失效」，而且不可恢复。
+另外 `write()` 在阻塞 socket 上可以永久阻塞：输入事件是 UI 线程写出去的，guest 一旦不读，
+**UI 线程就挂在 JNI 里**，整个界面冻结在最后一帧。
+
+### 处理
+
+1. **`TouchpadViewV4` 重写手势收尾**：新增 `leftHeld` / `rightHeld` 作为「本视图按住了什么」的
+   唯一权威；`ACTION_POINTER_DOWN`、`ACTION_POINTER_UP`、`ACTION_UP`、`ACTION_CANCEL`、
+   `setEnabled(false)` 五条路径都无条件 `releaseHeldButtons()`。
+   `ACTION_DOWN` 发现上一轮有残留就直接 `forceReleasePointerButtons()` —— 最多丢一次点击，不会永久卡。
+2. **`XServer.injectPointerButtonRelease` 不再丢弃 release**：计数只用来「延迟」松开，不再用来
+   「拒绝」松开。`pointer.setButton(false)` 本身幂等，多松一次什么都不会发生。
+3. **`XServer.forceReleasePointerButtons()`**：清空所有按下的键、补发 XI2 raw 按键抬起、
+   解除按下时产生的隐式抓取。三处调用：新手势开始、`onPause`、输入状态自愈。
+4. **输入状态自愈**（`ContainerWatchdog` 每秒 tick 顺带跑）：手指不在屏上、没有任何输入超过 15 秒，
+   却还挂着按下的键 → 强制松开。只有「漏了 release」才可能命中，正常长按有手指在屏上，不会误伤。
+5. **`XOutputStream_send` 改成整块写完**：`EINTR` / 短写循环；`SO_SNDTIMEO` 设 10 秒，
+   真写不动就 `shutdown()` 关连接（宁可断线，也不要留下半条事件把流写坏）。
+   顺带修掉 `XOutputStream.write(byte[], offset, length)` 与 `write(ByteBuffer)` 的上界错误
+   （`i < length` 应为 `i < offset + length`）。
+6. **不再把「被 ptrace 跟踪」当成卡死**：`GuestProcessControl.isStopped()` 只认大写 `T`，
+   并记录「自己发过 SIGSTOP 的 pid」，恢复只针对这批 + 当前 `T` 态的进程。
+   原来对所有 guest 无条件灌 `SIGCONT`，跑久了会一直和 wine 的异常处理抢进程状态。
+7. **`TouchpadView.toggleFullscreen()` 补上 V4 分支**（原来漏了，切换全屏后触点换算不更新）。
+
+### 验证
+
+`assembleRelease` 通过，`versionCode 50` / `0.4.5`，签名证书仍是 `db9d5466…`。
+`libwinlator.so` 与 `classes.dex` 都是本次重新编译的产物。
+
+
 
 
 

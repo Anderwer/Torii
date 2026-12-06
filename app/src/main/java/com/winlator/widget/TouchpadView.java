@@ -141,7 +141,14 @@ public class TouchpadView extends FrameLayout {
             ((TouchpadViewV2) impl).toggleFullscreen();
         } else if (impl instanceof TouchpadViewV3) {
             ((TouchpadViewV3) impl).toggleFullscreen();
+        } else if (impl instanceof TouchpadViewV4) {
+            ((TouchpadViewV4) impl).toggleFullscreen();
         }
+    }
+
+    /** 屏幕上当前是否有手指按着（输入状态自愈用：手指还在屏上时不能动指针按键状态）。 */
+    public boolean isTouchDown() {
+        return impl instanceof TouchpadViewV4 && ((TouchpadViewV4) impl).isTouchDown();
     }
 
     public void setSensitivity(float sensitivity) {

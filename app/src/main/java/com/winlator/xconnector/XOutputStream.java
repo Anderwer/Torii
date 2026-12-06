@@ -52,7 +52,10 @@ public class XOutputStream implements XStreamLock {
     }
 
     public void write(byte[] data, int offset, int length) {
-        for (int i = offset; i < length; i++) writeByte(nativePtr, data[i]);
+        // 上界是 offset+length：原来写成 i < length，带非零 offset 时会少写一段，
+        // 造成的同样是「X11 流错位」。调用点目前都是 offset=0，但这是颗定时炸弹。
+        final int end = offset + length;
+        for (int i = offset; i < end; i++) writeByte(nativePtr, data[i]);
     }
 
     public void writeShortAt(int position, short value) {
@@ -82,9 +85,10 @@ public class XOutputStream implements XStreamLock {
             writeByteBuffer(nativePtr, data, data.position(), data.remaining());
         }
         else {
-            for (int i = data.position(), length = data.remaining(); i < length; i++) {
-                writeByte(nativePtr, data.get(i));
-            }
+            // 同一类错误：起点是 position，终点是 position+remaining。
+            final int offset = data.position();
+            final int end = offset + data.remaining();
+            for (int i = offset; i < end; i++) writeByte(nativePtr, data.get(i));
         }
     }
 

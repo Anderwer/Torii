@@ -432,6 +432,9 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     @Override
     public void onPause() {
         ForegroundService.onPauseSession(this);
+        // 切后台前把指针按键状态清零：容器被 SIGSTOP 之后系统仍可能吞掉 UP，
+        // 回到前台时那个「按住的左键」会让游戏一直处在拖拽状态，点哪都没反应。
+        if (xServer != null) xServer.forceReleasePointerButtons();
         super.onPause();
         sessionVisible = isInPictureInPictureMode() || isInMultiWindowMode();
         if (environment != null && !isInPictureInPictureMode() && !isInMultiWindowMode()) {
@@ -763,6 +766,21 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         }
     }
 
+    /** 手指离开屏幕后，按住状态最多再保留这么久；超时就是「漏了 release」，强制松开。 */
+    private static final long POINTER_GUARD_IDLE_MS = 15000;
+
+    private void guardPointerState() {
+        final XServer server = xServer;
+        if (server == null || !server.hasPressedPointerButtons()) return;
+
+        final TouchpadView view = touchpadView;
+        if (view != null && view.isTouchDown()) return;
+
+        if (server.millisSinceLastInput() < POINTER_GUARD_IDLE_MS) return;
+
+        server.forceReleasePointerButtons();
+    }
+
     private void setupUI() {
         FrameLayout rootView = findViewById(R.id.FLXServerDisplay);
         xServerView = new XServerView(this, xServer);
@@ -787,6 +805,11 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             if (!drawerLayout.isDrawerOpen(GravityCompat.START)) drawerLayout.openDrawer(GravityCompat.START);
         });
         rootView.addView(touchpadView);
+
+        // 输入状态自愈：手指不在屏上、也没有任何输入，却还挂着「鼠标键按下」，
+        // 只可能是某次触控序列的 release 被系统吞掉了。不清理的话 guest 会一直以为
+        // 左键按着 —— 画面还在动、键盘还能推进剧情，但点哪都没反应。
+        if (containerWatchdog != null) containerWatchdog.setInputHealthGuard(this::guardPointerState);
 
         if (startFullscreen) {
             renderer.toggleFullscreen();
