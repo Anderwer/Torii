@@ -778,6 +778,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
         if (server.millisSinceLastInput() < POINTER_GUARD_IDLE_MS) return;
 
+        // 走到这里说明真的漏了一次 release。平时不会触发，日志只留这一行（不写文件）。
+        android.util.Log.w("ToriiInput", "指针按键状态不自洽，强制松开");
         server.forceReleasePointerButtons();
     }
 
