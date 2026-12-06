@@ -767,6 +767,23 @@ APK 的 v2/v3 签名是对**整个文件**算摘要再签名的，改任何一�
 首次配置的判定顺序：`RuntimePack.isReady()` → 有就什么都不做；再看安装包里有没有
 `rootfs.tzst`（完整版）→ 有就交给 `MainApplication` 的后台导出，不打扰用户；两者都没有才提示。
 
+## 27. 2026-12-06：首次配置报错弹出一整段 JSON
+
+现象：点「一键配置」后弹「配置失败」，内容不是原因，而是一坨 GitHub 的 release JSON。
+
+成因：运行环境包挂在预发布 Release，要查 `/releases`（返回**数组**），但那段代码复用了
+`fetchJson` —— 它内部 `JSONObject(body)`，遇到数组直接抛
+`JSONException: Value [{"url":...}] at 0 ... cannot be converted to JSONObject`，
+而 `org.json` 的异常信息会把整段响应带出来，于是原样显示在对话框里。
+
+处理：
+
+- 新增 `fetchText()`（返回原始响应文本），列表接口改 `JSONArray(fetchText(url))`；
+  APK 更新那条路仍然 `/releases/latest` + `JSONObject`，不受影响。
+- 所有异常文本过 `shortMessage()`：`\s+` 压成空格、超过 160 字符截断加省略号。
+  任何解析异常都不会再把原始报文甩到界面上（这条对以后所有网络报错都生效）。
+
+
 
 
 

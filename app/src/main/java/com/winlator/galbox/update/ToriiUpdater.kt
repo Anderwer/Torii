@@ -81,16 +81,16 @@ object ToriiUpdater {
                 try {
                     // 运行环境包挂在单独的 Release（预发布，不参与 /releases/latest），
                     // 所以这里查列表而不是 latest：以后发多少个版本，包都还在原地。
-                    val json = fetchJson(prefix + "https://api.github.com/repos/" + REPO + "/releases?per_page=10")
-                    val asset = JSONArray(json.toString())
-                        .let { releases ->
-                            for (i in 0 until releases.length()) {
-                                val release = releases.optJSONObject(i) ?: continue
-                                val found = pickRuntimePack(release)
-                                if (found != null) return@let found
-                            }
-                            null
-                        }
+                    // 注意必须按「文本」取：/releases 返回的是数组，fetchJson 走 JSONObject 会直接抛
+                    // 「Value [...] cannot be converted to JSONObject」，异常信息里还会把整段 JSON 带进界面。
+                    val body = fetchText(prefix + "https://api.github.com/repos/" + REPO + "/releases?per_page=10")
+                    val releases = JSONArray(body)
+                    var asset: RuntimePackAsset? = null
+                    for (i in 0 until releases.length()) {
+                        val release = releases.optJSONObject(i) ?: continue
+                        asset = pickRuntimePack(release)
+                        if (asset != null) break
+                    }
                     if (asset != null) {
                         main.post { callback.onResult(asset, prefix) }
                         return@Thread
@@ -98,10 +98,10 @@ object ToriiUpdater {
                     lastError = "Release 里没有运行环境包（" + RUNTIME_PREFIX + "*.zip）"
                 }
                 catch (t: Throwable) {
-                    lastError = t.message ?: t.javaClass.simpleName
+                    lastError = shortMessage(t)
                 }
             }
-            val message = lastError
+            val message = shortMessage(lastError)
             main.post { callback.onResult(null, message) }
         }.start()
     }
@@ -132,11 +132,11 @@ object ToriiUpdater {
                         return@Thread
                     }
                     catch (t: Throwable) {
-                        lastError = t.message ?: t.javaClass.simpleName
+                        lastError = shortMessage(t)
                         target.delete()
                     }
                 }
-                val message = lastError
+                val message = shortMessage(lastError)
                 main.post { onFailed.onError(message) }
             }
             catch (t: Throwable) {
@@ -226,11 +226,11 @@ object ToriiUpdater {
                         return@Thread
                     }
                     catch (t: Throwable) {
-                        lastError = t.message ?: t.javaClass.simpleName
+                        lastError = shortMessage(t)
                         target.delete()
                     }
                 }
-                val message = lastError
+                val message = shortMessage(lastError)
                 main.post { onFailed(message) }
             }
             catch (t: Throwable) {
@@ -300,6 +300,32 @@ object ToriiUpdater {
         }
     }
 
+    /** 取原始响应文本（`/releases` 这种返回数组的接口只能走这里）。 */
+    private fun fetchText(url: String): String {
+        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 12000
+            readTimeout = 15000
+            instanceFollowRedirects = true
+            setRequestProperty("Accept", "application/vnd.github+json")
+            setRequestProperty("User-Agent", USER_AGENT)
+        }
+        try {
+            connection.connect()
+            if (connection.responseCode != 200) throw IllegalStateException("HTTP " + connection.responseCode)
+            return connection.inputStream.bufferedReader().use { it.readText() }
+        }
+        finally {
+            runCatching { connection.disconnect() }
+        }
+    }
+
+    /** 异常信息可能带整段 JSON（org.json 的报错就是这样），截断后再给用户看。 */
+    private fun shortMessage(t: Throwable): String = shortMessage(t.message ?: t.javaClass.simpleName)
+
+    private fun shortMessage(text: String): String {
+        val single = text.replace(Regex("\\s+"), " ").trim()
+        return if (single.length <= 160) single else single.substring(0, 160) + "…"
+    }
     private fun fetchJson(url: String): JSONObject {
         val connection = (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 12000
