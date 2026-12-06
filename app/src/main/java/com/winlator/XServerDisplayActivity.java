@@ -52,11 +52,11 @@ import com.winlator.contentdialog.VirGLConfigDialog;
 import com.winlator.contentdialog.WineD3DConfigDialog;
 import com.winlator.core.AppUtils;
 import com.winlator.galbox.core.game.playtime.GamePlaytimeRepository;
+import com.winlator.galbox.overlay.GalgameSideBar;
 import com.winlator.core.DefaultVersion;
 import com.winlator.core.EnvVars;
 import com.winlator.core.FileUtils;
 import com.winlator.core.GeneralComponents;
-import com.winlator.core.GuestProcessControl;
 import com.winlator.core.KeyValueSet;
 import com.winlator.core.LocaleHelper;
 import com.winlator.core.PreloaderDialog;
@@ -155,6 +155,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     private float globalCursorSpeed = 1.0f;
     private boolean capturePointerOnExternalMouse = true;
     private MagnifierView magnifierView;
+    private GalgameSideBar galgameSideBar;
     private DebugDialog debugDialog;
     public int frameRatingWindowId = -1;
 
@@ -177,40 +178,62 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     };
 
     /* ── 游戏自己退出后回游戏库 ────────────────────────────────────────────
-     * 容器里等的是 `wine explorer`（窗口管理器/桌面，常驻），游戏关掉它也不会退出，
+     * 容器里等的是 `wine explorer`（桌面/窗口管理器，常驻），游戏关掉它也不会退出，
      * 所以 GuestProgramLauncherComponent 的终止回调永远等不到 —— 表现就是「游戏内退出 →
-     * 只剩一张黑桌面，容器还在」。这里按 exe 名轮询 /proc：
-     * 连续 3 次（6 秒）找不到该 exe，并且这 6 秒画面没有任何更新，才认定游戏真的退了。
+     * 只剩一张黑桌面，容器还在」。
+     *
+     * 判定看「还有没有属于游戏的窗口」：一个「可渲染、非桌面」的窗口都没有，并且持续 6 秒，
+     * 就认定游戏退了。窗口是 X server 侧的事实 —— 进程名/命令行都不可靠：常驻的 explorer
+     * 命令行里永远带着 `start.exe /unix "C:\…\game.exe"`，按 exe 名去数进程永远数不掉。
      */
     private static final long GUEST_WATCH_TICK_MS = 2000L;
-    private static final long GUEST_WATCH_GRACE_MS = 12000L;
-    private static final long GUEST_WATCH_IDLE_CONTENT_MS = 6000L;
-    private static final int GUEST_WATCH_MAX_MISSES = 3;
-    private String guestWatchName;
+    private static final long GUEST_WATCH_GRACE_MS = 15000L;
+    private static final long GUEST_WATCH_NO_WINDOW_MS = 6000L;
     private long guestWatchStart;
-    private volatile long lastWindowContentTime;
-    private int guestWatchMisses;
+    private long gameWindowGoneSince;
+    private boolean sawGameWindow;
     private final Handler guestWatchHandler = new Handler(Looper.getMainLooper());
     private final Runnable guestWatch = new Runnable() {
         @Override
         public void run() {
-            if (guestWatchName == null) return;
+            if (isFinishing() || isGenerateWineprefix()) return;
             long now = SystemClock.elapsedRealtime();
-            if (now - guestWatchStart < GUEST_WATCH_GRACE_MS) {
+            if (!sawGameWindow || now - guestWatchStart < GUEST_WATCH_GRACE_MS) {
                 guestWatchHandler.postDelayed(this, GUEST_WATCH_TICK_MS);
                 return;
             }
-            boolean contentQuiet = now - lastWindowContentTime > GUEST_WATCH_IDLE_CONTENT_MS;
-            int matched = GuestProcessControl.countMatching(guestWatchName);
-            guestWatchMisses = (matched > 0 || !contentQuiet) ? 0 : guestWatchMisses + 1;
-            if (guestWatchMisses >= GUEST_WATCH_MAX_MISSES) {
-                guestWatchName = null;
+            if (countGameWindows() > 0) {
+                gameWindowGoneSince = 0;
+                guestWatchHandler.postDelayed(this, GUEST_WATCH_TICK_MS);
+                return;
+            }
+            if (gameWindowGoneSince == 0) gameWindowGoneSince = now;
+            if (now - gameWindowGoneSince >= GUEST_WATCH_NO_WINDOW_MS) {
+                sawGameWindow = false;
                 if (!isFinishing()) exit();
                 return;
             }
             guestWatchHandler.postDelayed(this, GUEST_WATCH_TICK_MS);
         }
     };
+
+    /** 还有几个「属于游戏」的窗口：可渲染、不是桌面窗口。查不了就当作还活着（宁可不退）。 */
+    private int countGameWindows() {
+        try {
+            return countGameWindows(xServer.windowManager.rootWindow, true);
+        }
+        catch (Throwable t) {
+            return 1;
+        }
+    }
+
+    private int countGameWindows(Window window, boolean isRoot) {
+        if (window == null) return 0;
+        int count = 0;
+        if (!isRoot && window.isRenderable() && !window.isDesktopWindow()) count++;
+        for (Window child : window.getChildren()) count += countGameWindows(child, false);
+        return count;
+    }
     private Win32AppWorkarounds win32AppWorkarounds;
     private String screenEffectProfile;
 
@@ -344,12 +367,12 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         xServer.windowManager.addOnWindowModificationListener(new WindowManager.OnWindowModificationListener() {
             @Override
             public void onUpdateWindowContent(Window window) {
-                lastWindowContentTime = SystemClock.elapsedRealtime();
                 if (window.id == frameRatingWindowId) frameRating.update();
             }
 
             @Override
             public void onMapWindow(Window window) {
+                if (window.isRenderable() && !window.isDesktopWindow()) sawGameWindow = true;
                 if (!flags[0] && window.isRenderable() && !window.getClassName().isEmpty()) {
                     updateCursorVisibility();
                     preloaderDialog.closeOnUiThread();
@@ -459,31 +482,11 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         }
     }
 
-    /** 这次会话要等的 exe 名（如 game.exe）；拿不到就返回 null，等于不启用。 */
-    private String resolveGuestWatchName() {
-        try {
-            if (shortcut != null && !shortcut.isLinkPath() && shortcut.path != null) {
-                String name = FileUtils.getName(shortcut.path);
-                if (name.toLowerCase(java.util.Locale.ROOT).endsWith(".exe")) return name;
-            }
-            String execPath = getIntent().getStringExtra("exec_path");
-            if (execPath != null) {
-                String name = FileUtils.getName(execPath);
-                if (name.toLowerCase(java.util.Locale.ROOT).endsWith(".exe")) return name;
-            }
-        }
-        catch (Throwable ignored) {}
-        return null;
-    }
-
     private void startGuestWatch() {
         if (isGenerateWineprefix()) return;
-        String name = resolveGuestWatchName();
-        if (name == null) return;
-        guestWatchName = name;
+        sawGameWindow = false;
         guestWatchStart = SystemClock.elapsedRealtime();
-        guestWatchMisses = 0;
-        if (lastWindowContentTime == 0) lastWindowContentTime = guestWatchStart;
+        gameWindowGoneSince = 0;
         guestWatchHandler.removeCallbacks(guestWatch);
         guestWatchHandler.postDelayed(guestWatch, GUEST_WATCH_TICK_MS);
     }
@@ -530,6 +533,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         }
         // 设置里改了触控方式，回到游戏时立刻生效
         applyTouchMode();
+        if (galgameSideBar != null) galgameSideBar.invalidate();
         if (inputControlsView != null) {
             inputControlsView.setOverlayOpacity(preferences.getFloat("overlay_opacity", InputControlsView.DEFAULT_OVERLAY_OPACITY));
             inputControlsView.invalidate();
@@ -563,7 +567,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     @Override
     protected void onDestroy() {
         stopPlaytimeSession();
-        guestWatchName = null;
+        sawGameWindow = false;
         guestWatchHandler.removeCallbacks(guestWatch);
         if (containerWatchdog != null) {
             containerWatchdog.stop();
@@ -603,6 +607,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 renderer.toggleFullscreen();
                 drawerLayout.closeDrawers();
                 touchpadView.toggleFullscreen();
+                if (galgameSideBar != null) galgameSideBar.invalidate();   // 全屏没有黑边，条要跟着消失/重现
                 break;
             case R.id.menu_item_move_cursor_to_touchpoint:
                 touchpadView.setMoveCursorToTouchpoint(!touchpadView.isMoveCursorToTouchpoint());
@@ -918,10 +923,15 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         touchpadView = new TouchpadView(this, xServer, capturePointerOnExternalMouse);
         touchpadView.setSensitivity(globalCursorSpeed);
         applyTouchMode();
+        if (galgameSideBar != null) galgameSideBar.invalidate();
         touchpadView.setFourFingersTapCallback(() -> {
             if (!drawerLayout.isDrawerOpen(GravityCompat.START)) drawerLayout.openDrawer(GravityCompat.START);
         });
         rootView.addView(touchpadView);
+
+        // 两侧黑边上的 Galgame 快捷键条（只占黑边，不挡画面；黑边太窄或全屏时自动隐藏）
+        galgameSideBar = new GalgameSideBar(this, xServer);
+        rootView.addView(galgameSideBar);
 
         // 输入状态自愈：手指不在屏上、也没有任何输入，却还挂着「鼠标键按下」，
         // 只可能是某次触控序列的 release 被系统吞掉了。不清理的话 guest 会一直以为

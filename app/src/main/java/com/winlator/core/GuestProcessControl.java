@@ -45,8 +45,6 @@ public final class GuestProcessControl {
         public char state = '?';
         public String name = "";
         public String argv0 = "";
-        /** 完整命令行（NUL 换成空格），用来按 exe 名匹配 */
-        public String cmdline = "";
         public boolean guest;
 
         public boolean isStopped() {
@@ -109,7 +107,6 @@ public final class GuestProcessControl {
             String cmdline = readText(new File("/proc/" + pid + "/cmdline"));
             int nul = cmdline.indexOf('\0');
             entry.argv0 = nul > 0 ? cmdline.substring(0, nul) : cmdline;
-            entry.cmdline = cmdline.replace('\0', ' ');
             entry.guest = isGuestName(entry.name) || isGuestName(basename(entry.argv0));
 
             // 只在「本进程的直接子进程」或「比本进程更晚启动」的进程里找：容器一定比 Activity 晚起。
@@ -197,26 +194,6 @@ public final class GuestProcessControl {
         return count;
     }
 
-    /**
-     * 容器里还有几个进程像 {@code basename}（例如 {@code game.exe}）。
-     *
-     * <p>用来判断「游戏自己退出了」：本应用等的是 `wine explorer`（桌面常驻），它永远不退出，
-     * 所以 guest 程序的退出回调永远不会触发 —— 游戏一关就只剩黑桌面。这里按 exe 名去 /proc 里数。
-     */
-    public static int countMatching(String basename) {
-        if (basename == null || basename.isEmpty()) return 0;
-        String needle = basename.toLowerCase(Locale.ROOT);
-        int count = 0;
-        for (Entry entry : scan()) {
-            if (!entry.guest) continue;
-            if (entry.name != null && entry.name.toLowerCase(Locale.ROOT).equals(needle)) {
-                count++;
-                continue;
-            }
-            if (entry.cmdline != null && entry.cmdline.toLowerCase(Locale.ROOT).contains(needle)) count++;
-        }
-        return count;
-    }
     public static int guestCount() {
         int count = 0;
         for (Entry entry : scan()) {

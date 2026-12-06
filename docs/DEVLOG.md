@@ -938,3 +938,36 @@ APK 里资源被 shrinker 改名（`res/o-.png` 等），用 `aapt2 dump resourc
 
 踩坑：`startGuestWatch()` 调 `GuestProcessControl` 时忘了 import，javac 只报
 「XServerDisplayActivity.java:203: 找不到符号」，补 import 即可。
+## 34. 2026-12-06：黑边快捷键条 + 退出检测换成「看窗口」
+
+### 黑边快捷键条（`galbox/overlay/GalgameSideBar`）
+
+画面两侧必然有黑边（4:3/16:9 内容放在更宽的屏上）。新增一层自绘 View：按
+`ViewTransformation` 算出画面的实际矩形，只往两侧黑边里画按钮，永远不盖画面。
+
+| 左列 | 右列 |
+|---|---|
+| 快进（按住发 Ctrl，松手才停） | 右键（隐藏 UI / 呼菜单） |
+| 自动（A） | 系统（Esc） |
+| 历史↑ / 历史↓（滚轮上下） | 存档（Q）/ 读档（L） |
+
+- 黑边窄于 44dp（竖屏 / 已全屏）就什么都不画；
+- 触摸只在自己画出的按钮上消费，返回 false 让事件落到下面的 `TouchpadViewV4`；
+- 全屏切换与 `onResume` 都 `invalidate()` 一次，跟着黑边出现/消失。
+
+### 退出检测：进程名这条路是死的
+
+上一版按 exe 名数 `/proc` 进程，**永远数得到**：容器里那条常驻的
+`wine explorer … start.exe /unix "C:\…\game.exe"` 命令行里一直带着游戏 exe 路径；
+就算排除了 explorer，起它的 `box64` 进程（comm = box64）命令行里也一样。
+
+改为看 X server 侧的窗口：递归窗口树，数「`isRenderable()` 且非桌面窗口」的数量，
+连续 6 秒为 0 就 `exit()`。前提是这次会话出现过至少一个游戏窗口（`sawGameWindow`），
+外加 15 秒启动宽限；查询异常一律当「还活着」。
+
+### 踩坑
+
+改这段时用「按两个注释标记做字符串切片」的方式替换代码，结果把夹在中间的
+`onCreate` 整段（含窗口监听器）切掉了 —— 文件从 1526 行掉到 1136 行，编译全灭。
+`git checkout HEAD -- <file>` 恢复后改用 `edit` 工具逐处修改才稳。**以后动这种大文件不要用切片。**
+（`GuestProcessControl.countMatching` 与 `Entry.cmdline` 随之删除，不再有调用方。）
