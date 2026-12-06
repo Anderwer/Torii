@@ -56,7 +56,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.winlator.galbox.core.game.GameDisplayNameStore
 import com.winlator.galbox.ui.game.GameQuickActionsDialog
+import com.winlator.galbox.ui.game.RenameGameDialog
 import com.winlator.galbox.ui.main.GalboxMainScreen
 import com.winlator.galbox.ui.game.GameLibraryContent
 import com.winlator.galbox.ui.game.ShelfBookStage
@@ -78,7 +80,6 @@ interface GalboxLibraryActions {
     fun importGame()
     fun pickLaunchExe(game: GalboxGame)
     fun exportGame(game: GalboxGame)
-    fun renameGame(game: GalboxGame)
     fun removeGame(game: GalboxGame)
     fun reloadLibrary()
     fun pickCover(game: GalboxGame)
@@ -108,6 +109,8 @@ fun GalboxLibraryScreen(host: GalboxLibraryHost, actions: GalboxLibraryActions) 
     // 直接持有旧对象会一直显示旧封面。
     var menuPath by remember { mutableStateOf<String?>(null) }
     var sheetPath by remember { mutableStateOf<String?>(null) }
+    // 重命名只改显示名：输入框就在 Compose 里，不再弹第二个系统样式的对话框
+    var renamePath by remember { mutableStateOf<String?>(null) }
     // 封面搜索：先选来源，再搜关键词挑封面
     var coverSearchPath by remember { mutableStateOf<String?>(null) }
     var coverSearchSource by remember { mutableStateOf<String?>(null) }
@@ -204,7 +207,7 @@ fun GalboxLibraryScreen(host: GalboxLibraryHost, actions: GalboxLibraryActions) 
                         key = "rename",
                         title = labelRename,
                         icon = R.drawable.ic_engine_item,
-                        onClick = { sheetPath = null; actions.renameGame(game) },
+                        onClick = { sheetPath = null; renamePath = game.shortcutPath() },
                     ),
                     GameActionItem(
                         key = "remove",
@@ -228,6 +231,18 @@ fun GalboxLibraryScreen(host: GalboxLibraryHost, actions: GalboxLibraryActions) 
         )
     }
 
+    // 操作抽屉里的「重命名」：复用同一个 Compose 输入框
+    renamePath?.let { path -> games.firstOrNull { it.shortcutPath() == path } }?.let { game ->
+        RenameGameDialog(
+            game = remember(game, context) { game.toScanGame(context) },
+            onDismiss = { renamePath = null },
+            onConfirm = { name ->
+                renamePath = null
+                GameDisplayNameStore.set(context, game.shortcutPath(), name)
+                actions.reloadLibrary()
+            },
+        )
+    }
     menuPath?.let { path -> games.firstOrNull { it.shortcutPath() == path } }?.let { game ->
         val scan = remember(game, context) { game.toScanGame(context) }
         GameQuickActionsDialog(
@@ -242,7 +257,10 @@ fun GalboxLibraryScreen(host: GalboxLibraryHost, actions: GalboxLibraryActions) 
             },
             onPickExe = { actions.pickLaunchExe(game) },
             onExport = { actions.exportGame(game) },
-            onRename = { actions.renameGame(game) },
+            onRename = { name ->
+                GameDisplayNameStore.set(context, game.shortcutPath(), name)
+                actions.reloadLibrary()
+            },
             onDelete = { actions.removeGame(game) },
         )
     }

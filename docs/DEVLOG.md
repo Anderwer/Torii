@@ -721,6 +721,25 @@ APK 的 v2/v3 签名是对**整个文件**算摘要再签名的，改任何一�
 运行环境从 `Android/data/<包名>/files/runtime/` 读（由 0.4.7 完整版导出）。
 副本缺失时 `MainActivity` 会弹一次明确提示（不阻断：已有游戏照常启动）。
 
+## 25. 2026-12-06：重命名弹两个框 —— 输入框里的名字被丢掉了
+
+现象：长按卡片 → 重命名 → 在应用自己的输入框（圆角、带图标）里打名字 → 点确定 →
+**又弹出一个系统样式的白底输入框**，同一个名字还得再确认一次；第一个框等于白输。
+
+成因：`GameQuickActionsDialog` 里的 `RenameGameDialog` 已经收集了用户输入，但它的外层回调
+签名是 `onRename: () -> Unit` —— 名字被丢掉，回调只是去调 Java 侧的 `renameGame(game)`，
+而那个方法自己 `new AlertDialog` + `EditText`，于是第二次输入。
+
+处理：
+
+- `onRename` 改成 `onRename: (String) -> Unit`，名字一路交到调用方；
+- `RenameGameDialog` 从 `private` 升成 `internal`，操作抽屉里那一行的「重命名」也复用同一个输入框
+  （新增 `renamePath` 状态），不再有两条不同的入口；
+- 删掉 Java 侧 `GalboxHomeFragment.renameGame()` 那个系统样式对话框，以及
+  `GalboxLibraryActions.renameGame` 接口方法 —— 现在「输入 → 确定 → 落库」只有一条路；
+- 落库仍走 `GameDisplayNameStore`（只改显示名，不动磁盘目录）。
+
+
 
 
 

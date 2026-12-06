@@ -91,7 +91,7 @@ internal fun GameQuickActionsDialog(
     onSearchCover: () -> Unit,
     onPickExe: () -> Unit,
     onExport: () -> Unit,
-    onRename: () -> Unit,
+    onRename: (String) -> Unit,
     onDelete: () -> Unit,
 ) {
     var showRename by remember(game.uri) { mutableStateOf(false) }
@@ -174,10 +174,11 @@ internal fun GameQuickActionsDialog(
         RenameGameDialog(
             game = game,
             onDismiss = { showRename = false },
-            onConfirm = {
+            onConfirm = { name ->
                 showRename = false
                 onDismiss()
-                onRename()
+                // 名字直接交给调用方落库：不再弹第二个（系统样式）的输入框
+                onRename(name)
             },
         )
     }
@@ -287,7 +288,7 @@ private fun QuickActionCover(game: ScanGame, modifier: Modifier, onClick: () -> 
 
 /** 名称修改弹窗：输入框走统一 [AppSearchField]，键盘「完成」在内容有效时直接保存。 */
 @Composable
-private fun RenameGameDialog(
+internal fun RenameGameDialog(
     game: ScanGame,
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit,
