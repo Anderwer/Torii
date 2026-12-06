@@ -16,16 +16,21 @@ jobs:
     timeout-minutes: 60
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
+        with:
+          # 不能用默认值 "tools platform-tools"：Google 已把遗留的 tools 包从 SDK 仓库下架，
+          # `sdkmanager tools` 会以 "Failed to find package 'tools'" 退出 1，
+          # 本步骤失败后整条流程在 Gradle 启动前就结束（0.4.4~0.4.12 的另一个红叉就是这个）。
+          packages: platform-tools
 
       - name: Install SDK / NDK / CMake
         run: |
