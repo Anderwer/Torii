@@ -739,6 +739,35 @@ APK 的 v2/v3 签名是对**整个文件**算摘要再签名的，改任何一�
   `GalboxLibraryActions.renameGame` 接口方法 —— 现在「输入 → 确定 → 落库」只有一条路；
 - 落库仍走 `GameDisplayNameStore`（只改显示名，不动磁盘目录）。
 
+## 26. 2026-12-06：全新用户的一键首次配置（运行环境包在线安装）
+
+现象：`0.4.8` 起改成精简包（12.5MB），老用户的运行环境副本是 `0.4.7` 完整版导出的；
+**全新用户直接装精简包**时那份副本不存在 —— 建容器、解压驱动全部落空，等于装了个摆设。
+
+处理：
+
+1. **把运行环境打成可下载的包**：从 `0.4.7` 完整包解出 32 个 `.tzst` / `.sf2`，按 assets 内
+   相对路径压成 `torii-runtime-v1.zip`（219,040,574 B，208.9MB，`CompressionLevel.NoCompression`
+   —— 里面本来就是 zstd，二次压缩纯浪费时间）。
+2. **挂在单独的预发布 Release `runtime-v1`**（`prerelease: true`）：`/releases/latest` 仍然指向
+   APK 版本，包不会被后来的版本号挤掉，也不用每次发版重传。
+3. **`ToriiUpdater` 增加运行环境通道**：`checkRuntimePack` 查 `/releases?per_page=10` 里第一个
+   带 `torii-runtime*.zip` 的 Release（不查 latest，否则预发布会被漏掉）；`downloadRuntimePack`
+   复用 APK 更新那套「直连 → `gh-proxy.com` 反代」逻辑，命中哪个前缀就用哪个下。
+   对外用 `fun interface`（`RuntimePackResult` / `PercentSink` / `FileSink` / `ErrorSink`），
+   Java 侧可以直接写 lambda。
+4. **`RuntimePack.installFromZip`**：逐条目 `.part` + rename 落盘，进度按已写字节算，
+   全部就绪且 `rootfs.tzst` 在才写标记文件。
+5. **UI 只有一个按钮**：`MainActivity` 启动 1.2 秒后检查，缺运行环境且安装包里也没有资源时弹
+   「首次配置」（一键配置 / 稍后）。点下去依次是「检查 → 下载（百分比）→ 安装（百分比）」，
+   全程用一个 `PreloaderDialog` 显示进度；失败写清原因并可重试。
+   `PreloaderDialog.setText` 为此重新加回（上次删是因为阶段文字不需要了）。
+6. 不阻断：已经有游戏的用户点「稍后」照常能玩，只有新建容器 / 切驱动才需要这份资源。
+
+首次配置的判定顺序：`RuntimePack.isReady()` → 有就什么都不做；再看安装包里有没有
+`rootfs.tzst`（完整版）→ 有就交给 `MainApplication` 的后台导出，不打扰用户；两者都没有才提示。
+
+
 
 
 

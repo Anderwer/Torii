@@ -32,6 +32,7 @@ import com.winlator.core.Callback;
 import com.winlator.core.LocaleHelper;
 import com.winlator.core.PreloaderDialog;
 import com.winlator.core.RuntimePack;
+import com.winlator.galbox.update.ToriiUpdater;
 import com.winlator.xenvironment.RootFSInstaller;
 
 public class MainActivity extends AppCompatActivity implements NavigationView.OnNavigationItemSelectedListener {
@@ -100,32 +101,78 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
             }
         }
 
-        drawerLayout.postDelayed(this::warnIfRuntimePackMissing, 1200L);
+        drawerLayout.postDelayed(this::offerRuntimeSetup, 1200L);
     }
 
     /**
-     * 精简安装包（约 12.5MB）里没有运行环境，靠的是「装过一次完整版」导出的私有副本。
-     * 副本缺失时只把话说清楚，不阻断任何操作：已经装好的游戏照常能启动，
-     * 只有新建容器 / 切换驱动才真的会用到那些被搬出去的资源。
+     * 首次配置：精简安装包（约 12.5MB）里没有运行环境（rootfs / 驱动 / DXVK / box64 的 tzst），
+     * 一旦是新用户直接从代码包装起，就必须补一份 ~208MB 的运行环境才能新建容器。
+     * 所以这里给一个「一键配置」：查 Release 里的 {@code torii-runtime-*.zip} → 下载 → 解到私有目录，
+     * 全程一个按钮，不需要用户去弄清楚装哪个包。
+     *
+     * <p>不阻断：已经装好的游戏照常能启动（补丁早就解压进容器了），只有新建容器 / 切驱动才用到这些资源。
      */
-    private void warnIfRuntimePackMissing() {
-        if (RuntimePack.isReady(this)) return;
-        try (java.io.InputStream probe = getAssets().open("rootfs.tzst")) {
-            return; // 安装包里还带着运行环境（完整版），不需要提示
-        }
-        catch (java.io.IOException ignored) {}
-
-        SharedPreferences warned = getSharedPreferences("torii_runtime", MODE_PRIVATE);
-        String key = "warned_" + AppUtils.getVersionCode(this);
-        if (warned.getBoolean(key, false) || isFinishing()) return;
-        warned.edit().putBoolean(key, true).apply();
+    private void offerRuntimeSetup() {
+        if (RuntimePack.isReady(this) || apkHasRuntimeAssets() || isFinishing()) return;
 
         new androidx.appcompat.app.AlertDialog.Builder(this)
-            .setTitle("运行环境未就绪")
-            .setMessage("这一版是精简安装包，运行环境（约 208MB）需要先装一次完整版才会生成到这里。\n\n"
-                + "已经装好的游戏不受影响；新建容器或切换驱动之前，请先安装一次 v0.4.7 完整包"
-                + "（Releases 里那个 230MB 的 APK，覆盖安装即可，不用卸载）。")
-            .setPositiveButton("知道了", null)
+            .setTitle("首次配置")
+            .setMessage("还差一份运行环境（约 208MB，只需下载一次），装好就能新建容器、导入游戏。\n\n"
+                + "已经有装好的游戏的话，也可以先点「稍后」，等要加新游戏时再回来配置。")
+            .setPositiveButton("一键配置", (d, w) -> startRuntimeSetup())
+            .setNegativeButton("稍后", null)
+            .show();
+    }
+
+    /** 安装包里还带着运行环境（完整版）时不需要下载，`MainApplication` 的后台导出会自己搬一份出来。 */
+    private boolean apkHasRuntimeAssets() {
+        try (java.io.InputStream probe = getAssets().open("rootfs.tzst")) {
+            return true;
+        }
+        catch (java.io.IOException e) {
+            return false;
+        }
+    }
+
+    private void startRuntimeSetup() {
+        preloaderDialog.show(R.string.loading);
+        preloaderDialog.setText("正在检查运行环境…");
+
+        ToriiUpdater.checkRuntimePack(this, (asset, extra) -> {
+            if (asset == null) {
+                preloaderDialog.close();
+                showRuntimeSetupError(extra);
+                return;
+            }
+            long megabytes = asset.getSizeBytes() / (1024L * 1024L);
+            preloaderDialog.setText("正在下载运行环境（" + megabytes + "MB）…");
+
+            ToriiUpdater.downloadRuntimePack(this, asset, extra != null ? extra : "",
+                percent -> preloaderDialog.setText("正在下载运行环境 " + percent + "%"),
+                file -> new Thread(() -> {
+                    boolean ok = RuntimePack.installFromZip(this, file, percent ->
+                        preloaderDialog.setTextOnUiThread("正在安装运行环境 " + percent + "%"));
+                    file.delete();
+                    runOnUiThread(() -> {
+                        preloaderDialog.close();
+                        if (ok) AppUtils.showToast(this, "运行环境已就绪，可以新建容器了");
+                        else showRuntimeSetupError("安装失败：可能是存储空间不足");
+                    });
+                }, "torii-runtime-install").start(),
+                message -> {
+                    preloaderDialog.close();
+                    showRuntimeSetupError(message);
+                });
+        });
+    }
+
+    private void showRuntimeSetupError(String message) {
+        if (isFinishing()) return;
+        new androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("配置失败")
+            .setMessage(String.valueOf(message))
+            .setPositiveButton("重试", (d, w) -> startRuntimeSetup())
+            .setNegativeButton("取消", null)
             .show();
     }
 

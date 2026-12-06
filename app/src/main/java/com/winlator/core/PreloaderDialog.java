@@ -43,6 +43,17 @@ public class PreloaderDialog {
         activity.runOnUiThread(() -> show(textResId));
     }
 
+    /** 更新遮罩上的文字（下载/安装进度这类耗时操作需要）。 */
+    public void setText(String text) {
+        if (dialog != null && dialog.isShowing()) {
+            ((TextView)dialog.findViewById(R.id.TextView)).setText(text);
+        }
+    }
+
+    public void setTextOnUiThread(final String text) {
+        activity.runOnUiThread(() -> setText(text));
+    }
+
     public synchronized void close() {
         try {
             if (dialog != null) {

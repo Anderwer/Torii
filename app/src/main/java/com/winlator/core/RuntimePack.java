@@ -9,6 +9,8 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 
 /**
  * 运行环境包（runtime pack）。
@@ -98,6 +100,64 @@ public final class RuntimePack {
         FileUtils.write(new File(dir, MARKER_NAME), new byte[]{1});
         Log.i(TAG, "运行环境已导出（本次复制 " + copied + " 个文件）");
         return true;
+    }
+
+    /**
+     * 安装下载下来的运行环境包（zip，条目名与 assets 内相对路径一致）。
+     * 逐个 `.part` 写完再 rename，中途失败不会留下半个文件；全部就绪后才写标记。
+     *
+     * @param onProgress 可选进度回调（0~100），在调用线程上回调
+     */
+    public static boolean installFromZip(Context context, File zipFile, PercentCallback onProgress) {
+        if (zipFile == null || !zipFile.isFile()) return false;
+
+        File dir = getDir(context);
+        if (!dir.isDirectory() && !dir.mkdirs()) return false;
+
+        final long total = Math.max(1L, zipFile.length());
+        long written = 0;
+        int installed = 0;
+
+        try (ZipInputStream inStream = new ZipInputStream(new BufferedInputStream(new FileInputStream(zipFile), StreamUtils.BUFFER_SIZE))) {
+            ZipEntry entry;
+            byte[] buffer = new byte[StreamUtils.BUFFER_SIZE];
+            while ((entry = inStream.getNextEntry()) != null) {
+                String name = entry.getName();
+                if (entry.isDirectory() || !isRuntimeAsset(name)) continue;
+                if (name.startsWith("/") || name.contains("..")) continue;
+
+                File destination = new File(dir, name);
+                File parent = destination.getParentFile();
+                if (parent != null && !parent.isDirectory() && !parent.mkdirs()) continue;
+
+                File temp = new File(parent, destination.getName() + ".part");
+                try (FileOutputStream outStream = new FileOutputStream(temp)) {
+                    int length;
+                    while ((length = inStream.read(buffer)) > 0) outStream.write(buffer, 0, length);
+                }
+                if (!temp.renameTo(destination)) {
+                    temp.delete();
+                    continue;
+                }
+                installed++;
+                written += Math.max(1, entry.getCompressedSize());
+                if (onProgress != null) onProgress.onPercent((int)Math.min(99L, written * 100L / total));
+            }
+        }
+        catch (IOException e) {
+            Log.w(TAG, "安装运行环境失败", e);
+            return false;
+        }
+
+        if (installed == 0 || !new File(dir, CORE_ASSET).isFile()) return false;
+        FileUtils.write(new File(dir, MARKER_NAME), new byte[]{1});
+        if (onProgress != null) onProgress.onPercent(100);
+        Log.i(TAG, "运行环境已从下载包安装（" + installed + " 个文件）");
+        return true;
+    }
+
+    public interface PercentCallback {
+        void onPercent(int percent);
     }
 
     /** 打包内资源只有两级：{@code name} 与 {@code folder/name}。 */

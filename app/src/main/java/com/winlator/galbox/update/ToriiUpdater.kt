@@ -8,6 +8,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import androidx.core.content.FileProvider
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
@@ -46,6 +47,117 @@ object ToriiUpdater {
         data class Available(val release: Release, val current: String, val prefix: String) : CheckResult()
         data class Latest(val current: String) : CheckResult()
         data class Failed(val message: String) : CheckResult()
+    }
+
+    /* ───────────────── 首次配置：运行环境包（约 208MB，一次性） ───────────────── */
+
+    private const val RUNTIME_PREFIX = "torii-runtime"
+    private const val MIN_RUNTIME_BYTES = 100L * 1024 * 1024
+
+    data class RuntimePackAsset(val url: String, val sizeBytes: Long)
+
+    fun interface RuntimePackResult {
+        /** [extra] 在成功时是命中的反代前缀（下载要复用），失败时是错误原因。 */
+        fun onResult(asset: RuntimePackAsset?, extra: String?)
+    }
+
+    fun interface PercentSink {
+        fun onPercent(percent: Int)
+    }
+
+    fun interface FileSink {
+        fun onFile(file: File)
+    }
+
+    fun interface ErrorSink {
+        fun onError(message: String)
+    }
+
+    @JvmStatic
+    fun checkRuntimePack(context: Context, callback: RuntimePackResult) {
+        Thread {
+            var lastError = "连不上 GitHub"
+            for (prefix in MIRRORS) {
+                try {
+                    // 运行环境包挂在单独的 Release（预发布，不参与 /releases/latest），
+                    // 所以这里查列表而不是 latest：以后发多少个版本，包都还在原地。
+                    val json = fetchJson(prefix + "https://api.github.com/repos/" + REPO + "/releases?per_page=10")
+                    val asset = JSONArray(json.toString())
+                        .let { releases ->
+                            for (i in 0 until releases.length()) {
+                                val release = releases.optJSONObject(i) ?: continue
+                                val found = pickRuntimePack(release)
+                                if (found != null) return@let found
+                            }
+                            null
+                        }
+                    if (asset != null) {
+                        main.post { callback.onResult(asset, prefix) }
+                        return@Thread
+                    }
+                    lastError = "Release 里没有运行环境包（" + RUNTIME_PREFIX + "*.zip）"
+                }
+                catch (t: Throwable) {
+                    lastError = t.message ?: t.javaClass.simpleName
+                }
+            }
+            val message = lastError
+            main.post { callback.onResult(null, message) }
+        }.start()
+    }
+
+    @JvmStatic
+    fun downloadRuntimePack(
+        context: Context,
+        asset: RuntimePackAsset,
+        prefix: String,
+        onProgress: PercentSink,
+        onDone: FileSink,
+        onFailed: ErrorSink,
+    ) {
+        val app = context.applicationContext
+        Thread {
+            try {
+                val dir = File(app.filesDir, "runtime-download").apply { mkdirs() }
+                val target = File(dir, "torii-runtime.zip")
+                var lastError = "下载失败"
+                val urls = listOf(prefix + asset.url, asset.url).filter { it.isNotEmpty() }.distinct()
+                for (url in urls) {
+                    try {
+                        downloadOne(url, target, asset.sizeBytes, onProgress::onPercent)
+                        if (target.length() < MIN_RUNTIME_BYTES) {
+                            throw IllegalStateException("文件不完整：" + target.length() + " 字节")
+                        }
+                        main.post { onDone.onFile(target) }
+                        return@Thread
+                    }
+                    catch (t: Throwable) {
+                        lastError = t.message ?: t.javaClass.simpleName
+                        target.delete()
+                    }
+                }
+                val message = lastError
+                main.post { onFailed.onError(message) }
+            }
+            catch (t: Throwable) {
+                val message = t.message ?: t.javaClass.simpleName
+                main.post { onFailed.onError(message) }
+            }
+        }.start()
+    }
+
+    private fun pickRuntimePack(json: JSONObject): RuntimePackAsset? {
+        val assets = json.optJSONArray("assets") ?: return null
+        for (i in 0 until assets.length()) {
+            val asset = assets.optJSONObject(i) ?: continue
+            val name = asset.optString("name", "")
+            if (!name.startsWith(RUNTIME_PREFIX, ignoreCase = true)) continue
+            if (!name.endsWith(".zip", ignoreCase = true)) continue
+            val url = asset.optString("browser_download_url", "")
+            if (url.isEmpty()) continue
+            return RuntimePackAsset(url, asset.optLong("size", 0L))
+        }
+        return null
     }
 
     fun currentVersion(context: Context): String = runCatching {
