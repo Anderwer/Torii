@@ -971,3 +971,29 @@ APK 里资源被 shrinker 改名（`res/o-.png` 等），用 `aapt2 dump resourc
 `onCreate` 整段（含窗口监听器）切掉了 —— 文件从 1526 行掉到 1136 行，编译全灭。
 `git checkout HEAD -- <file>` 恢复后改用 `edit` 工具逐处修改才稳。**以后动这种大文件不要用切片。**
 （`GuestProcessControl.countMatching` 与 `Entry.cmdline` 随之删除，不再有调用方。）
+## 35. 2026-12-06：黑边只留 6 个按钮 + 手动退出（删掉自动检测）
+
+用户的决定很干脆：既然能手动退出，就不用再猜「游戏是不是关了」。于是：
+
+**快捷键条最终形态**
+
+| 左列 | 右列 |
+|---|---|
+| 快进（按住 Ctrl） | 系统（Esc） |
+| 历史↑（滚轮上） | 右键 |
+| 历史↓（滚轮下） | 退出容器 |
+
+- 「退出」走 `setOnExitRequested` → Activity 弹 `AlertDialog`（「容器会关闭，没存档的进度会丢」），
+  确认才 `exit()`，取消继续玩；
+- 去掉自动（A）/ 存档（Q）/ 读档（L）：引擎各自绑定不同，留着误导；
+- `GalgameSideBar` 重写一遍，按钮表集中在构造函数里，加/减按钮只改一处。
+
+**删掉的自动检测**
+
+`guestWatch` / `GUEST_WATCH_*` / `countGameWindows()` / `sawGameWindow` / `onMapWindow` 里的标记 /
+`onDestroy` 里的移除回调，全部删除。`GuestProcessControl.countMatching` 与 `Entry.cmdline` 早在
+上一版就没用了，这版一并清掉。收益：没有误判风险，也没有 6~8 秒的等待。
+
+**文件手术教训（这次又踩一次）**：用「按行号切片」删那段 57 行的代码时，行号是对的，但后续又用正则
+逐行过滤，把 `startGuestWatch()` 调用和注释一起吃掉 —— 编译前用 `Select-String` 逐个确认残留引用
+（`startGuestWatch|sawGameWindow|guestWatch`）才没漏。动大文件一律「先切片、再逐条 grep 验证」。

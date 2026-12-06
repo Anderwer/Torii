@@ -177,63 +177,6 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         }
     };
 
-    /* ── 游戏自己退出后回游戏库 ────────────────────────────────────────────
-     * 容器里等的是 `wine explorer`（桌面/窗口管理器，常驻），游戏关掉它也不会退出，
-     * 所以 GuestProgramLauncherComponent 的终止回调永远等不到 —— 表现就是「游戏内退出 →
-     * 只剩一张黑桌面，容器还在」。
-     *
-     * 判定看「还有没有属于游戏的窗口」：一个「可渲染、非桌面」的窗口都没有，并且持续 6 秒，
-     * 就认定游戏退了。窗口是 X server 侧的事实 —— 进程名/命令行都不可靠：常驻的 explorer
-     * 命令行里永远带着 `start.exe /unix "C:\…\game.exe"`，按 exe 名去数进程永远数不掉。
-     */
-    private static final long GUEST_WATCH_TICK_MS = 2000L;
-    private static final long GUEST_WATCH_GRACE_MS = 15000L;
-    private static final long GUEST_WATCH_NO_WINDOW_MS = 6000L;
-    private long guestWatchStart;
-    private long gameWindowGoneSince;
-    private boolean sawGameWindow;
-    private final Handler guestWatchHandler = new Handler(Looper.getMainLooper());
-    private final Runnable guestWatch = new Runnable() {
-        @Override
-        public void run() {
-            if (isFinishing() || isGenerateWineprefix()) return;
-            long now = SystemClock.elapsedRealtime();
-            if (!sawGameWindow || now - guestWatchStart < GUEST_WATCH_GRACE_MS) {
-                guestWatchHandler.postDelayed(this, GUEST_WATCH_TICK_MS);
-                return;
-            }
-            if (countGameWindows() > 0) {
-                gameWindowGoneSince = 0;
-                guestWatchHandler.postDelayed(this, GUEST_WATCH_TICK_MS);
-                return;
-            }
-            if (gameWindowGoneSince == 0) gameWindowGoneSince = now;
-            if (now - gameWindowGoneSince >= GUEST_WATCH_NO_WINDOW_MS) {
-                sawGameWindow = false;
-                if (!isFinishing()) exit();
-                return;
-            }
-            guestWatchHandler.postDelayed(this, GUEST_WATCH_TICK_MS);
-        }
-    };
-
-    /** 还有几个「属于游戏」的窗口：可渲染、不是桌面窗口。查不了就当作还活着（宁可不退）。 */
-    private int countGameWindows() {
-        try {
-            return countGameWindows(xServer.windowManager.rootWindow, true);
-        }
-        catch (Throwable t) {
-            return 1;
-        }
-    }
-
-    private int countGameWindows(Window window, boolean isRoot) {
-        if (window == null) return 0;
-        int count = 0;
-        if (!isRoot && window.isRenderable() && !window.isDesktopWindow()) count++;
-        for (Window child : window.getChildren()) count += countGameWindows(child, false);
-        return count;
-    }
     private Win32AppWorkarounds win32AppWorkarounds;
     private String screenEffectProfile;
 
@@ -372,7 +315,6 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
             @Override
             public void onMapWindow(Window window) {
-                if (window.isRenderable() && !window.isDesktopWindow()) sawGameWindow = true;
                 if (!flags[0] && window.isRenderable() && !window.getClassName().isEmpty()) {
                     updateCursorVisibility();
                     preloaderDialog.closeOnUiThread();
@@ -482,14 +424,6 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         }
     }
 
-    private void startGuestWatch() {
-        if (isGenerateWineprefix()) return;
-        sawGameWindow = false;
-        guestWatchStart = SystemClock.elapsedRealtime();
-        gameWindowGoneSince = 0;
-        guestWatchHandler.removeCallbacks(guestWatch);
-        guestWatchHandler.postDelayed(guestWatch, GUEST_WATCH_TICK_MS);
-    }
 
     /** 会话开始（回到前台）：起计时器。只统计「真的在前台玩」的时间，切后台不累加。 */
     private void startPlaytimeSession() {
@@ -567,8 +501,6 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     @Override
     protected void onDestroy() {
         stopPlaytimeSession();
-        sawGameWindow = false;
-        guestWatchHandler.removeCallbacks(guestWatch);
         if (containerWatchdog != null) {
             containerWatchdog.stop();
             containerWatchdog = null;
@@ -691,6 +623,17 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
                 break;
         }
+    }
+
+    /** 黑边快捷键条的「退出」：先弹一次确认，确认了才真的关掉容器回游戏库。 */
+    private void confirmExitContainer() {
+        if (isFinishing()) return;
+        new androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("退出容器")
+            .setMessage("容器会关闭，没存档的进度会丢。确定退出？")
+            .setPositiveButton("退出", (dialog, which) -> exit())
+            .setNegativeButton("取消", null)
+            .show();
     }
 
     private void exit() {
@@ -861,9 +804,6 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         }
         environment.startEnvironmentComponents();
 
-        // 游戏自己在容器里退出时，容器不会跟着退（等的是常驻的 wine explorer），
-        // 这里起一条轮询，发现游戏 exe 没了就把会话收掉、回游戏库。
-        startGuestWatch();
         winHandler.start();
         envVars.clear();
         graphicsDriver = null;
@@ -931,6 +871,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
         // 两侧黑边上的 Galgame 快捷键条（只占黑边，不挡画面；黑边太窄或全屏时自动隐藏）
         galgameSideBar = new GalgameSideBar(this, xServer);
+        galgameSideBar.setOnExitRequested(this::confirmExitContainer);
         rootView.addView(galgameSideBar);
 
         // 输入状态自愈：手指不在屏上、也没有任何输入，却还挂着「鼠标键按下」，
