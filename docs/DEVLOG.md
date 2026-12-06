@@ -602,6 +602,21 @@ socket 发送缓冲区将满时 `write()` 会**少写一段**，剩下的字节�
 `assembleRelease` 通过，`versionCode 50` / `0.4.5`，签名证书仍是 `db9d5466…`。
 `libwinlator.so` 与 `classes.dex` 都是本次重新编译的产物。
 
+## 21. 2026-12-06：去掉「正在启动容器」的加载遮罩
+
+启动游戏时那张全屏遮罩（`PreloaderDialog` + `starting_up`）取消，进游戏直接是黑场 → 容器桌面/游戏画面。
+第 19 节里「遮罩文字跟着阶段走」那套 `startupStage()` 随之删掉，`starting_up` 字符串在四个语言里一并删。
+
+保留的两处：
+
+- **`updating_system_files`**：只在补丁版本（`PATCH_VERSION`）变化、需要真的重解压几百 MB 时出现。
+  那种场景要几分钟，没有遮罩和卡死没区别。
+- **启动失败弹窗**：后台线程抛异常时仍然弹「容器启动失败 + 原因 + 退出」，不会静默黑屏。
+
+`PreloaderDialog.setText()` 也删了（只服务于阶段文字）。容器创建、安装组件等流程照旧用自己的
+`PreloaderDialog.show(...)`。
+
+
 
 
 

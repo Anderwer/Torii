@@ -275,8 +275,6 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             this.dxwrapperConfig = DXWrappers.parseConfigs(this.dxwrapper, dxwrapperConfig);
         }
 
-        preloaderDialog.show(R.string.starting_up);
-
         inputControlsManager = new InputControlsManager(this);
         xServer = new XServer(this, screenInfo);
         xServer.setWinHandler(winHandler);
@@ -315,27 +313,16 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         Executors.newSingleThreadExecutor().execute(() -> {
             try {
                 if (!isGenerateWineprefix()) {
-                    startupStage(preloaderDialog, "正在准备 Wine 系统文件…");
                     setupWineSystemFiles();
-                    startupStage(preloaderDialog, "正在解压图形驱动…");
                     extractGraphicsDriverFiles();
-                    startupStage(preloaderDialog, "正在配置音频驱动…");
                     changeWineAudioDriver();
                 }
-                startupStage(preloaderDialog, "正在启动容器…");
                 setupXEnvironment();
             }
             catch (Throwable t) {
-                // 后台线程里的异常以前会被吞掉，界面永远停在「正在启动容器」；现在直接报出来。
+                // 后台线程里的异常以前会被吞掉，界面永远停在启动画面上；现在直接报出来。
                 onStartupFailure(preloaderDialog, t);
             }
-        });
-    }
-
-    /** 加载遮罩上的文字跟着阶段走：卡住时一眼能看出停在哪一步。 */
-    private void startupStage(final PreloaderDialog dialog, final String text) {
-        runOnUiThread(() -> {
-            if (dialog != null && dialog.isShowing()) dialog.setText(text);
         });
     }
 
