@@ -822,3 +822,34 @@ ghfast.top     206 bytes=1024
 ghproxy.net    超时（已弃用）
 hub.gitmirror  域名已失效（已弃用）
 ```
+## 29. 2026-12-06：不开梯子下载不了 —— 换成 GitHub 资源接口，绕开 github.com
+
+现象（用户真机）：不挂代理时**连应用更新都下不动**；`api.github.com` 能通，`github.com` 不通。
+而 Release 里的 `browser_download_url` 全在 `github.com` 上 —— 两条下载（APK 更新、运行环境包）
+都是同一个死法。之前给运行环境加的反代也没救，因为反代本身在国内时活时死（`gh-proxy.com` 这轮
+就超时了，`ghfast.top` / `ghproxy.net` 是 206）。
+
+正解是 GitHub 的**资源接口**：
+
+```
+GET https://api.github.com/repos/<repo>/releases/assets/<id>
+Accept: application/octet-stream
+→ 302  release-assets.githubusercontent.com/<签名地址>（Azure blob）
+```
+
+整条链只经过 `api.github.com` + 一个 CDN 域名，**完全不碰 `github.com`**。实测两个资产都支持
+Range（`206 bytes=1024`）。需要 `assets[].id`，所以 `Release` / `RuntimePackAsset` 都多带一个
+`assetId`（`pickApk` / `pickRuntimePack` 从 JSON 里取 `id`）。
+
+实现上把两条下载合一：
+
+- `sourcesFor(assetUrl, assetId)` → 候选列表：API 资源端点 → `ghfast.top` → `ghproxy.net` →
+  `gh-proxy.com` → 直连；`Source` 带 `accept`，只有 API 那条需要 `application/octet-stream`
+  （否则拿到的是 JSON 元数据）。
+- `downloadWithFallback()`：每个候选都走 `downloadResumable()`（保留已下部分、`Range` 断点续、
+  416 重置、200 从头、结束校验字节数与 `size` 一致），3 轮全败才报错。
+- `download()`（APK）和 `downloadRuntimePack()` 都改成调它；老的 `downloadOne()` 删掉。
+- 注意 `downloadRuntimePack` 的 `prefix` 参数已不再使用（留签名给 Java 侧）。
+
+踩坑记录：删 `downloadOne` 时按「到 `fetchJson` 为止」切片，把夹在中间的 `fetchText` /
+`shortMessage` 一起删了，编译报一串 Unresolved reference；补回即可。

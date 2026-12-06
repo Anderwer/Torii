@@ -42,6 +42,7 @@ object ToriiUpdater {
         val downloadUrl: String,
         val sizeBytes: Long,
         val notes: String,
+        val assetId: Long = 0,
     )
 
     sealed class CheckResult {
@@ -55,7 +56,7 @@ object ToriiUpdater {
     private const val RUNTIME_PREFIX = "torii-runtime"
     private const val MIN_RUNTIME_BYTES = 100L * 1024 * 1024
 
-    data class RuntimePackAsset(val url: String, val sizeBytes: Long)
+    data class RuntimePackAsset(val url: String, val sizeBytes: Long, val id: Long = 0)
 
     fun interface RuntimePackResult {
         /** [extra] 在成功时是命中的反代前缀（下载要复用），失败时是错误原因。 */
@@ -107,39 +108,55 @@ object ToriiUpdater {
         }.start()
     }
 
-    /** 大文件下载候选反代。直连 github.com 在国内基本不通，所以反代在前、直连兜底。 */
-    private val DOWNLOAD_MIRRORS = listOf("https://gh-proxy.com/", "https://ghfast.top/")
+    /** 反代候选。实测经常只有一两家活着，所以轮着试；API 那条路放在最前面。 */
+    private val DOWNLOAD_MIRRORS = listOf(
+        "https://ghfast.top/",
+        "https://ghproxy.net/",
+        "https://gh-proxy.com/",
+    )
 
     /**
-     * 下载运行环境包：多镜像 + 断点续传。
+     * 一个下载源。
      *
-     * <p>一串候选里轮着试（每轮之间留 2 秒），**已下载的部分一直保留**，换镜像时用 `Range` 从断点继续，
-     * 所以网络抖一下不会让 208MB 从头再来。服务端不吃 `Range`（回 200）才从头下。
+     * [accept] 只有 API 那条路必须显式给：`/releases/assets/<id>` 只有在
+     * `Accept: application/octet-stream` 时才会 302 到真正的文件
+     * （`release-assets.githubusercontent.com` 的签名地址），否则返回的是 JSON 元数据。
+     * 这条路完全不碰 `github.com` —— 国内 `github.com` 被墙、`api.github.com` 反而能通，
+     * 所以它是最稳的第一选择。
      */
-    @JvmStatic
-    fun downloadRuntimePack(
-        context: Context,
-        asset: RuntimePackAsset,
-        @Suppress("UNUSED_PARAMETER") prefix: String,
-        onProgress: PercentSink,
-        onDone: FileSink,
+    private data class Source(val url: String, val accept: String?)
+
+    private fun sourcesFor(assetUrl: String, assetId: Long): List<Source> {
+        val list = ArrayList<Source>()
+        if (assetId > 0) {
+            list.add(Source("https://api.github.com/repos/" + REPO + "/releases/assets/" + assetId, "application/octet-stream"))
+        }
+        for (mirror in DOWNLOAD_MIRRORS) list.add(Source(mirror + assetUrl, null))
+        list.add(Source(assetUrl, null))
+        return list
+    }
+
+    /** 多源 + 断点续传：每个源失败就换下一个，已下载部分保留；3 轮都失败才报错。 */
+    private fun downloadWithFallback(
+        target: File,
+        sources: List<Source>,
+        sizeHint: Long,
+        minBytes: Long,
+        onProgress: (Int) -> Unit,
+        onDone: (File) -> Unit,
         onFailed: ErrorSink,
     ) {
-        val app = context.applicationContext
         Thread {
-            val dir = File(app.filesDir, "runtime-download").apply { mkdirs() }
-            val target = File(dir, "torii-runtime.zip")
-            val candidates = (DOWNLOAD_MIRRORS.map { it + asset.url } + asset.url).distinct()
             var lastError = "下载失败"
-
             for (round in 0 until 3) {
-                for (url in candidates) {
+                for (source in sources) {
                     try {
-                        downloadResumable(url, target, asset.sizeBytes, onProgress::onPercent)
-                        if (target.length() < MIN_RUNTIME_BYTES) {
-                            throw IllegalStateException("文件不完整：" + target.length() + " 字节")
+                        downloadResumable(source, target, sizeHint, onProgress)
+                        if (target.length() < minBytes) throw IllegalStateException("文件不完整：" + target.length() + " 字节")
+                        if (sizeHint > 0 && target.length() != sizeHint) {
+                            throw IllegalStateException("大小不符：" + target.length() + "/" + sizeHint + " 字节")
                         }
-                        main.post { onDone.onFile(target) }
+                        main.post { onDone(target) }
                         return@Thread
                     }
                     catch (t: Throwable) {
@@ -153,15 +170,40 @@ object ToriiUpdater {
         }.start()
     }
 
+    @JvmStatic
+    fun downloadRuntimePack(
+        context: Context,
+        asset: RuntimePackAsset,
+        @Suppress("UNUSED_PARAMETER") prefix: String,
+        onProgress: PercentSink,
+        onDone: FileSink,
+        onFailed: ErrorSink,
+    ) {
+        val app = context.applicationContext
+        val dir = File(app.filesDir, "runtime-download").apply { mkdirs() }
+        val target = File(dir, "torii-runtime.zip")
+        downloadWithFallback(
+            target = target,
+            sources = sourcesFor(asset.url, asset.id),
+            sizeHint = asset.sizeBytes,
+            minBytes = MIN_RUNTIME_BYTES,
+            onProgress = onProgress::onPercent,
+            onDone = onDone::onFile,
+            onFailed = onFailed,
+        )
+    }
+
     /** 单次下载：已下部分保留，从断点继续；服务端不支持 Range 就从头重来。 */
-    private fun downloadResumable(url: String, target: File, sizeHint: Long, onProgress: (Int) -> Unit) {
+    private fun downloadResumable(source: Source, target: File, sizeHint: Long, onProgress: (Int) -> Unit) {
         var have = if (target.isFile()) target.length() else 0L
-        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+        if (sizeHint > 0 && have == sizeHint) return
+
+        val connection = (URL(source.url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 20000
             readTimeout = 30000
             instanceFollowRedirects = true
             setRequestProperty("User-Agent", USER_AGENT)
-            setRequestProperty("Accept", "application/octet-stream")
+            setRequestProperty("Accept", source.accept ?: "application/octet-stream")
             if (have > 0) setRequestProperty("Range", "bytes=" + have + "-")
         }
         try {
@@ -211,7 +253,7 @@ object ToriiUpdater {
             if (!name.endsWith(".zip", ignoreCase = true)) continue
             val url = asset.optString("browser_download_url", "")
             if (url.isEmpty()) continue
-            return RuntimePackAsset(url, asset.optLong("size", 0L))
+            return RuntimePackAsset(url, asset.optLong("size", 0L), asset.optLong("id", 0L))
         }
         return null
     }
@@ -236,7 +278,7 @@ object ToriiUpdater {
                         errors.add(label + ": 这个 Release 里没有 APK")
                         continue
                     }
-                    val release = Release(version, tag, asset.first, asset.second, json.optString("body", ""))
+                    val release = Release(version, tag, asset.url, asset.sizeBytes, json.optString("body", ""), asset.id)
                     main.post {
                         onResult(
                             if (isNewer(version, current)) CheckResult.Available(release, current, prefix)
@@ -257,45 +299,26 @@ object ToriiUpdater {
     fun download(
         context: Context,
         release: Release,
-        prefix: String,
+        @Suppress("UNUSED_PARAMETER") prefix: String,
         onProgress: (Int) -> Unit,
         onDone: (File) -> Unit,
         onFailed: (String) -> Unit,
     ) {
         val app = context.applicationContext
-        Thread {
-            try {
-                val dir = File(app.filesDir, "update").apply { mkdirs() }
-                dir.listFiles()?.forEach { it.delete() }
-
-                val target = File(dir, "torii-" + release.version + ".apk")
-                var lastError = "下载失败"
-                val urls = listOf(prefix + release.downloadUrl, release.downloadUrl)
-                    .filter { it.isNotEmpty() }
-                    .distinct()
-
-                for (url in urls) {
-                    try {
-                        downloadOne(url, target, release.sizeBytes, onProgress)
-                        if (target.length() < MIN_APK_BYTES) throw IllegalStateException("文件不完整：" + target.length() + " 字节")
-                        main.post { onDone(target) }
-                        return@Thread
-                    }
-                    catch (t: Throwable) {
-                        lastError = shortMessage(t)
-                        target.delete()
-                    }
-                }
-                val message = shortMessage(lastError)
-                main.post { onFailed(message) }
-            }
-            catch (t: Throwable) {
-                val message = t.message ?: t.javaClass.simpleName
-                main.post { onFailed(message) }
-            }
-        }.start()
+        val dir = File(app.filesDir, "update").apply { mkdirs() }
+        dir.listFiles()?.forEach { it.delete() }
+        val target = File(dir, "torii-" + release.version + ".apk")
+        // 和运行环境用同一套下载器：API 资源端点优先（不碰 github.com），再反代，再直连
+        downloadWithFallback(
+            target = target,
+            sources = sourcesFor(release.downloadUrl, release.assetId),
+            sizeHint = release.sizeBytes,
+            minBytes = MIN_APK_BYTES,
+            onProgress = onProgress,
+            onDone = onDone,
+            onFailed = ErrorSink { message -> onFailed(message) },
+        )
     }
-
     /** 系统里「安装未知应用」这一项是否已经允许。 */
     fun canInstall(context: Context): Boolean = try {
         Build.VERSION.SDK_INT < 26 || context.packageManager.canRequestPackageInstalls()
@@ -325,37 +348,6 @@ object ToriiUpdater {
 
     /* ───────────────────────────── 内部 ───────────────────────────── */
 
-    private fun downloadOne(url: String, target: File, expectSize: Long, onProgress: (Int) -> Unit) {
-        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 15000
-            readTimeout = 30000
-            instanceFollowRedirects = true
-            setRequestProperty("User-Agent", USER_AGENT)
-            setRequestProperty("Accept", "application/octet-stream")
-        }
-        try {
-            connection.connect()
-            if (connection.responseCode !in 200..299) throw IllegalStateException("HTTP " + connection.responseCode)
-            val total = connection.contentLengthLong.takeIf { it > 0 } ?: expectSize
-            var read = 0L
-            connection.inputStream.use { input ->
-                target.outputStream().use { output ->
-                    val buffer = ByteArray(64 * 1024)
-                    while (true) {
-                        val count = input.read(buffer)
-                        if (count <= 0) break
-                        output.write(buffer, 0, count)
-                        read += count
-                        if (total > 0) main.post { onProgress(((read * 100) / total).toInt().coerceIn(0, 99)) }
-                    }
-                }
-            }
-        }
-        finally {
-            runCatching { connection.disconnect() }
-        }
-    }
-
     /** 取原始响应文本（`/releases` 这种返回数组的接口只能走这里）。 */
     private fun fetchText(url: String): String {
         val connection = (URL(url).openConnection() as HttpURLConnection).apply {
@@ -375,7 +367,7 @@ object ToriiUpdater {
         }
     }
 
-    /** 异常信息可能带整段 JSON（org.json 的报错就是这样），截断后再给用户看。 */
+    /** 异常信息可能带整段 JSON（org.json 的报错就是这样），压成一行并截断后再给用户看。 */
     private fun shortMessage(t: Throwable): String = shortMessage(t.message ?: t.javaClass.simpleName)
 
     private fun shortMessage(text: String): String {
@@ -400,19 +392,20 @@ object ToriiUpdater {
         }
     }
 
-    private fun pickApk(json: JSONObject): Pair<String, Long>? {
+    private data class PickedAsset(val url: String, val sizeBytes: Long, val id: Long)
+
+    private fun pickApk(json: JSONObject): PickedAsset? {
         val assets = json.optJSONArray("assets") ?: return null
-        var fallback: Pair<String, Long>? = null
+        var fallback: PickedAsset? = null
         for (i in 0 until assets.length()) {
             val asset = assets.optJSONObject(i) ?: continue
             val name = asset.optString("name", "")
             if (!name.endsWith(".apk", ignoreCase = true)) continue
             val url = asset.optString("browser_download_url", "")
             if (url.isEmpty()) continue
-            val size = asset.optLong("size", 0L)
-            val pair = url to size
-            if (name.contains("release", ignoreCase = true)) return pair
-            if (fallback == null) fallback = pair
+            val picked = PickedAsset(url, asset.optLong("size", 0L), asset.optLong("id", 0L))
+            if (name.contains("release", ignoreCase = true)) return picked
+            if (fallback == null) fallback = picked
         }
         return fallback
     }
