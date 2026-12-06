@@ -32,6 +32,7 @@ import com.winlator.core.Callback;
 import com.winlator.core.LocaleHelper;
 import com.winlator.core.PreloaderDialog;
 import com.winlator.core.RuntimePack;
+import com.winlator.galbox.setup.RuntimeSetupUi;
 import com.winlator.galbox.update.ToriiUpdater;
 import com.winlator.xenvironment.RootFSInstaller;
 
@@ -101,6 +102,7 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
             }
         }
 
+        RuntimeSetupUi.attach(this);
         drawerLayout.postDelayed(this::offerRuntimeSetup, 1200L);
     }
 
@@ -135,47 +137,38 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
     }
 
     private void startRuntimeSetup() {
-        preloaderDialog.show(R.string.loading);
-        preloaderDialog.setText("正在检查运行环境…");
+        RuntimeSetupUi.show("首次配置", "正在检查运行环境…", this::cancelRuntimeSetup, this::startRuntimeSetup);
 
         ToriiUpdater.checkRuntimePack(this, (asset, extra) -> {
             if (asset == null) {
-                preloaderDialog.close();
-                showRuntimeSetupError(extra);
+                RuntimeSetupUi.fail(String.valueOf(extra));
                 return;
             }
             long megabytes = asset.getSizeBytes() / (1024L * 1024L);
-            preloaderDialog.setText("正在下载运行环境（" + megabytes + "MB）…");
+            RuntimeSetupUi.stage("正在下载运行环境（" + megabytes + "MB，断点续传）");
 
             ToriiUpdater.downloadRuntimePack(this, asset, extra != null ? extra : "",
-                percent -> preloaderDialog.setText("正在下载运行环境 " + percent + "%"),
+                percent -> RuntimeSetupUi.percent(percent),
                 file -> new Thread(() -> {
-                    boolean ok = RuntimePack.installFromZip(this, file, percent ->
-                        preloaderDialog.setTextOnUiThread("正在安装运行环境 " + percent + "%"));
+                    boolean ok = RuntimePack.installFromZip(this, file,
+                        percent -> RuntimeSetupUi.percent(percent, "正在安装运行环境"));
                     file.delete();
                     runOnUiThread(() -> {
-                        preloaderDialog.close();
-                        if (ok) AppUtils.showToast(this, "运行环境已就绪，可以新建容器了");
-                        else showRuntimeSetupError("安装失败：可能是存储空间不足");
+                        if (ok) {
+                            RuntimeSetupUi.close();
+                            AppUtils.showToast(this, "运行环境已就绪，可以新建容器了");
+                        }
+                        else RuntimeSetupUi.fail("安装失败：可能是存储空间不足");
                     });
                 }, "torii-runtime-install").start(),
-                message -> {
-                    preloaderDialog.close();
-                    showRuntimeSetupError(message);
-                });
+                message -> RuntimeSetupUi.fail(String.valueOf(message)));
         });
     }
 
-    private void showRuntimeSetupError(String message) {
-        if (isFinishing()) return;
-        new androidx.appcompat.app.AlertDialog.Builder(this)
-            .setTitle("配置失败")
-            .setMessage(String.valueOf(message))
-            .setPositiveButton("重试", (d, w) -> startRuntimeSetup())
-            .setNegativeButton("取消", null)
-            .show();
+    /** 取消只是关掉界面：已下载的部分留着，下次点「一键配置」会从断点继续。 */
+    private void cancelRuntimeSetup() {
+        RuntimeSetupUi.close();
     }
-
     @Override
     protected void attachBaseContext(Context newBase) {
         super.attachBaseContext(LocaleHelper.setSystemLocale(newBase));

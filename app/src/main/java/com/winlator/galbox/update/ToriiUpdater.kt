@@ -11,6 +11,7 @@ import androidx.core.content.FileProvider
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -106,25 +107,35 @@ object ToriiUpdater {
         }.start()
     }
 
+    /** 大文件下载候选反代。直连 github.com 在国内基本不通，所以反代在前、直连兜底。 */
+    private val DOWNLOAD_MIRRORS = listOf("https://gh-proxy.com/", "https://ghfast.top/")
+
+    /**
+     * 下载运行环境包：多镜像 + 断点续传。
+     *
+     * <p>一串候选里轮着试（每轮之间留 2 秒），**已下载的部分一直保留**，换镜像时用 `Range` 从断点继续，
+     * 所以网络抖一下不会让 208MB 从头再来。服务端不吃 `Range`（回 200）才从头下。
+     */
     @JvmStatic
     fun downloadRuntimePack(
         context: Context,
         asset: RuntimePackAsset,
-        prefix: String,
+        @Suppress("UNUSED_PARAMETER") prefix: String,
         onProgress: PercentSink,
         onDone: FileSink,
         onFailed: ErrorSink,
     ) {
         val app = context.applicationContext
         Thread {
-            try {
-                val dir = File(app.filesDir, "runtime-download").apply { mkdirs() }
-                val target = File(dir, "torii-runtime.zip")
-                var lastError = "下载失败"
-                val urls = listOf(prefix + asset.url, asset.url).filter { it.isNotEmpty() }.distinct()
-                for (url in urls) {
+            val dir = File(app.filesDir, "runtime-download").apply { mkdirs() }
+            val target = File(dir, "torii-runtime.zip")
+            val candidates = (DOWNLOAD_MIRRORS.map { it + asset.url } + asset.url).distinct()
+            var lastError = "下载失败"
+
+            for (round in 0 until 3) {
+                for (url in candidates) {
                     try {
-                        downloadOne(url, target, asset.sizeBytes, onProgress::onPercent)
+                        downloadResumable(url, target, asset.sizeBytes, onProgress::onPercent)
                         if (target.length() < MIN_RUNTIME_BYTES) {
                             throw IllegalStateException("文件不完整：" + target.length() + " 字节")
                         }
@@ -133,19 +144,64 @@ object ToriiUpdater {
                     }
                     catch (t: Throwable) {
                         lastError = shortMessage(t)
-                        target.delete()
                     }
                 }
-                val message = shortMessage(lastError)
-                main.post { onFailed.onError(message) }
+                try { Thread.sleep(2000) } catch (ignored: InterruptedException) {}
             }
-            catch (t: Throwable) {
-                val message = t.message ?: t.javaClass.simpleName
-                main.post { onFailed.onError(message) }
-            }
+            val message = lastError
+            main.post { onFailed.onError(message) }
         }.start()
     }
 
+    /** 单次下载：已下部分保留，从断点继续；服务端不支持 Range 就从头重来。 */
+    private fun downloadResumable(url: String, target: File, sizeHint: Long, onProgress: (Int) -> Unit) {
+        var have = if (target.isFile()) target.length() else 0L
+        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 20000
+            readTimeout = 30000
+            instanceFollowRedirects = true
+            setRequestProperty("User-Agent", USER_AGENT)
+            setRequestProperty("Accept", "application/octet-stream")
+            if (have > 0) setRequestProperty("Range", "bytes=" + have + "-")
+        }
+        try {
+            connection.connect()
+            when (val code = connection.responseCode) {
+                206 -> Unit
+                200 -> {
+                    have = 0L
+                    target.delete()
+                }
+                416 -> {
+                    target.delete()
+                    throw IllegalStateException("HTTP 416（区间无效，已重置）")
+                }
+                else -> throw IllegalStateException("HTTP " + code)
+            }
+
+            val total = when {
+                sizeHint > 0 -> sizeHint
+                connection.contentLengthLong > 0 -> have + connection.contentLengthLong
+                else -> 0L
+            }
+            connection.inputStream.use { input ->
+                FileOutputStream(target, have > 0).use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count <= 0) break
+                        output.write(buffer, 0, count)
+                        have += count
+                        if (total > 0) main.post { onProgress(((have * 100) / total).toInt().coerceIn(0, 99)) }
+                    }
+                }
+            }
+            if (total > 0 && have < total) throw IllegalStateException("连接提前结束：" + have + "/" + total + " 字节")
+        }
+        finally {
+            runCatching { connection.disconnect() }
+        }
+    }
     private fun pickRuntimePack(json: JSONObject): RuntimePackAsset? {
         val assets = json.optJSONArray("assets") ?: return null
         for (i in 0 until assets.length()) {

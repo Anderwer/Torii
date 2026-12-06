@@ -794,3 +794,31 @@ APK 的 v2/v3 签名是对**整个文件**算摘要再签名的，改任何一�
 
 
 
+
+## 28. 2026-12-06：首次配置的进度界面换成 Compose 弹窗；下载改多镜像 + 断点续传
+
+### 界面
+
+`PreloaderDialog` 是系统主题（大白底 + 粗圆环），长文字还会被截成「…」。改为
+`galbox/setup/RuntimeSetupOverlay.kt`：在 `MainActivity` 内容根上挂一个 `ComposeView`，
+用项目自己的 `AppAlertDialog` + `MotionLinearProgressIndicator`，标题居中、细进度条、
+百分比单独一行，阶段文字可换行。状态走 `MutableStateFlow`，Java 侧只调
+`show / stage / percent / fail / close`（`percent` 加了 `@JvmOverloads`，否则 Java 只能看见两参版本）。
+
+### 下载
+
+失败日志是 `failed to connect to github.com/20.205.243.166 (port 443) ... 15000ms`
+—— 查版本走 `api.github.com`（能通），下载地址却在 `github.com`（被墙），而且旧实现把
+「镜像前缀」和「哪家 API 通」绑在一起：直连 API 通了，下载就永远走直连，必然超时。
+
+现在 `downloadRuntimePack` 的候选固定为 `gh-proxy.com` → `ghfast.top` → 直连，与 API 无关；
+每个候选都走 `downloadResumable`：已下部分保留，`Range: bytes=<n>-` 从断点续，服务端回 200
+才从头下；`416` 视为区间失效并重置；结束时校验字节数与 `asset.sizeBytes` 一致。
+全部候选失败重试 3 轮（间隔 2 秒）。从本机实测两个反代都支持 Range：
+
+```
+gh-proxy.com   206 bytes=1024
+ghfast.top     206 bytes=1024
+ghproxy.net    超时（已弃用）
+hub.gitmirror  域名已失效（已弃用）
+```
