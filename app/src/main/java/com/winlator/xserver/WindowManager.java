@@ -46,7 +46,9 @@ public class WindowManager extends XResourceManager {
         default void onModifyWindowProperty(Window window, Property property) {}
     }
 
+    private final ScreenInfo screenInfo;
     public WindowManager(ScreenInfo screenInfo, DrawableManager drawableManager) {
+        this.screenInfo = screenInfo;
         this.drawableManager = drawableManager;
         int id = IDGenerator.generate();
         Drawable drawable = drawableManager.createDrawable(id, screenInfo.width, screenInfo.height, drawableManager.getVisual());
@@ -226,6 +228,32 @@ public class WindowManager extends XResourceManager {
         }
     }
 
+    /**
+     * 把窗口强行铺满整个屏幕（等价于窗口管理器里的“最大化”）。
+     *
+     * <p>GalGame 里一堆引擎不认 Alt+Enter、wine 的虚拟桌面也不支持双击标题栏最大化，
+     * 于是游戏窗口只有自己配的尺寸（比如 1960×1102），桌面里空出一大圈黑。
+     * 这里直接按 X11 的规矩改窗口几何并给客户端发 STRUCTURE_NOTIFY —— 等于有人替它按了最大化。
+     */
+    public void maximizeWindow(Window window) {
+        if (window == null) return;
+        short width = (short) screenInfo.width;
+        short height = (short) screenInfo.height;
+        short x = 0, y = 0;
+        changeWindowGeometry(window, x, y, width, height);
+        window.setBorderWidth((short)0);
+
+        Window parent = window.getParent();
+        boolean overrideRedirect = window.attributes.isOverrideRedirect();
+        Window previousSibling = window.previousSibling();
+        window.sendEvent(Event.STRUCTURE_NOTIFY,
+            new ConfigureNotify(window, window, previousSibling, x, y, width, height, 0, overrideRedirect));
+        if (parent != null) {
+            parent.sendEvent(Event.SUBSTRUCTURE_NOTIFY,
+                new ConfigureNotify(parent, window, previousSibling, x, y, width, height, 0, overrideRedirect));
+        }
+        triggerOnUpdateWindowGeometry(window, true);
+    }
     private void changeWindowZOrder(Window.StackMode stackMode, Window window, Window sibling) {
         Window parent = window.getParent();
         switch (stackMode) {

@@ -332,9 +332,11 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                     // 绝大多数 Galgame 引擎（包括这套 TamoSys）都把 Alt+Enter 当「切换全屏」，
                     // 不切的话窗口只有 1960×1102 这种尺寸，桌面里会空出一大圈黑。
                     if (preferences.getBoolean("auto_fullscreen", true)) {
-                        AppUtils.runDelayed(XServerDisplayActivity.this::toggleGuestFullscreen, 4000);
-                        AppUtils.runDelayed(XServerDisplayActivity.this::maximizeGuestWindow, 12000);
-                        AppUtils.runDelayed(XServerDisplayActivity.this::maximizeGuestWindow, 25000);
+                        // 先按常见快捷键挨个试（Alt+Enter / F11 / Alt+F / Ctrl+F），都不行就替它做
+                        // 一次 WM 层面的最大化。三次机会覆盖「刚开始加载」「进标题画面」「进游戏」三个阶段。
+                        AppUtils.runDelayed(XServerDisplayActivity.this::startFullscreenSweep, 2500);
+                        AppUtils.runDelayed(XServerDisplayActivity.this::startFullscreenSweep, 12000);
+                        AppUtils.runDelayed(XServerDisplayActivity.this::startFullscreenSweep, 22000);
                     }
                 }
 
@@ -642,24 +644,87 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         }
     }
 
-    /** 兜底：在游戏窗口标题栏双击，让 wine 的窗口管理器把它最大化铺满桌面。 */
+    /* ── 自动全屏 ────────────────────────────────────────────────────────
+     * 各种 Galgame 引擎切全屏的键不统一，按最常见到最少见的顺序挨个试，
+     * 每试一个等 1.8 秒看窗口铺满了没有；都不行就替客户端做一次 WM 层面的最大化。
+     *   1. Alt+Enter   —— DirectX 时代最通用（多数引擎 / Unity / RPGMaker）
+     *   2. F11         —— 分辨率或全屏切换（部分日系引擎、KiriKiri 系）
+     *   3. Alt+F       —— System4 系（AliceSoft 一派）
+     *   4. Ctrl+F      —— 少数引擎
+     *   5. WM 最大化   —— 兜底，直接改窗口几何
+     */
+    private static final int FULLSCREEN_SWEEP_STEPS = 4;
+    private static final long FULLSCREEN_SWEEP_INTERVAL_MS = 1800L;
+    private boolean fullscreenSweepRunning;
+
+    private void startFullscreenSweep() {
+        if (fullscreenSweepRunning || GameWindowMaximizer.isFullscreen(xServer)) return;
+        fullscreenSweepRunning = true;
+        runFullscreenStep(0);
+    }
+
+    private void runFullscreenStep(final int step) {
+        if (isFinishing()) {
+            fullscreenSweepRunning = false;
+            return;
+        }
+        if (step >= FULLSCREEN_SWEEP_STEPS || GameWindowMaximizer.isFullscreen(xServer)) {
+            fullscreenSweepRunning = false;
+            if (galgameSideBar != null) galgameSideBar.invalidate();
+            return;
+        }
+
+        try {
+            switch (step) {
+                case 0:
+                    sendKeyCombo(XKeycode.KEY_ALT_L, XKeycode.KEY_ENTER);
+                    break;
+                case 1:
+                    tapKey(XKeycode.KEY_F11);
+                    break;
+                case 2:
+                    sendKeyCombo(XKeycode.KEY_ALT_L, XKeycode.KEY_F);
+                    break;
+                case 3:
+                    sendKeyCombo(XKeycode.KEY_CTRL_L, XKeycode.KEY_F);
+                    break;
+                default:
+                    // 不再强制改窗口几何：引擎不会按新尺寸重排，画面会被裁歪
+                    break;
+            }
+        }
+        catch (Throwable ignored) {}
+
+        AppUtils.runDelayed(() -> runFullscreenStep(step + 1), FULLSCREEN_SWEEP_INTERVAL_MS);
+    }
+
+    private void sendKeyCombo(XKeycode modifier, XKeycode key) {
+        xServer.injectKeyPress(modifier);
+        xServer.injectKeyPress(key);
+        xServer.injectKeyRelease(key);
+        xServer.injectKeyRelease(modifier);
+    }
+
+    private void tapKey(XKeycode key) {
+        xServer.injectKeyPress(key);
+        xServer.injectKeyRelease(key);
+    }
+
+    /** 兜底：直接替客户端做一次窗口最大化。 */
     private void maximizeGuestWindow() {
         try {
-            GameWindowMaximizer.doubleClickTitleBar(xServer);
+            GameWindowMaximizer.maximize(xServer);
         }
         catch (Throwable ignored) {}
         if (galgameSideBar != null) galgameSideBar.invalidate();
     }
 
-    /** 给容器里发一次 Alt+Enter：绝大多数 Galgame 引擎靠它切全屏。 */
+    /** 侧栏「全屏」按钮：先试 Alt+Enter，不成就直接最大化。 */
     private void toggleGuestFullscreen() {
-        try {
-            xServer.injectKeyPress(XKeycode.KEY_ALT_L);
-            xServer.injectKeyPress(XKeycode.KEY_ENTER);
-            xServer.injectKeyRelease(XKeycode.KEY_ENTER);
-            xServer.injectKeyRelease(XKeycode.KEY_ALT_L);
-        }
-        catch (Throwable ignored) {}
+        sendKeyCombo(XKeycode.KEY_ALT_L, XKeycode.KEY_ENTER);
+        AppUtils.runDelayed(() -> {
+            if (!GameWindowMaximizer.isFullscreen(xServer)) maximizeGuestWindow();
+        }, 1500);
     }
 
     /** 黑边快捷键条的「退出」：先弹一次确认，确认了才真的关掉容器回游戏库。 */
@@ -955,6 +1020,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         // 两侧黑边上的 Galgame 快捷键条（只占黑边，不挡画面；黑边太窄或全屏时自动隐藏）
         galgameSideBar = new GalgameSideBar(this, xServer);
         galgameSideBar.setOnExitRequested(this::confirmExitContainer);
+        galgameSideBar.setOnFullscreenRequested(this::toggleGuestFullscreen);
         rootView.addView(galgameSideBar);
 
         // 输入状态自愈：手指不在屏上、也没有任何输入，却还挂着「鼠标键按下」，

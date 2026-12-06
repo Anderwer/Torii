@@ -6,54 +6,76 @@ import com.winlator.xserver.XServer;
 import java.util.List;
 
 /**
- * 让容器里的游戏窗口「自动铺满虚拟桌面」的兜底手段。
+ * 让容器里的游戏窗口「自动铺满虚拟桌面」。
  *
- * <p>很多 Galgame 引擎不认 {@code Alt+Enter}（这套 TamoSys 就是一例），打开时只给一个 1960×1102
- * 之类的窗口，桌面里剩一大圈黑。酒（wine）自带的窗口管理器支持标准的标题栏双击最大化，
- * 所以这里直接在游戏窗口标题栏中间双击两下 —— 效果等于用户在 Windows 上双击标题栏。
+ * <p>很多 Galgame 引擎不认 {@code Alt+Enter}（这套 TamoSys 就是一例），打开时只给一个
+ * 1960×1102 之类的窗口，桌面里剩一大圈黑，而且窗口位置还可能不在正中。
+ * 这个应用自带 X server，所以可以直接按 X11 的规矩替客户端做一次「最大化」：
+ * 改窗口几何 + 发 STRUCTURE_NOTIFY，引擎会当成用户按了最大化按钮。
  */
 public final class GameWindowMaximizer {
     private GameWindowMaximizer() {}
 
-    /** 找到游戏主窗口（可渲染、非桌面、带标题栏）。 */
+    /**
+     * 取「最大的那个可渲染窗口」当主窗口。
+     *
+     * <p>不能按“有没有窗口装饰”筛：wine 在虚拟桌面模式下自己画标题栏，X 层面这些窗口往往
+     * 一个 decoration 都没有 —— 早期版本就是这么筛了个空，导致自动全屏完全不生效。
+     */
     public static Window findMainWindow(XServer xServer) {
         try {
-            return findMainWindow(xServer.windowManager.rootWindow, true);
+            Window best = null;
+            long bestArea = 0;
+            for (Window candidate : collect(xServer.windowManager.rootWindow, true)) {
+                long area = (long) candidate.getWidth() * candidate.getHeight();
+                if (area > bestArea) {
+                    bestArea = area;
+                    best = candidate;
+                }
+            }
+            return best;
         }
         catch (Throwable t) {
             return null;
         }
     }
 
-    private static Window findMainWindow(Window window, boolean isRoot) {
-        if (window == null) return null;
+    private static List<Window> collect(Window window, boolean isRoot) {
+        java.util.ArrayList<Window> out = new java.util.ArrayList<>();
+        if (window == null) return out;
         if (!isRoot && window.isRenderable() && !window.isDesktopWindow()
-                && !window.hasNoDecorations()
                 && !window.getClassName().isEmpty()) {
-            return window;
+            out.add(window);
         }
-        List<Window> children = window.getChildren();
-        for (Window child : children) {
-            Window found = findMainWindow(child, false);
-            if (found != null) return found;
-        }
-        return null;
+        for (Window child : window.getChildren()) out.addAll(collect(child, false));
+        return out;
     }
 
-    /** 在标题栏中间双击，触发 wine WM 的最大化。返回是否发出了点击。 */
-    public static boolean doubleClickTitleBar(XServer xServer) {
+    /** 游戏窗口是否已经铺满桌面（宽高都 >= 屏幕的 92% 就算）。 */
+    public static boolean isFullscreen(XServer xServer) {
         Window window = findMainWindow(xServer);
         if (window == null) return false;
-
-        int clickX = window.getRootX() + window.getWidth() / 2;
-        // 标题栏在窗口内容上方；wine 的装饰高度大约 18-24px，往下留一点余量取 -8
-        int clickY = Math.max(2, window.getRootY() - (int) (8 * 1.0f));
-
-        xServer.injectPointerMove(clickX, clickY);
-        for (int i = 0; i < 2; i++) {
-            xServer.injectPointerButtonPress(com.winlator.xserver.Pointer.Button.BUTTON_LEFT);
-            xServer.injectPointerButtonRelease(com.winlator.xserver.Pointer.Button.BUTTON_LEFT);
+        try {
+            int screenW = xServer.screenInfo.width;
+            int screenH = xServer.screenInfo.height;
+            return window.getWidth() >= screenW * 0.92 && window.getHeight() >= screenH * 0.92;
         }
-        return true;
+        catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** 把游戏窗口铺满整个桌面。返回是否真的改了窗口。 */
+    public static boolean maximize(XServer xServer) {
+        if (xServer == null) return false;
+        Window window = findMainWindow(xServer);
+        if (window == null) return false;
+        try {
+            xServer.windowManager.maximizeWindow(window);
+            return true;
+        }
+        catch (Throwable t) {
+            return false;
+        }
     }
 }

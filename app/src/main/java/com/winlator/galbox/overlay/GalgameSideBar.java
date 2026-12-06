@@ -65,6 +65,7 @@ public class GalgameSideBar extends View {
     private final ViewTransformation viewTransformation = new ViewTransformation();
 
     private Runnable onExitRequested;
+    private Runnable onFullscreenRequested;
     private int pressedIndex = -1;
     private boolean pressedInRight = false;
     private boolean holdingKey = false;
@@ -96,6 +97,11 @@ public class GalgameSideBar extends View {
         rightButtons.add(new Button("系统", ACT_KEY_TAP, XKeycode.KEY_ESC));
         rightButtons.add(new Button("右键", ACT_RIGHT_CLICK));
         rightButtons.add(new Button("退出", ACT_EXIT));
+    }
+
+    /** 点「全屏」时回到 Activity：先试常见快捷键，不成就直接最大化。 */
+    public void setOnFullscreenRequested(Runnable callback) {
+        this.onFullscreenRequested = callback;
     }
 
     /** 点「退出」时回到 Activity，由它弹确认框；确认了才真的退出容器。 */
@@ -230,10 +236,7 @@ public class GalgameSideBar extends View {
                     xServer.injectPointerButtonRelease(Pointer.Button.BUTTON_SCROLL_DOWN);
                     break;
                 case ACT_FULLSCREEN:
-                    xServer.injectKeyPress(XKeycode.KEY_ALT_L);
-                    xServer.injectKeyPress(XKeycode.KEY_ENTER);
-                    xServer.injectKeyRelease(XKeycode.KEY_ENTER);
-                    xServer.injectKeyRelease(XKeycode.KEY_ALT_L);
+                    if (onFullscreenRequested != null) post(onFullscreenRequested);
                     break;
                 case ACT_EXIT:
                     if (onExitRequested != null) post(onExitRequested);
