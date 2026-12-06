@@ -616,6 +616,59 @@ socket 发送缓冲区将满时 `write()` 会**少写一段**，剩下的字节�
 `PreloaderDialog.setText()` 也删了（只服务于阶段文字）。容器创建、安装组件等流程照旧用自己的
 `PreloaderDialog.show(...)`。
 
+## 22. 2026-12-06：小更新 —— 把两千多 MB 的运行环境搬出安装包
+
+现象：每次更新都要重下 230MB，而真正改动的只有十几 MB 代码。
+
+### 为什么「差分补丁」这条路不存在
+
+APK 的 v2/v3 签名是对**整个文件**算摘要再签名的，改任何一个字节签名立刻失效；重签需要私钥，
+私钥不能进手机。所以 Android 上不存在「下载补丁再合并成 APK」的做法，只能整包替换。
+（v1-only 签名 + 按条目替换理论可行，但需要 `targetSdk < 30` 且各家 ROM 行为不一，装不上的风险
+远大于省下的流量。）
+
+### 真正的原因：资源住在安装包里
+
+`Torii-0.4.5-release.apk` 的实际构成（压缩后）：
+
+| 内容 | 大小 | 版本之间会变吗 |
+|---|---|---|
+| `assets/rootfs.tzst` | 88.9 MB | 基本不变 |
+| `assets/wincomponents/*` | 39.3 MB | 不变 |
+| `assets/dxwrapper/*` | 27.5 MB | 不变 |
+| `assets/rootfs_patches.tzst` | 15.9 MB | 偶尔 |
+| `assets/box64/*` | 15.4 MB | 不变 |
+| `assets/graphics_driver/*` | 12.8 MB | 不变 |
+| `assets/container_pattern.tzst` | 7.0 MB | 不变 |
+| 代码 + 原生库 + 资源 | 约 13 MB | **每次都在变** |
+
+### 做法：`RuntimePack`
+
+1. 完整版安装包首次启动时，`MainApplication.onCreate` 起一条后台线程，把 `assets` 里所有
+   `.tzst` / `.sf2` 复制到 `Android/data/<包名>/files/runtime/`（外部私有目录，API 26+ 免权限）。
+   逐个 `.part` 写完再 rename，所以外面永远看不到半个文件；没复制完不写 `.ready` 标记，
+   进程被杀下次启动继续补。
+2. `TarCompressorUtils.extract(context, assetFile, ...)` 与 `FileUtils.read/copy` 改成
+   「先看运行环境包，取不到再回落 assets」。回落是关键：包残缺、目录被清空、导出失败，
+   行为都和以前完全一样，不会有第二种失败模式。
+3. `app/build.gradle` 增加 `-PtoriiCodeOnly`：`androidResources.ignoreAssetsPattern '!*.tzst:!*.sf2'`，
+   把运行环境从安装包里剔掉。实测 `assembleRelease -PtoriiCodeOnly` 产物 **13,113,873 B（12.5MB）**，
+   APK 里 `.tzst`/`.sf2` 条目数为 0。
+
+### 顺序
+
+- **0.4.7（本版）仍然是完整包**（230MB）：它的唯一额外任务是把运行环境导出到私有目录。
+  这一版本来也是一次全量下载，所以没有多花流量。
+- **0.4.8 起只发代码包（12.5MB）**：资源从私有目录读，安装包不再背那 200MB。
+- 万一运行环境缺失（清过数据、直接从代码包全新安装），解压会失败 —— 那时装回同版本的完整包
+  （Release 里一并留着）即可，不需要卸载。
+
+### 顺带
+
+导出走的是 `getAssets().list("")` 逐层枚举 + 扩展名过滤，不是硬编码文件名：以后往 `assets`
+里加资源忘了登记也不会漏。
+
+
 
 
 

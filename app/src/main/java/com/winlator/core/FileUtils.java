@@ -34,6 +34,16 @@ import java.util.concurrent.Executors;
 
 public abstract class FileUtils {
     public static byte[] read(Context context, String assetFile) {
+        // 运行环境类资源（.tzst / .sf2）优先读私有目录里的副本，安装包才可以只带代码
+        InputStream runtimeStream = RuntimePack.open(context, assetFile);
+        if (runtimeStream != null) {
+            try (InputStream inStream = runtimeStream) {
+                return StreamUtils.copyToByteArray(inStream);
+            }
+            catch (IOException e) {
+                return null;
+            }
+        }
         try (InputStream inStream = context.getAssets().open(assetFile)) {
             return StreamUtils.copyToByteArray(inStream);
         }
@@ -214,7 +224,11 @@ public abstract class FileUtils {
             if (dstFile.isDirectory()) dstFile = new File(dstFile, FileUtils.getName(assetFile));
             File parent = dstFile.getParentFile();
             if (!parent.isDirectory()) parent.mkdirs();
-            try (InputStream inStream = context.getAssets().open(assetFile);
+            // 同上：先看运行环境包里的副本
+            File runtimeFile = new File(RuntimePack.getDir(context), assetFile);
+            try (InputStream inStream = runtimeFile.isFile() && runtimeFile.length() > 0
+                    ? new BufferedInputStream(new FileInputStream(runtimeFile), StreamUtils.BUFFER_SIZE)
+                    : context.getAssets().open(assetFile);
                  BufferedOutputStream outStream = new BufferedOutputStream(new FileOutputStream(dstFile), StreamUtils.BUFFER_SIZE)) {
                 StreamUtils.copy(inStream, outStream);
             }

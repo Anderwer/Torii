@@ -10,10 +10,19 @@ android {
         applicationId 'io.github.anderwer.torii'
         minSdkVersion 26
         targetSdkVersion 28
-        versionCode 51
-        versionName "0.4.6"
+        versionCode 52
+        versionName "0.4.7"
     }
 
+
+    // -PtoriiCodeOnly：只打代码，把运行环境（*.tzst / *.sf2）从安装包里剔掉。
+    // 运行环境由 RuntimePack 从 App 私有目录读（装过完整版就已经导出过）。
+    // 用途是打出十几 MB 的更新包：代码之外的 200MB 资源不必跟着每次重下。
+    if (project.hasProperty('toriiCodeOnly')) {
+        androidResources {
+            ignoreAssetsPattern '!*.tzst:!*.sf2'
+        }
+    }
 
     signingConfigs {
         release {

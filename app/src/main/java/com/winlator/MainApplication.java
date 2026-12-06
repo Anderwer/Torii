@@ -15,6 +15,7 @@ import androidx.preference.PreferenceManager;
 
 import com.winlator.core.AppUtils;
 import com.winlator.core.PatchUtils;
+import com.winlator.core.RuntimePack;
 
 import java.io.BufferedReader;
 import java.io.File;
@@ -124,6 +125,20 @@ public class MainApplication extends Application {
         // logcat 捕获不再于 Application 启动时自动开始：改为只覆盖容器会话
         // （XServerDisplayActivity 启动/退出时 start/stop），与 wine/box64 日志一致。
         // 主菜单、设置、容器安装等阶段不再记录，文件也不再被无关注重启清零。
+
+        // 完整版安装包第一次启动：后台把运行环境（rootfs / 驱动 / 组件 / DXVK 的 tzst，约 200MB）
+        // 复制一份到私有目录。之后发布只带代码的安装包，更新体积从 230MB 降到十几 MB。
+        // 这段必须完全不打扰用户：已经就绪就立刻返回，失败只会退回 assets，不影响任何功能。
+        Thread runtimePackThread = new Thread(() -> {
+            try {
+                RuntimePack.exportFromAssets(MainApplication.this);
+            }
+            catch (Throwable t) {
+                Log.w(TAG, "runtime pack export failed", t);
+            }
+        }, "runtime-pack-export");
+        runtimePackThread.setDaemon(true);
+        runtimePackThread.start();
     }
 
     /**

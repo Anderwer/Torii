@@ -256,6 +256,14 @@ public abstract class TarCompressorUtils {
     }
 
     public static boolean extract(Type type, Context context, String assetFile, File destination, OnExtractFileListener onExtractFileListener) {
+        // 运行环境包（rootfs / 驱动 / 组件 / DXVK 的 tzst）优先从私有目录读，读不到才回落到 assets。
+        // 这样安装包可以只带代码：更新体积从两百多 MB 降到十几 MB。
+        try {
+            InputStream runtimeStream = RuntimePack.open(context, assetFile);
+            if (runtimeStream != null) return extract(type, runtimeStream, destination, onExtractFileListener);
+        }
+        catch (Throwable ignored) {}
+
         try {
             return extract(type, context.getAssets().open(assetFile), destination, onExtractFileListener);
         }
