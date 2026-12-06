@@ -668,6 +668,27 @@ APK 的 v2/v3 签名是对**整个文件**算摘要再签名的，改任何一�
 导出走的是 `getAssets().list("")` 逐层枚举 + 扩展名过滤，不是硬编码文件名：以后往 `assets`
 里加资源忘了登记也不会漏。
 
+## 23. 2026-12-06：发布说明全是 `????` —— `Invoke-RestMethod` 用字符串当 body 会按 ASCII 编码
+
+现象：GitHub 上 0.4.5 / 0.4.6 / 0.4.7 三个 Release 的说明整段变成
+`**??????? 230MB??????? 12.5MB?**`，四条提交信息（`feat: ??????????`）同样被打烂。
+
+成因：`Invoke-RestMethod -Body $jsonString` 在没有 `ContentType` 字符集时按 **ASCII** 编码发送，
+所有非 ASCII 字符（中文、全角标点、`—`）统统变成 `?`。本地看 JSON 是好的，只有对端拿到的是坏的。
+
+处理：
+
+- 三个 Release 的说明用 `PATCH /releases/{id}` 重发，body 走
+  `[Text.Encoding]::UTF8.GetBytes($json)` + `ContentType: application/json; charset=utf-8`；
+  回读确认 0 行含 `????`。
+- 四条提交信息重写（`tree` 完全不变，只换 message 和 parent，然后 force 更新 `main` 与
+  `v0.4.5` / `v0.4.6` / `v0.4.7` 三个 tag 指向新对象）：
+  `2e6c73f → 929bfd0`、`e68b892 → 7c920fa`、`f39d63b → 5b730fa`、`f6e316c → abec56e`。
+  每个新提交都校验了 `tree.sha` 与旧提交一致，校验不过就中止、不动任何 ref。
+- 新增 `tools/release.ps1`：以后发版只走这个脚本，它强制 UTF-8 字节 + charset，并且发完
+  GET 回来检查说明里有没有 `????`，有就直接抛错。
+
+
 
 
 
