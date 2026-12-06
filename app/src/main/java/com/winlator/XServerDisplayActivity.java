@@ -157,6 +157,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     private boolean capturePointerOnExternalMouse = true;
     private MagnifierView magnifierView;
     private GalgameSideBar galgameSideBar;
+    /** 诊断开关：/sdcard/galbox_wine_debug 存在时把 wine 日志写到 Download/torii-wine.log 并打开 WINEDEBUG */
+    private boolean debugWine;
     private DebugDialog debugDialog;
     public int frameRatingWindowId = -1;
 
@@ -210,7 +212,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
         NavigationView navigationView = findViewById(R.id.NavigationView);
         ProcessHelper.removeAllDebugCallbacks();
-        boolean enableLogs = preferences.getBoolean("enable_wine_debug", false) || preferences.getInt("box64_logs", 0) >= 1;
+        debugWine = new File(android.os.Environment.getExternalStorageDirectory(), "galbox_wine_debug").exists();
+        boolean enableLogs = debugWine || preferences.getBoolean("enable_wine_debug", false) || preferences.getInt("box64_logs", 0) >= 1;
         ProcessHelper.logToFile = enableLogs;
         if (enableLogs) ProcessHelper.addDebugCallback(debugDialog = new DebugDialog(this));
         Menu menu = navigationView.getMenu();
@@ -738,7 +741,11 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
         boolean enableWineDebug = preferences.getBoolean("enable_wine_debug", false);
         String wineDebugChannels = preferences.getString("wine_debug_channels", SettingsFragment.DEFAULT_WINE_DEBUG_CHANNELS);
-        envVars.put("WINEDEBUG", enableWineDebug && !wineDebugChannels.isEmpty() ? "+"+wineDebugChannels.replace(",", ",+") : "-all");
+        if (debugWine) {
+            // 诊断模式：把模块加载/错误通道全开，配合 torii-wine.log 排「黑屏不出画面」这类问题
+            envVars.put("WINEDEBUG", "+err,+warn,+fixme,+module,+loaddll,+seh");
+        }
+        else envVars.put("WINEDEBUG", enableWineDebug && !wineDebugChannels.isEmpty() ? "+"+wineDebugChannels.replace(",", ",+") : "-all");
 
         FileUtils.clear(rootFS.getTmpDir());
 

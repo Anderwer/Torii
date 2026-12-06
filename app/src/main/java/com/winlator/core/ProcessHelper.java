@@ -108,7 +108,7 @@ public abstract class ProcessHelper {
             java.io.Writer writer = null;
             if (logToFile) {
                 try {
-                    File logFile = new File(android.os.Environment.getExternalStorageDirectory(), "galbox_wine.log");
+                    File logFile = new File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS), "torii-wine.log");
                     writer = new java.io.FileWriter(logFile, true);
                 }
                 catch (Throwable ignored) {}
