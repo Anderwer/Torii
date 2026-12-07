@@ -1142,3 +1142,14 @@ Torii 只做 Galgame，现有入口是游戏库、触摸板 V4、侧边快捷键
 
 构建 `:app:assembleRelease -PtoriiCodeOnly` 通过；架构边界与后续拆分计划见
 [docs/ARCHITECTURE.md](ARCHITECTURE.md)。
+
+## 40. 2026-12-07：0.5.1 修复品牌迁移漏掉的显示名/游玩时长
+
+0.5.0 把 `galbox_display_names` / `galbox_playtime` 直接改名成 `torii_*`，却只迁移了分辨率表，
+旧的自定义游戏名和游玩时长因此读不到。0.5.1 改成逐 key 合并迁移：
+
+- `galbox_display_names` → `torii_display_names`
+- `galbox_playtime` → `torii_playtime`
+- `galbox_game_screen_sizes` 也改成逐项补齐，不再要求新表为空
+
+新表已有的 key 优先，旧表只补空缺；旧数据本身一直留在应用私有目录，不需要卸载重装。

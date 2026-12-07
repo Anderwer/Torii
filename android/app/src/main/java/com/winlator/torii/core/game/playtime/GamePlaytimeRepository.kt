@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.asStateFlow
  */
 object GamePlaytimeRepository {
     private const val PREFS = "torii_playtime"
+    private const val LEGACY_PREFS = "galbox_playtime"
     private const val KEY_TOTAL_PREFIX = "total_"
     private const val KEY_LAST_PREFIX = "last_"
 
@@ -26,12 +27,27 @@ object GamePlaytimeRepository {
     @Synchronized
     private fun flowFor(context: Context, gameUri: String): MutableStateFlow<GamePlaytimeStats> {
         flows[gameUri]?.let { return it }
-        val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val prefs = prefs(context)
         val stats = GamePlaytimeStats(
             totalMillis = prefs.getLong(KEY_TOTAL_PREFIX + gameUri, 0L),
             lastSessionMillis = prefs.getLong(KEY_LAST_PREFIX + gameUri, 0L),
         )
         return MutableStateFlow(stats).also { flows[gameUri] = it }
+    }
+
+    private fun prefs(context: Context): android.content.SharedPreferences {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val legacy = context.applicationContext.getSharedPreferences(LEGACY_PREFS, Context.MODE_PRIVATE)
+        val editor = prefs.edit()
+        var changed = false
+        legacy.all.forEach { (key, value) ->
+            if (!prefs.contains(key) && value is Long) {
+                editor.putLong(key, value)
+                changed = true
+            }
+        }
+        if (changed) editor.apply()
+        return prefs
     }
 
     fun observe(context: Context, gameUri: String): Flow<GamePlaytimeStats> {

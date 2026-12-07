@@ -21,19 +21,16 @@ public final class GameScreenSizeStore {
 
     private static SharedPreferences prefs(Context context) {
         SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        if (prefs.getAll().isEmpty()) {
-            SharedPreferences legacy = context.getSharedPreferences(LEGACY_PREFS_NAME, Context.MODE_PRIVATE);
-            Map<String, ?> values = legacy.getAll();
-            if (!values.isEmpty()) {
-                SharedPreferences.Editor editor = prefs.edit();
-                for (Map.Entry<String, ?> entry : values.entrySet()) {
-                    if (entry.getValue() instanceof String) {
-                        editor.putString(entry.getKey(), (String) entry.getValue());
-                    }
-                }
-                editor.apply();
+        SharedPreferences legacy = context.getSharedPreferences(LEGACY_PREFS_NAME, Context.MODE_PRIVATE);
+        SharedPreferences.Editor editor = prefs.edit();
+        boolean changed = false;
+        for (Map.Entry<String, ?> entry : legacy.getAll().entrySet()) {
+            if (!prefs.contains(entry.getKey()) && entry.getValue() instanceof String) {
+                editor.putString(entry.getKey(), (String) entry.getValue());
+                changed = true;
             }
         }
+        if (changed) editor.apply();
         return prefs;
     }
 
