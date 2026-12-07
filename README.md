@@ -1,59 +1,64 @@
 # Torii
 
-**跨过那道门，PC 上的 Galgame 就在手机上。**
+**PC 上的 Galgame，在手机上点开就玩。**
 
-Torii 是一个 Android 上的 Galgame 启动器：选一个游戏文件夹导入，点封面就开玩。
-Wine、Box64、容器、图形驱动这些词，用户一个都不用碰。
+选一个游戏文件夹导入，点封面进游戏。容器、Wine、Box64、图形驱动，一个都不用碰。
 
 ![游戏库](docs/screenshots/library.png)
 
-## 功能
+## 导入即玩
 
-**导入即玩**
-- 选一个游戏目录（SAF 文件夹），自动判定启动程序（`startup.exe` 优先），拷进内置 C 盘、生成快捷方式、补文件权限
-- 多个 exe 的游戏可以手动指定启动文件
-- 游戏目录可整套导出回手机存储
+选目录，Torii 自动挑启动程序（`startup.exe` 优先）、拷进内置 C 盘、生成快捷方式、补权限。
+多个 exe 的游戏可手动改，认错了也能随时换。
 
-**封面**
-- 三级兜底：先找游戏目录里的 `cover.jpg` / `png` / `webp`，再按来源顺序在线刮削，最后从 `.ico` / `.exe` 抠图标
-- 在线来源：VNDB / Bangumi / Steam / NextMoe，可排序、可开关、可只补缺封面的
-- 手动路径：长按卡片 →「搜索封面」→ 选来源 → 搜关键词 → 点「使用」
-- 也能从相册自定义封面（自动居中裁成 3:4）
+容器在第一次导入时自动建好：`turnip,gladio` 驱动、4-7 核绑核、1280×720、HUD 关闭，
+全部按真机实测调过，没有一个需要用户填。
 
-**游戏库**
-- 四种卡片布局：瀑布 / 网格 / 列表 / 书架
-- 点卡片升底操作抽屜（档案卡 + 启动 + 启动文件 + 导出 + 重命名 + 移出）
-- 长按弹快捷菜单
-- 搜索、按游玩状态筛选、按添加时间 / 名称 / 时长排序
+![添加游戏](docs/screenshots/add-game.png)
 
-**统计**
-- 游戏数、总占用、总时长三张汇总卡
-- 逐游戏排名，按**时长**或**占用**切换，进度条以本列表最大值为满格
-- 占用是真的把游戏目录遍历一遍算出来的
+## 封面
 
-**设置**
-- 深浅色（浅 / 深 / 跟随系统）、外观风格、主题色、应用圆角
-- 卡片布局与每行卡片数
-- 封面来源：只补缺失、VNDB 原图、来源顺序与启用
-- 界面语言：简体中文 / 日本語 / English
-- 应用更新：读 GitHub Releases，一键下载并覆盖安装（同一把签名，容器与存档都保留）
+三级兜底：先找游戏目录里的 `cover.jpg/png/webp`，再按来源顺序在线刮削，最后从 `.ico` / `.exe` 抠图标。
 
-![统计](docs/screenshots/stats-time.png)
+在线来源 VNDB / Bangumi / Steam / NextMoe，可排序、可只补缺封面的。
+搜出来不满意可以手动搜关键词、换来源，或者直接从相册挑一张。
+
+![封面搜索](docs/screenshots/cover-search.png)
+
+## 运行时
+
+游戏画面两侧的黑边做成快捷键条，只在黑边出现，全屏时自动隐藏：
+
+**快进** · **历史↑** · **历史↓** ｜ **全屏** · **系统** · **右键** · **退出**
+
+退出带确认，避免误触把没存档的进度关掉。
+分辨率按游戏记住：第一次进场学一次窗口尺寸，之后这个游戏每次都铺满，不同游戏互不影响。
+
+![运行时](docs/screenshots/runtime.png)
+
+## 统计
+
+游戏数、总占用、总时长；逐游戏按**时长**或**占用**排名。
+占用是真的把目录遍历一遍算出来的，不是估算。
+
+![统计](docs/screenshots/stats.png)
 
 ## 特点
 
-- **零配置**：首次建容器自动选 `turnip,gladio` 图形驱动、绑 4-7 核、锁 720p，实测 62 fps，全链路无需人工干预
-- **只有一个引擎**：只做 PC（Windows exe），界面上跟其它引擎相关的字段全部删干净，不摆没用选项
-- **界面复刻 [Tyranor Next](https://github.com/tyranor/tyranor-next)**：底栏、操作抽屜、快捷菜单、封面搜索都是逐像素搬过来的 Compose 实现，不是自己画的近似版
-- **封面系统与 Tyranor 同源**：并发下载去重、20MB 上限、按来源带 Referer/Cookie、原子写入、失败不覆盖已有封面
-- **轻依赖**：只有 `arm64-v8a`，不背 x86 包袱
+- **零配置**：导入、开玩，中间没有任何设置页
+- **只有一个引擎**：只做 PC（Windows exe），界面里不摆无关选项
+- **界面与 [Tyranor Next](https://github.com/tyranor/tyranor-next) 同源**：底栏、操作抽屉、封面搜索都是逐像素的 Compose 实现
+- **覆盖安装保数据**：同一把签名，升级不丢容器、存档、游戏库、时长记录
+- **轻**：只有 `arm64-v8a`，更新包 16MB
 
-## 界面
+## 安装
 
-| 封面搜索 | 添加游戏 | 设置 |
-|---|---|---|
-| ![cover](docs/screenshots/cover-search.png) | ![add](docs/screenshots/add-game.png) | ![settings](docs/screenshots/settings.png) |
+从 [Releases](https://github.com/Anderwer/Torii/releases/latest) 下最新的 `Torii-*-release.apk` 直接安装。
+覆盖安装即可升级，容器与存档都保留。
 
----
+首次启动会提示下载一次运行环境（约 208MB），之后不再需要。
 
-上游：[Winlator](https://github.com/brunodev85/winlator) / [winlator-cn](https://github.com/hostei33/winlator-cn)；界面与封面管线移植自 [Tyranor Next](https://github.com/tyranor/tyranor-next)。
+## 致谢
+
+上游：[Winlator](https://github.com/brunodev85/winlator) / [winlator-cn](https://github.com/hostei33/winlator-cn)；
+界面与封面管线移植自 [Tyranor Next](https://github.com/tyranor/tyranor-next)。

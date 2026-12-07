@@ -1153,3 +1153,18 @@ Torii 只做 Galgame，现有入口是游戏库、触摸板 V4、侧边快捷键
 - `galbox_game_screen_sizes` 也改成逐项补齐，不再要求新表为空
 
 新表已有的 key 优先，旧表只补空缺；旧数据本身一直留在应用私有目录，不需要卸载重装。
+
+## 41. 2026-12-07：README 改成图片驱动的产品页
+
+旧 README 是功能清单堆砌，一段接一段的条目，看不出优先级。重写成五段对应五张真机截图：
+
+| 段落 | 截图 |
+|---|---|
+| 游戏库 | `library.png` |
+| 导入即玩 | `add-game.png` |
+| 封面 | `cover-search.png` |
+| 运行时 | `runtime.png` |
+| 统计 | `stats.png` |
+
+删掉 README 里所有未被引用的旧截图（`cover-bound` / `cover-source` / `first-run` /
+`settings` / `stats-size` / `stats-time`），`docs/screenshots` 只保留 5 张在用的。
