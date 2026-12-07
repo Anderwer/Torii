@@ -1,5 +1,7 @@
 # Torii 架构
 
+开发前先读根目录 [AGENTS.md](../AGENTS.md)（工程约束、构建与发版流程）。
+
 Torii 是「Android 上的 Galgame 启动器」：上层是 Compose 游戏库，下层是 Wine / XServer 运行时。
 这份文档只约束代码边界，不描述功能清单（功能见 README，变更见 DEVLOG）。
 
