@@ -28,7 +28,7 @@ public abstract class ProcessHelper {
     private static final ArrayList<Callback<String>> debugCallbacks = new ArrayList<>();
 
     /**
-     * 打开后把 wine 的 stdout/stderr 追加写入 {@code /sdcard/galbox_wine.log}。
+     * 打开后把 wine 的 stdout/stderr 追加写入 {@code /sdcard/torii_wine.log}。
      *
      * <p>排查游戏启动失败时用：设置页开启「启用 Wine 调试」即会打开。
      * 平时保持关闭，避免持续写盘。

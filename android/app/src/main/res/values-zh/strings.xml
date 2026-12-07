@@ -400,38 +400,38 @@
     <string name="external_launch_no_free_drive">没有可用的盘符</string>
     <string name="external_launch_mount_conflict">一次启动最多挂载一个额外目录，或请求的盘符冲突</string>
 
-    <!-- Galbox 游戏库 -->
-    <string name="galbox_library">游戏库</string>
-    <string name="galbox_cancel">取消</string>
-    <string name="galbox_ok">确定</string>
-    <string name="galbox_scanning">正在扫描目录…</string>
-    <string name="galbox_importing">正在导入 %1$s…</string>
-    <string name="galbox_exporting">正在导出 %1$s…</string>
-    <string name="galbox_import_done">%1$s 导入完成</string>
-    <string name="galbox_import_failed">导入失败</string>
-    <string name="galbox_export_done">%1$s 导出完成</string>
-    <string name="galbox_export_failed">导出失败</string>
-    <string name="galbox_cancelled">已取消</string>
-    <string name="galbox_busy">上一个任务还没结束</string>
-    <string name="galbox_no_file_picker">系统里没有可用的文件选择器</string>
-    <string name="galbox_no_exe">这个目录里没找到可启动的 .exe</string>
-    <string name="galbox_launch_exe">启动文件</string>
-    <string name="galbox_launch_exe_done">已切换启动文件</string>
-    <string name="galbox_export">导出到…</string>
-    <string name="galbox_rename">重命名</string>
-    <string name="galbox_remove">移出游戏库</string>
-    <string name="galbox_remove_files">同时删除内置 C 盘里的游戏文件</string>
-    <string name="galbox_game_missing">找不到游戏目录，可能已被删除</string>
-    <string name="galbox_creating_container">正在准备运行环境…</string>
-    <string name="galbox_container_failed">运行环境创建失败</string>
-    <string name="galbox_container_name">游戏容器</string>
-    <string name="galbox_auto_exe">已自动选择 %1$s，可在卡片菜单「启动文件」里更换</string>
+    <!-- Torii 游戏库 -->
+    <string name="torii_library">游戏库</string>
+    <string name="torii_cancel">取消</string>
+    <string name="torii_ok">确定</string>
+    <string name="torii_scanning">正在扫描目录…</string>
+    <string name="torii_importing">正在导入 %1$s…</string>
+    <string name="torii_exporting">正在导出 %1$s…</string>
+    <string name="torii_import_done">%1$s 导入完成</string>
+    <string name="torii_import_failed">导入失败</string>
+    <string name="torii_export_done">%1$s 导出完成</string>
+    <string name="torii_export_failed">导出失败</string>
+    <string name="torii_cancelled">已取消</string>
+    <string name="torii_busy">上一个任务还没结束</string>
+    <string name="torii_no_file_picker">系统里没有可用的文件选择器</string>
+    <string name="torii_no_exe">这个目录里没找到可启动的 .exe</string>
+    <string name="torii_launch_exe">启动文件</string>
+    <string name="torii_launch_exe_done">已切换启动文件</string>
+    <string name="torii_export">导出到…</string>
+    <string name="torii_rename">重命名</string>
+    <string name="torii_remove">移出游戏库</string>
+    <string name="torii_remove_files">同时删除内置 C 盘里的游戏文件</string>
+    <string name="torii_game_missing">找不到游戏目录，可能已被删除</string>
+    <string name="torii_creating_container">正在准备运行环境…</string>
+    <string name="torii_container_failed">运行环境创建失败</string>
+    <string name="torii_container_name">游戏容器</string>
+    <string name="torii_auto_exe">已自动选择 %1$s，可在卡片菜单「启动文件」里更换</string>
 
-    <string name="galbox_launch">启动</string>
-    <string name="galbox_pick_exe">启动文件</string>
+    <string name="torii_launch">启动</string>
+    <string name="torii_pick_exe">启动文件</string>
 
-    <string name="galbox_cover">更换封面</string>
-    <string name="galbox_cover_applying">正在应用封面…</string>
-    <string name="galbox_cover_done">封面已更新</string>
-    <string name="galbox_cover_failed">封面更新失败</string>
+    <string name="torii_cover">更换封面</string>
+    <string name="torii_cover_applying">正在应用封面…</string>
+    <string name="torii_cover_done">封面已更新</string>
+    <string name="torii_cover_failed">封面更新失败</string>
 </resources>

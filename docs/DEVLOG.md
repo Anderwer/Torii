@@ -1,6 +1,6 @@
-# 前端移植：Tyranor Next → Galbox
+# 前端移植：Tyranor Next → Torii
 
-> 这份文档记录「把 Tyranor Next 的前端搬到 Galbox」的实际进展与技术决定。
+> 这份文档记录「把 Tyranor Next 的前端搬到 Torii」的实际进展与技术决定。
 > 上一版结论「不引入 Miuix」已被推翻，见 §1。
 
 ## 1. 工具链：与 Tyranor 对齐（已打通）
@@ -44,7 +44,7 @@ androidx.lifecycle:{runtime-compose,viewmodel-compose}:2.10.0
 
 ## 2. 已移植内容
 
-包名统一从 `com.tyranor.next` 改为 `com.winlator.galbox`，`R` 指向 `com.winlator.R`。
+包名统一从 `com.tyranor.next` 改为 `com.winlator.torii`，`R` 指向 `com.winlator.R`。
 
 | 范围 | 文件数 | 状态 |
 |---|---|---|
@@ -56,21 +56,21 @@ androidx.lifecycle:{runtime-compose,viewmodel-compose}:2.10.0
 | `core/auth/KeystoreFieldCipher.kt`、`core/engine/EngineType.kt` | 2 | ✅ |
 
 资源侧同步搬了：67 个 drawable、11 个 anim、1 个 interpolator、`bg_milk_glass.webp`，
-以及 **1892 条 Tyranor 字符串**（合并进 `values/strings.xml`，不覆盖 Galbox 已有键）。
+以及 **1892 条 Tyranor 字符串**（合并进 `values/strings.xml`，不覆盖 Torii 已有键）。
 
 > `res/xml/file_paths.xml` 被 Tyranor 的同名文件覆盖过一次，已用 `git checkout` 还原——
-> 那个文件承载 Galbox 自己的 FileProvider 路径，不能丢。
+> 那个文件承载 Torii 自己的 FileProvider 路径，不能丢。
 
 ## 3. 新写的游戏库页面
 
 Tyranor 的 `GameScreen.kt`（3236 行）绑死了它自己的 Room 数据库与线上服务（Bangumi / VNDB /
 存档同步 / 攻略 / 笔记），照搬等于把整个 `core` 拖进来。所以**视觉照抄、业务自己写**：
 
-- `ui/GalboxLibraryScreen.kt` — Compose 页面，用移植过来的 `TyranorNextTheme` + `GlassBackground`
+- `ui/ToriiLibraryScreen.kt` — Compose 页面，用移植过来的 `TyranorNextTheme` + `GlassBackground`
   （Tyranor 的粒子背景）+ `AppComponentShape` + `ShelfCardSurface` 等设计令牌。
 - `ui/common/SettingsState.kt` — `StateFlow.collectSettingAsState()` 一并搬入。
-- `GalboxHomeFragment` 只保留业务（导入 / 导出 / 启动 / 重命名 / 移除 / 选启动 exe），
-  视图层换成 `ComposeView`，通过 `GalboxLibraryHost`（界面状态）+ `GalboxLibraryActions`（回调）通信。
+- `ToriiHomeFragment` 只保留业务（导入 / 导出 / 启动 / 重命名 / 移除 / 选启动 exe），
+  视图层换成 `ComposeView`，通过 `ToriiLibraryHost`（界面状态）+ `ToriiLibraryActions`（回调）通信。
 
 真机验证（vivo V2338A，Android 16）：全新安装 → 授权 → rootfs 自动安装 → 导入 `tenmao` →
 卡片显示 `tenmao / startup.exe` → 长按弹出「启动 / 启动文件 / 导出到… / 重命名 / 移出游戏库」。
@@ -95,7 +95,7 @@ Tyranor 的 `GameScreen.kt`（3236 行）绑死了它自己的 Room 数据库与
 - 列数：`screenWidthDp` ≥900→5、≥720→4、≥540→3、否则 2。
 - 复用已移植的动效：`listItemMotion(Reflow)` 位置回流动画、`staggeredEntrance(index)` 首屏依次淡入、
   `pressSquish` 按压回弹、`rememberCoverReveal` 封面淡入、`bounceOnChange` 标题轻弹。
-- 长按走 `combinedClickable` → Galbox 自己的五项菜单（启动 / 启动文件 / 导出 / 重命名 / 移出游戏库），
+- 长按走 `combinedClickable` → Torii 自己的五项菜单（启动 / 启动文件 / 导出 / 重命名 / 移出游戏库），
   已实测可用。
 
 书架那套（`GameShelf` / `ShelfBook` / `ShelfCatalog` + 三个动效文件，约 2 万行）**仍然留在工程里且编译通过**，
@@ -112,19 +112,19 @@ Tyranor 的 `GameScreen.kt`（3236 行）绑死了它自己的 Room 数据库与
 |---|---|
 | `core/game/playtime/GamePlaytimeRepository.kt` | 用 SharedPreferences + StateFlow 实现 `observe` / `supports` / `record`，替代 Tyranor 的 Room 版 |
 | `core/game/playtime/GamePlaytimeStats.kt` | 原样照抄 |
-| `core/engine/runtime/RuntimeModuleBindings.kt` | `builtInSystemNnn(game) = game`（Galbox 无第三方 APK 运行时） |
+| `core/engine/runtime/RuntimeModuleBindings.kt` | `builtInSystemNnn(game) = game`（Torii 无第三方 APK 运行时） |
 | `ui/game/GameActionModels.kt` | `GameActionKind` / `GameActionItem` / `GameActionsUi` / `GameDetailDestination`，照抄 |
 | `ui/game/CoverSupport.kt` | `EngineType.coverColor()` 全表照抄 + `rememberCoverBitmap()` 改为读图标文件 + LRU |
 | `ui/game/GameQuickActions.kt` | 控制器保留原形状，内部只实现重命名 / 移出库 |
-| `ui/game/ShelfBookCompat.kt` | `ShelfBookReader` / `SystemNnnSheetRequest` / `ShelfScreenshotViewer` 空壳，`GalboxShelfAboutTab`（左页简介） |
+| `ui/game/ShelfBookCompat.kt` | `ShelfBookReader` / `SystemNnnSheetRequest` / `ShelfScreenshotViewer` 空壳，`ToriiShelfAboutTab`（左页简介） |
 | `ui/game/GameSheetCompat.kt` | `GameFilterActionIcon` / `gameSheetEntrance` / `isCoverKnown` |
 | `ui/game/GameSheetHeader.kt` | 从 Tyranor 原样搬入（`ShelfStatsStrip` / `formatShelfDuration` 在这里） |
-| `ui/GalboxScanGame.kt` | `GalboxGame.toScanGame()`：引擎固定 `EngineType.PC`，封面取图标文件，`openTime` 取最近启动时间 |
+| `ui/ToriiScanGame.kt` | `ToriiGame.toScanGame()`：引擎固定 `EngineType.PC`，封面取图标文件，`openTime` 取最近启动时间 |
 
 **改动过的 Tyranor 源码**（都是删，不是改语义）：
 
 - `ShelfBook.kt`：删掉「关于 / 攻略 / 手记」三个分栏分支、书内二级详情跳转（存档管理 / 在线补丁 / 引擎设置）、
-  `ShelfScreenshotViewer` 的 `leaf.leaving` 判定；左页改用 `GalboxShelfAboutTab`；
+  `ShelfScreenshotViewer` 的 `leaf.leaving` 判定；左页改用 `ToriiShelfAboutTab`；
   `SINGLE_PAGE_TABS` 收成 `[Contents, Manage]`；去掉 `ui.patch` / `ui.save` / `ui.settings` 的 import。
 - `GameShelf.kt`：删掉「创建桌面快捷方式」那一行（`GameShortcutActivity`）。
 - 删除 `SharePreviewViewer.kt`（书笺分享图，依赖笔记模块）。
@@ -142,7 +142,7 @@ Tyranor 的 `GameScreen.kt`（3236 行）绑死了它自己的 Room 数据库与
 
 - 点卡片 = 直接启动游戏（产品要求「点了就能玩」），没有做 Tyranor 那种「点开详情抽屉」。
 - 视图切换（网格 / 瀑布流 / 书架 / 藏书阁）还没做开关，目前固定用等高网格。
-- 封面占位块写死 `Galbox / 引擎名`；真实导入的游戏会读 `iconFile` 显示真封面。
+- 封面占位块写死 `Torii / 引擎名`；真实导入的游戏会读 `iconFile` 显示真封面。
 - 书页里的「关于」页目前只列本地信息（标题 / 启动文件 / 游玩时长 / 引擎）。
 
 ## 6. 构建与验证命令
@@ -177,17 +177,17 @@ cd "D:\Github Repositories\Torii"
 
 之前游戏库页面的外壳（标题栏 / 导入按钮 / 网格）是我自己拼的，不是复刻。已改为直接跑 Tyranor 的页面本体：
 
-- `ui/game/GalboxGameLibrary.kt`（674 行）：从 `GameScreen.kt` 里原样取出
+- `ui/game/ToriiGameLibrary.kt`（674 行）：从 `GameScreen.kt` 里原样取出
   `GameLibraryContent` + `EmptyGameLibrary` + `AddGameStep` + `LibraryPane`，只删掉外层 `GameScreen()`
   与依赖在线服务的对话框（操作抽屉 / 快捷操作弹窗 / 封面搜索 / 游玩状态）。
   于是页面就是 Tyranor 的真页面：`AppTopBar("游戏")` + 可折叠搜索行（Miuix `SearchBar`）+
   右侧筛选 / 添加 / 刮削 / 扫描四个图标 + 加载/空库/无匹配/列表四态 `BlurCrossfade` +
   四种卡片布局（瀑布 / 网格 / 列表 / 书架）。
 - 删除 `PcGameAddDialog.kt`、`AndroidGameAddDialog.kt`（依赖引擎扫描与已安装应用列表），
-  顶栏「＋」改为直接走 Galbox 的文件夹导入。
+  顶栏「＋」改为直接走 Torii 的文件夹导入。
 - **补了一个 `LocalNavigationEventDispatcherOwner`**：Miuix 的 `SearchBar` 内部挂
-  `NavigationBackHandler`，要求组合树里有这个 owner；Tyranor 的宿主 Activity 自带，Galbox 的老
-  `AppCompatActivity` 没有。已在 `GalboxLibraryScreen.kt` 里提供最小实现，否则一进页面就崩。
+  `NavigationBackHandler`，要求组合树里有这个 owner；Tyranor 的宿主 Activity 自带，Torii 的老
+  `AppCompatActivity` 没有。已在 `ToriiLibraryScreen.kt` 里提供最小实现，否则一进页面就崩。
 
 真机/模拟器验证（MuMu）：默认瀑布流布局正常；筛选面板（引擎选项 / 排序 / 游玩状态 / 布局 / 每行列数 /
 重置）正常；布局下拉四个选项齐全，切到「网格」立即生效；粒子背景与卡片动效都在。
@@ -197,31 +197,31 @@ cd "D:\Github Repositories\Torii"
 | 缺 | 说明 |
 |---|---|
 | ~~`GameActionsSheet`~~ | ✅ 已接通：点卡片升起真实抽屉（档案卡 + 启动文件 + 导出 + 重命名 + 移出库 + 底部「启动游戏」）。做法是把 `GameActions` 换成接收外部传入的 `GameActionsUi`，抽屉布局原样保留。 |
-| `GameQuickActionsDialog`（825 行） | 长按卡片的统一操作弹窗。现在用 Galbox 自己的五项菜单代替。 |
+| `GameQuickActionsDialog`（825 行） | 长按卡片的统一操作弹窗。现在用 Torii 自己的五项菜单代替。 |
 | 封面刮削 / 游玩状态 | 依赖 VNDB / Bangumi / Hikarinagi 在线服务，未搬；顶栏的刮削图标目前是空动作。 |
 | `ShelfOpenBook` 打开书本 | 书架布局里点书才触发，依赖前面那几项，未接。 |
 ## 10. 2026-12-05：底部导航 + 统计 / 设置两页
 
-应用外壳换成三栏底部导航（Tyranor 有「游戏 / 引擎 / 工具 / 设置」四栏；Galbox 只有 PC 引擎，
+应用外壳换成三栏底部导航（Tyranor 有「游戏 / 引擎 / 工具 / 设置」四栏；Torii 只有 PC 引擎，
 没有引擎与工具页，所以是三栏）：
 
 | 栏 | 实现 |
 |---|---|
 | 游戏库 | 原有的 `GameLibraryContent`（Tyranor 真页面） |
-| 统计 | 新写 `ui/stats/GalboxStatsScreen.kt` |
-| 设置 | 新写 `ui/settings/GalboxSettingsScreen.kt` |
+| 统计 | 新写 `ui/stats/ToriiStatsScreen.kt` |
+| 设置 | 新写 `ui/settings/ToriiSettingsScreen.kt` |
 
-- `ui/main/GalboxMainScreen.kt`：外壳 + 底部悬浮圆角白条。底栏样式取自 Tyranor
+- `ui/main/ToriiMainScreen.kt`：外壳 + 底部悬浮圆角白条。底栏样式取自 Tyranor
   `MainScreen.kt` 的 `DefaultBottomNavigationBar`（`NavigationBar` + 透明选中底板 +
   `NavigationTabIcon` 染色动画），改成悬浮胶囊。
 - 顶栏「＋」恢复 Tyranor 的 `AddGameDialog`，按需求**删掉了「添加安卓游戏」一支**，只留「添加电脑游戏」。
-- 新增 `res/drawable/ic_galbox_stats.xml`（三根柱子的统计图标）。
+- 新增 `res/drawable/ic_torii_stats.xml`（三根柱子的统计图标）。
 
 ### 统计页
 
 - 三个汇总卡：游戏数 / 总占用 / 总时长
 - 各游戏明细：封面缩略图、标题、启动 exe、占用、时长
-- 占用是把 `C:\Galgame\<name>` 整个目录遍历一遍算的（`GalboxLibrary.measure`），
+- 占用是把 `C:\Galgame\<name>` 整个目录遍历一遍算的（`ToriiLibrary.measure`），
   在 IO 线程算完再喂给界面，期间显示 `…`
 - 时长来自 `GamePlaytimeRepository`（新增同步读 `totalMillis`）
 
@@ -236,7 +236,7 @@ cd "D:\Github Repositories\Torii"
 改完立即调 `AppThemeColors.refresh(context)`，整屏即时换装（截图里就是切到深色后的效果）。
 ## 11. 2026-12-05：封面获取全量移植
 
-把 Tyranor `core/cover` 整个搬到 Galbox（12 个文件）：
+把 Tyranor `core/cover` 整个搬到 Torii（12 个文件）：
 
 ```
 core/net/HttpJson.kt            HTTP/JSON 帮助层（限流、大小上限、错误码）
@@ -255,7 +255,7 @@ core/cover/{CoverErrors,CoverDownloadRetry,InFlightCoverDownloads,GuideImageCach
 | 文件 | 说明 |
 |---|---|
 | `core/auth/CoverAuthStubs.kt` | Hikarinagi / NextMoe 账号替身，恒未登录 → 这两个来源自动跳过 |
-| `core/game/storage/GameLibraryFacade.kt` | Galbox 文件系统版：`loadGames` 扫容器读 `.desktop`；`updateGameCoverMetadata` 把图解码→裁 3:4→512×683→PNG→写图标目录→改写 `Icon=`；绑定版本恒 0 |
+| `core/game/storage/GameLibraryFacade.kt` | Torii 文件系统版：`loadGames` 扫容器读 `.desktop`；`updateGameCoverMetadata` 把图解码→裁 3:4→512×683→PNG→写图标目录→改写 `Icon=`；绑定版本恒 0 |
 | `core/game/scan/EngineScanner.kt` | 本地封面发现：游戏根直接子文件找 `cover.jpg/png/webp/jpeg/bmp`、`icon.png`（大小写不敏感，固定优先级） |
 
 `app/build.gradle` 打开 `buildConfig true`（源码里 `CoverSupport` 引用 `BuildConfig.DEBUG` 做测试桩校验）。
@@ -296,11 +296,11 @@ MuMu 上新建 `C:\Galgame\demo5` 并塞入一张 `cover.png`，点云朵 →
 移植时踩的两个坑：
 
 1. `CoverSourcePickerDialog` 原本 `val loadedAuth = authStatus ?: return` 等 IO 读完再绘制；
-   Galbox 没有账号体系，改成直接用默认「未登录」，否则首帧 return 会让弹窗永远不出现。
+   Torii 没有账号体系，改成直接用默认「未登录」，否则首帧 return 会让弹窗永远不出现。
 2. 抽段时把 `@Composable` 注解切掉/重复，导致「cannot be invoked from non-composable context」的连锁报错；
    按函数注解行对齐后解决。
 
-### 封面来源设置（`GalboxSettingsScreen` 新增分区）
+### 封面来源设置（`ToriiSettingsScreen` 新增分区）
 
 - 只补没封面的游戏（对应 `cover_scraper_only_missing`）
 - VNDB 下载原图
@@ -311,7 +311,7 @@ MuMu 上新建 `C:\Galgame\demo5` 并塞入一张 `cover.png`，点云朵 →
 `isCoverKnown()` 只判断 `File(uri).isFile`，0 字节的封面文件也算「已知」：
 卡片既解不出位图、又因为「已知」不显示占位文字，最后是一块纯底色。
 现在要求 `length() > 0`，并且在 `GameLibraryFacade.decodeSquareCover` 与
-`GalboxLibrary.setCustomCover` 两处都拒绝空文件，避免再产出坏封面。
+`ToriiLibrary.setCustomCover` 两处都拒绝空文件，避免再产出坏封面。
 
 ### 实测
 
@@ -320,7 +320,7 @@ MuMu：长按 demo1 → 搜索封面 → VNDB → 搜 `Summer Pockets` → 结�
 设置页滚到「封面来源」，五个来源的调序与开关均可用。
 ## 13. 2026-12-05：统计页排名化 + 排序切换
 
-参照小黑盒「数据」页重做 `ui/stats/GalboxStatsScreen.kt`：
+参照小黑盒「数据」页重做 `ui/stats/ToriiStatsScreen.kt`：
 
 - 标题右侧分段控件 **时长 / 占用**，切换排序口径（`rememberSaveable`，切栏不丢）
 - 每行：封面缩略图 56×74 → 标题 → 大号主指标 + 右侧灰色次要指标 → 4dp 进度条
@@ -339,7 +339,7 @@ MuMu：长按 demo1 → 搜索封面 → VNDB → 搜 `Summer Pockets` → 结�
 
 **Torii**（鳥居）。日语「鸟居」是神社前那道门：跨过去就进入另一个地方。
 对产品的比喻是「从 PC 跨到手机的那道门」，短、好念、好拼，logo 天然（红色鸟居），
-也不像 Galbox 那样直白得像在描述功能。
+也不像 Torii 那样直白得像在描述功能。
 
 备选（都没选，但留给以后）：`Fabula`（拉丁语"故事"）、`Ludens`（拉丁语"游戏的人"）、`Vessel`（容器）。
 
@@ -347,14 +347,14 @@ MuMu：长按 demo1 → 搜索封面 → VNDB → 搜 `Summer Pockets` → 结�
 
 | 项 | 旧 | 新 |
 |---|---|---|
-| 应用名 `app_name`（含 `values-zh` / `-pt` / `-ru`） | Galbox / Winlator CN | Torii |
-| `applicationId` | `com.galbox` | `io.github.anderwer.torii` |
-| 封面占位文字（3 处 Kotlin + 1 处日志 tag） | "Galbox" | "Torii" |
-| 发布 APK 文件名 | `Galbox-0.1.0-release.apk` | `Torii-0.1.0-release.apk` |
+| 应用名 `app_name`（含 `values-zh` / `-pt` / `-ru`） | Torii / Winlator CN | Torii |
+| `applicationId` | `com.torii` | `io.github.anderwer.torii` |
+| 封面占位文字（3 处 Kotlin + 1 处日志 tag） | "Torii" | "Torii" |
+| 发布 APK 文件名 | `Torii-0.1.0-release.apk` | `Torii-0.1.0-release.apk` |
 
 `namespace` 保持 `com.winlator` 不动 —— 它是 Winlator 上游代码的命名空间（`R` 类在 `com.winlator.R`），
 改它要动几百个文件的 import，收益为零。`applicationId` 才是安装身份，改它就意味着旧安装的数据不再可见
-（MuMu 上旧的 `com.galbox` 已卸载重装验证）。
+（MuMu 上旧的 `com.torii` 已卸载重装验证）。
 
 ### 仓库
 
@@ -420,7 +420,7 @@ MuMu：长按 demo1 → 搜索封面 → VNDB → 搜 `Summer Pockets` → 结�
 - **回退不再静默**：`extractFile` 里请求版本不可用时会 `Log.w` 打出「请求版本 → 实际版本」，
   logcat 与 `Torii-health.log` 能直接对上。
 - **空版本号直接按默认版本处理**，不再拼出 `dxvk-null.tzst`。
-- **默认容器档案改用 1.10.3**：`GalboxContainerProfile` 的 `PROFILE_VERSION` 从 `1` 升到 `2`，
+- **默认容器档案改用 1.10.3**：`ToriiContainerProfile` 的 `PROFILE_VERSION` 从 `1` 升到 `2`，
   新建容器写 `dxwrapperConfig=version=1.10.3`；`ensure()` 只在容器的 `dxwrapperConfig` 为空时补，
   用户显式选过版本的不动。
 
@@ -444,7 +444,7 @@ MuMu：长按 demo1 → 搜索封面 → VNDB → 搜 `Summer Pockets` → 结�
 
 ### 应用内更新
 
-`galbox/update/ToriiUpdater.kt` + 设置页「关于 → 应用更新」：
+`torii/update/ToriiUpdater.kt` + 设置页「关于 → 应用更新」：
 
 1. `GET /repos/Anderwer/Torii/releases/latest` → 取 `tag_name` 与第一个 `*.apk` 资产；
 2. 版本号按点分段比较，比当前 `versionName` 大才提示「发现新版本 vX（大小）」；
@@ -473,7 +473,7 @@ SharedPreferences，但 **没有任何一套 `values-ja` / `values-en` 资源**�
 
 ### 密钥口令轮换（GitGuardian 告警）
 
-`app/build.gradle` 里曾把口令作为默认值写着（`?: "galbox2026"`），仓库转 public 当天被 GitGuardian
+`app/build.gradle` 里曾把口令作为默认值写着（`?: "torii2026"`），仓库转 public 当天被 GitGuardian
 扫到并邮件告警「Keystore Password exposed」。处理：
 
 - `keytool -storepasswd` 轮换密钥库口令（**只换口令，密钥和证书不变**，证书 SHA-256 仍是
@@ -708,11 +708,11 @@ APK 的 v2/v3 签名是对**整个文件**算摘要再签名的，改任何一�
 
 ### 中文名
 
-`GalboxLibrary.rename()` 是把 `C:\Galgame\<目录名>` 和 `.desktop` 一起改名 —— 等于搬运容器里的
+`ToriiLibrary.rename()` 是把 `C:\Galgame\<目录名>` 和 `.desktop` 一起改名 —— 等于搬运容器里的
 真实路径，慢、有风险，中文目录名还可能让游戏打不开。现在「重命名」只改**显示名**：
 
-- 新增 `galbox/core/game/GameDisplayNameStore`（SharedPreferences，key 为快捷方式路径）；
-- `GalboxGame.toScanGame(context)` 用覆盖名替换 `title`，书架 / 详情抽屉 / 统计页三处一起生效；
+- 新增 `torii/core/game/GameDisplayNameStore`（SharedPreferences，key 为快捷方式路径）；
+- `ToriiGame.toScanGame(context)` 用覆盖名替换 `title`，书架 / 详情抽屉 / 统计页三处一起生效；
 - 输入框清空 = 恢复原名，磁盘上零改动。
 
 ### 发布
@@ -735,8 +735,8 @@ APK 的 v2/v3 签名是对**整个文件**算摘要再签名的，改任何一�
 - `onRename` 改成 `onRename: (String) -> Unit`，名字一路交到调用方；
 - `RenameGameDialog` 从 `private` 升成 `internal`，操作抽屉里那一行的「重命名」也复用同一个输入框
   （新增 `renamePath` 状态），不再有两条不同的入口；
-- 删掉 Java 侧 `GalboxHomeFragment.renameGame()` 那个系统样式对话框，以及
-  `GalboxLibraryActions.renameGame` 接口方法 —— 现在「输入 → 确定 → 落库」只有一条路；
+- 删掉 Java 侧 `ToriiHomeFragment.renameGame()` 那个系统样式对话框，以及
+  `ToriiLibraryActions.renameGame` 接口方法 —— 现在「输入 → 确定 → 落库」只有一条路；
 - 落库仍走 `GameDisplayNameStore`（只改显示名，不动磁盘目录）。
 
 ## 26. 2026-12-06：全新用户的一键首次配置（运行环境包在线安装）
@@ -800,7 +800,7 @@ APK 的 v2/v3 签名是对**整个文件**算摘要再签名的，改任何一�
 ### 界面
 
 `PreloaderDialog` 是系统主题（大白底 + 粗圆环），长文字还会被截成「…」。改为
-`galbox/setup/RuntimeSetupOverlay.kt`：在 `MainActivity` 内容根上挂一个 `ComposeView`，
+`torii/setup/RuntimeSetupOverlay.kt`：在 `MainActivity` 内容根上挂一个 `ComposeView`，
 用项目自己的 `AppAlertDialog` + `MotionLinearProgressIndicator`，标题居中、细进度条、
 百分比单独一行，阶段文字可换行。状态走 `MutableStateFlow`，Java 侧只调
 `show / stage / percent / fail / close`（`percent` 加了 `@JvmOverloads`，否则 Java 只能看见两参版本）。
@@ -940,7 +940,7 @@ APK 里资源被 shrinker 改名（`res/o-.png` 等），用 `aapt2 dump resourc
 「XServerDisplayActivity.java:203: 找不到符号」，补 import 即可。
 ## 34. 2026-12-06：黑边快捷键条 + 退出检测换成「看窗口」
 
-### 黑边快捷键条（`galbox/overlay/GalgameSideBar`）
+### 黑边快捷键条（`torii/overlay/GalgameSideBar`）
 
 画面两侧必然有黑边（4:3/16:9 内容放在更宽的屏上）。新增一层自绘 View：按
 `ViewTransformation` 算出画面的实际矩形，只往两侧黑边里画按钮，永远不盖画面。

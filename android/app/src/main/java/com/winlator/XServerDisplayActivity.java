@@ -51,8 +51,8 @@ import com.ewt45.winlator.E02_KeyInput;
 import com.winlator.contentdialog.VirGLConfigDialog;
 import com.winlator.contentdialog.WineD3DConfigDialog;
 import com.winlator.core.AppUtils;
-import com.winlator.galbox.core.game.playtime.GamePlaytimeRepository;
-import com.winlator.galbox.overlay.GalgameSideBar;
+import com.winlator.torii.core.game.playtime.GamePlaytimeRepository;
+import com.winlator.torii.overlay.GalgameSideBar;
 import com.winlator.core.DefaultVersion;
 import com.winlator.core.EnvVars;
 import com.winlator.core.FileUtils;
@@ -161,14 +161,14 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     private boolean capturePointerOnExternalMouse = true;
     private MagnifierView magnifierView;
     private GalgameSideBar galgameSideBar;
-    /** 诊断开关：/sdcard/galbox_wine_debug 存在时把 wine 日志写到 Download/torii-wine.log 并打开 WINEDEBUG */
+    /** 诊断开关：/sdcard/torii_wine_debug 存在时把 wine 日志写到 Download/torii-wine.log 并打开 WINEDEBUG */
     private boolean debugWine;
     /** 本次会话是否把汉化补丁的 LocaleEmulator 换成了空桩（换过就要把语言切成日文） */
     private boolean localeEmulatorPatched;
     /** 这次会话是否已经把「游戏窗口尺寸」学进容器配置（只学一次） */
     private boolean learnedGameScreenSize;
-    /** Galbox 建容器时的默认分辨率；没学到过的游戏回到这里 */
-    private static final String GALBOX_DEFAULT_SCREEN_SIZE = "1280x720";
+    /** Torii 建容器时的默认分辨率；没学到过的游戏回到这里 */
+    private static final String TORII_DEFAULT_SCREEN_SIZE = "1280x720";
     private DebugDialog debugDialog;
     public int frameRatingWindowId = -1;
 
@@ -222,7 +222,9 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
         NavigationView navigationView = findViewById(R.id.NavigationView);
         ProcessHelper.removeAllDebugCallbacks();
-        debugWine = new File(android.os.Environment.getExternalStorageDirectory(), "galbox_wine_debug").exists();
+        File debugFlag = new File(android.os.Environment.getExternalStorageDirectory(), "torii_wine_debug");
+        File legacyDebugFlag = new File(android.os.Environment.getExternalStorageDirectory(), "galbox_wine_debug");
+        debugWine = debugFlag.exists() || legacyDebugFlag.exists();
         boolean enableLogs = debugWine || preferences.getBoolean("enable_wine_debug", false) || preferences.getInt("box64_logs", 0) >= 1;
         ProcessHelper.logToFile = enableLogs;
         if (enableLogs) ProcessHelper.addDebugCallback(debugDialog = new DebugDialog(this));
@@ -278,12 +280,12 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             String dxwrapperConfig = container.getDXWrapperConfig();
             String graphicsDriverConfig = container.getGraphicsDriverConfig();
             audioDriverConfig = new KeyValueSet(container.getAudioDriverConfig());
-            // 分辨率按游戏记：Galbox 所有游戏共用一个容器，写进容器会互相打架。
-            // 学过就用学到的，没学过回到 Galbox 的默认值，绝不用容器里可能被别的游戏改过的值。
+            // 分辨率按游戏记：Torii 所有游戏共用一个容器，写进容器会互相打架。
+            // 学过就用学到的，没学过回到 Torii 的默认值，绝不用容器里可能被别的游戏改过的值。
             String learnedScreenSize = GameScreenSizeStore.get(this, gameKey());
             screenInfo = learnedScreenSize != null
                 ? new ScreenInfo(learnedScreenSize)
-                : resolveScreenInfo(GALBOX_DEFAULT_SCREEN_SIZE);
+                : resolveScreenInfo(TORII_DEFAULT_SCREEN_SIZE);
             screenOrientation = container.getScreenOrientation();
             swapResolution = container.isSwapResolution();
 
@@ -786,14 +788,14 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     /**
      * 把这次窗口的尺寸记成容器的屏幕尺寸。
      *
-     * <p>Galbox 建容器时固定写 1280×720，但很多 Galgame 自己开 1600×900 / 1960×1102 的窗口 ——
+     * <p>Torii 建容器时固定写 1280×720，但很多 Galgame 自己开 1600×900 / 1960×1102 的窗口 ——
      * 窗口比桌面大，wine 只会把它摆得乱七八糟还裁掉一截，看起来就像「没全屏、还不在中间」。
      * 这里学到游戏真正想要的尺寸后写进容器，下一次启动桌面就等于窗口，画面自然铺满。
      */
     /**
      * 这个游戏的稳定标识（用来记「它自己开多大窗口」）。
      *
-     * <p>优先用启动文件的 DOS 路径：Galbox 里一个游戏一个快捷方式，路径唯一且重命名游戏不会变。
+     * <p>优先用启动文件的 DOS 路径：Torii 里一个游戏一个快捷方式，路径唯一且重命名游戏不会变。
      */
     private String gameKey() {
         try {

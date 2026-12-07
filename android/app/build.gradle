@@ -141,7 +141,7 @@ dependencies {
     implementation 'org.apache.commons:commons-compress:1.28.0'
     implementation 'androidx.lifecycle:lifecycle-process:2.5.1'
 
-    // ---- Compose / Kotlin（Galbox 前端）----
+    // ---- Compose / Kotlin（Torii 前端）----
     // 版本与 Tyranor Next 对齐：Compose 1.11.x、Kotlin 2.4.0。
     // 不用 compose-bom：最新的 BOM 会拉到 Compose 1.13 / material3 1.5，那些要求 AGP 9.1+，
     // 而 Miuix 0.9.2 只要求 foundation 1.11.x，锁在 1.11.2 刚好满足且不需要升 AGP 9。

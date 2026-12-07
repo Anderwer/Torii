@@ -25,9 +25,9 @@ import com.winlator.core.Callback;
 import com.winlator.core.LocaleHelper;
 import com.winlator.core.PreloaderDialog;
 import com.winlator.core.RuntimePack;
-import com.winlator.galbox.GalboxHomeFragment;
-import com.winlator.galbox.setup.RuntimeSetupUi;
-import com.winlator.galbox.update.ToriiUpdater;
+import com.winlator.torii.ToriiHomeFragment;
+import com.winlator.torii.setup.RuntimeSetupUi;
+import com.winlator.torii.update.ToriiUpdater;
 import com.winlator.xenvironment.RootFSInstaller;
 
 public class MainActivity extends AppCompatActivity {
@@ -65,7 +65,7 @@ public class MainActivity extends AppCompatActivity {
                 actionBar.setHomeAsUpIndicator(R.drawable.icon_action_bar_menu);
                 actionBar.setTitle("");
             }
-            showFragment(new GalboxHomeFragment());
+            showFragment(new ToriiHomeFragment());
             if (!requestAppPermissions()) RootFSInstaller.installIfNeeded(this);
 
             int containerId = intent.getIntExtra("container_id", 0);
