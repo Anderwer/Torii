@@ -34,7 +34,6 @@ public class LaunchArgs {
         "audioDriver", "audioDriverConfig",
         "wincomponents", "envVars", "execArgs", "lcAll", "tz",
         "box64Version", "box64Preset", "drives",
-        "controlsProfile", "dinputMapperType",
         "forceFullscreen", "toggleFullscreen"
     ));
 
@@ -181,13 +180,6 @@ public class LaunchArgs {
                        GeneralComponents.getInstalledComponentNames(GeneralComponents.Type.BOX64, context).contains(value) ? value : null;
             case "box64Preset":
                 return Box64PresetManager.getPreset(context, value) != null ? value : null;
-            case "controlsProfile":
-                try {
-                    return String.valueOf(Integer.parseInt(value));
-                }
-                catch (NumberFormatException e) {
-                    return null;
-                }
             case "dinputMapperType":
                 return bool(value, "1", "0");
             case "forceFullscreen":

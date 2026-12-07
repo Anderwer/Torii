@@ -433,8 +433,7 @@ public class ExternalLaunchActivity extends AppCompatActivity {
                 case "box64Version": container.setBox64Version(value); break;
                 case "box64Preset": container.setBox64Preset(value); break;
                 case "drives": container.setDrives(value); break;
-                case "controlsProfile": container.putExtra("controlsProfile", value); break;
-                case "dinputMapperType": container.putExtra("dinputMapperType", value); break;
+                
             }
         }
         container.saveData();

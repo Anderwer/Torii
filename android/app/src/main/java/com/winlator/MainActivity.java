@@ -23,7 +23,6 @@ import androidx.fragment.app.FragmentManager;
 import com.winlator.core.AppUtils;
 import com.winlator.core.Callback;
 import com.winlator.core.LocaleHelper;
-import com.winlator.core.PreloaderDialog;
 import com.winlator.core.RuntimePack;
 import com.winlator.torii.ToriiHomeFragment;
 import com.winlator.torii.setup.RuntimeSetupUi;
@@ -35,12 +34,7 @@ public class MainActivity extends AppCompatActivity {
     public static final @IntRange(from = 1, to = 19) byte CONTAINER_PATTERN_COMPRESSION_LEVEL = 3;
     public static final byte PERMISSION_WRITE_EXTERNAL_STORAGE_REQUEST_CODE = 1;
     public static final byte OPEN_FILE_REQUEST_CODE = 2;
-    public static final byte EDIT_INPUT_CONTROLS_REQUEST_CODE = 3;
-    public static final byte OPEN_DIRECTORY_REQUEST_CODE = 4;
 
-    public final PreloaderDialog preloaderDialog = new PreloaderDialog(this);
-    private boolean editInputControls;
-    private int selectedProfileId;
     private Callback<Uri> openFileCallback;
     private Fragment currentFragment;
 
@@ -54,24 +48,17 @@ public class MainActivity extends AppCompatActivity {
         ActionBar actionBar = getSupportActionBar();
         if (actionBar != null) actionBar.setDisplayHomeAsUpEnabled(true);
 
-        Intent intent = getIntent();
-        editInputControls = intent.getBooleanExtra("edit_input_controls", false);
-        if (editInputControls) {
-            selectedProfileId = intent.getIntExtra("selected_profile_id", 0);
-            if (actionBar != null) actionBar.setHomeAsUpIndicator(R.drawable.icon_action_bar_back);
-            showFragment(InputControlsFragment.newInstance(selectedProfileId));
-        } else {
-            if (actionBar != null) {
-                actionBar.setHomeAsUpIndicator(R.drawable.icon_action_bar_menu);
-                actionBar.setTitle("");
-            }
-            showFragment(new ToriiHomeFragment());
-            if (!requestAppPermissions()) RootFSInstaller.installIfNeeded(this);
-
-            int containerId = intent.getIntExtra("container_id", 0);
-            String startPath = intent.getStringExtra("start_path");
-            if (containerId > 0 && startPath != null) showFragment(new ContainerFileManagerFragment(containerId, startPath));
+        if (actionBar != null) {
+            actionBar.setHomeAsUpIndicator(R.drawable.icon_action_bar_menu);
+            actionBar.setTitle("");
         }
+        showFragment(new ToriiHomeFragment());
+        if (!requestAppPermissions()) RootFSInstaller.installIfNeeded(this);
+
+        Intent intent = getIntent();
+        int containerId = intent.getIntExtra("container_id", 0);
+        String startPath = intent.getStringExtra("start_path");
+        if (containerId > 0 && startPath != null) showFragment(new ContainerFileManagerFragment(containerId, startPath));
 
         RuntimeSetupUi.attach(this);
         findViewById(android.R.id.content).postDelayed(this::offerRuntimeSetup, 1200L);
@@ -163,11 +150,6 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     public void onBackPressed() {
-        if (editInputControls) {
-            setResult(RESULT_OK);
-            finish();
-            return;
-        }
         if (currentFragment instanceof BaseFileManagerFragment
             && ((BaseFileManagerFragment) currentFragment).onBackPressed()) return;
         super.onBackPressed();

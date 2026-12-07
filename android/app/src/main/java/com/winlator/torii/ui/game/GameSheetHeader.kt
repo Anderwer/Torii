@@ -34,7 +34,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.winlator.R
-import com.winlator.torii.core.engine.EngineType
 import com.winlator.torii.core.engine.runtime.RuntimeModuleBindings
 import com.winlator.torii.core.game.model.ScanGame
 import com.winlator.torii.core.game.playtime.GamePlaytimeRepository
@@ -152,14 +151,6 @@ private fun ShelfStatCell(
             )
         }
     }
-}
-
-/** 档案卡引擎名牌显示名：对 UNKNOWN / RUNTIME_MODULE 走本地化文案，其余保留引擎名称。 */
-@Composable
-private fun gameSheetEngineName(game: ScanGame): String = when (game.engine) {
-    EngineType.UNKNOWN -> stringResource(R.string.engine_name_unknown)
-    EngineType.RUNTIME_MODULE -> stringResource(R.string.engine_name_runtime_module)
-    else -> game.engine.displayName
 }
 
 /**

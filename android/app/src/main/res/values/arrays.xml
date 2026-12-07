@@ -1,10 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string-array name="binding_type_entries">
-        <item>Keyboard</item>
-        <item>Mouse</item>
-        <item>Gamepad</item>
-    </string-array>
     <string-array name="max_device_memory_entries">
         <item>@string/zero_no_limit</item>
         <item>512 MB</item>
@@ -85,11 +80,6 @@
         <item>Opaque FD</item>
         <item>DMA Buffer</item>
         <item>Native Hardware Buffer</item>
-    </string-array>
-    <string-array name="touchpad_mode_entries">
-        <item>CP1 Direct touch</item>
-        <item>CP2 Direct touch（RA2)</item>
-        <item>V3(Dark)</item>
     </string-array>
     <string-array name="present_mode_entries">
         <item>immediate</item>

@@ -4210,9 +4210,6 @@ private val BOOK_PAGE_CUT_SLACK = 1.5.dp
 
 /** 封板边线宽与布纹采样尺寸。 */
 private val BOOK_BOARD_EDGE = 1.dp
-private const val BOOK_CLOTH_GRAIN_SIZE = 64
-private const val BOOK_CLOTH_SEED = 20261122L
-
 /** 中缝装订覆盖层宽度、堵头布宽与高。 */
 private val BOOK_BINDING_OVERLAY_WIDTH = 24.dp
 private val BOOK_HEADBAND_WIDTH = 16.dp

@@ -70,32 +70,6 @@
             </intent-filter>
         </activity>
 
-        <activity android:name="com.winlator.ControlsEditorActivity"
-            android:exported="false"
-            android:theme="@style/AppThemeFullscreenDark"
-            android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|density|navigation"
-            android:screenOrientation="userLandscape" />
-
-        <activity android:name="com.winlator.IconPackManagerActivity"
-            android:exported="false"
-            android:theme="@style/AppThemeDark"
-            android:screenOrientation="sensorLandscape" />
-
-        <activity android:name="com.winlator.IconPackDetailsActivity"
-            android:exported="false"
-            android:theme="@style/AppThemeDark"
-            android:screenOrientation="sensorLandscape" />
-
-        <activity android:name="com.winlator.ImageFilePickerActivity"
-            android:exported="false"
-            android:theme="@style/BottomSheetActivityDark"
-            android:screenOrientation="sensor" />
-
-        <activity android:name="com.winlator.ExternalControllerBindingsActivity"
-            android:theme="@style/AppThemeDark"
-            android:exported="false"
-            android:screenOrientation="sensor" />
-
         <!-- Needed for keep the container alive when in background or the device is locked. -->
         <service
             android:name="com.winlator.services.ForegroundService"

@@ -18,13 +18,9 @@ import android.view.Menu;
 import android.view.MenuItem;
 import android.view.MotionEvent;
 import android.view.View;
-import android.widget.ArrayAdapter;
-import android.widget.CheckBox;
 import android.widget.FrameLayout;
-import android.widget.Spinner;
 
 import androidx.annotation.NonNull;
-import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.view.GravityCompat;
 import androidx.drawerlayout.widget.DrawerLayout;
@@ -76,18 +72,13 @@ import com.winlator.core.WineRegistryEditor;
 import com.winlator.core.WineStartMenuCreator;
 import com.winlator.core.WineThemeManager;
 import com.winlator.core.WineUtils;
-import com.winlator.inputcontrols.ControlsProfile;
-import com.winlator.inputcontrols.ExternalController;
-import com.winlator.inputcontrols.InputControlsManager;
 import com.winlator.math.Mathf;
 import com.winlator.renderer.GLRenderer;
 import com.winlator.services.ForegroundService;
 import com.winlator.widget.FrameRating;
-import com.winlator.widget.InputControlsView;
 import com.winlator.widget.MagnifierView;
 import com.winlator.widget.TouchpadView;
 import com.winlator.widget.XServerView;
-import com.winlator.winhandler.GamepadHandler;
 import com.winlator.winhandler.TaskManagerDialog;
 import com.winlator.winhandler.WinHandler;
 import com.winlator.xconnector.UnixSocketConfig;
@@ -126,7 +117,6 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     private static final String PATCH_VERSION = "1";
 
     private XServerView xServerView;
-    private InputControlsView inputControlsView;
     private TouchpadView touchpadView;
     private ContainerWatchdog containerWatchdog;
     private volatile boolean sessionVisible = false;
@@ -134,10 +124,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     private DrawerLayout drawerLayout;
     private Container container;
     private XServer xServer;
-    private InputControlsManager inputControlsManager;
     private RootFS rootFS;
     private FrameRating frameRating;
-    private Runnable editInputControlsCallback;
     private Shortcut shortcut;
     private LaunchArgs launchArgs;
     private static Intent pendingLaunchIntent;
@@ -314,17 +302,12 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 if (intent.hasExtra("exec_path")) win32AppWorkarounds.applyStartupWorkarounds(FileUtils.getName(intent.getStringExtra("exec_path")));
             }
 
-            String dinputMapperType = shortcut != null ? shortcut.getExtra("dinputMapperType", String.valueOf(GamepadHandler.DINPUT_MAPPER_TYPE_STANDARD)) : container.getExtra("dinputMapperType", String.valueOf(GamepadHandler.DINPUT_MAPPER_TYPE_STANDARD));
-            dinputMapperType = launchArgs.getOverride("dinputMapperType", dinputMapperType);
-            if (!dinputMapperType.isEmpty()) winHandler.gamepadHandler.setDInputMapperType(Byte.parseByte(dinputMapperType));
-
             this.graphicsDriver = GraphicsDrivers.parseIdentifiers(graphicsDriver);
             this.graphicsDriverConfig = GraphicsDrivers.parseConfigs(graphicsDriver, graphicsDriverConfig);
             this.dxwrapper = DXWrappers.parseIdentifier(dxwrapper);
             this.dxwrapperConfig = DXWrappers.parseConfigs(this.dxwrapper, dxwrapperConfig);
         }
 
-        inputControlsManager = new InputControlsManager(this);
         xServer = new XServer(this, screenInfo);
         xServer.setWinHandler(winHandler);
         final boolean[] flags = {false, hasExecutable()};
@@ -337,7 +320,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             @Override
             public void onMapWindow(Window window) {
                 if (!flags[0] && window.isRenderable() && !window.getClassName().isEmpty()) {
-                    updateCursorVisibility();
+                    xServerView.getRenderer().setCursorVisible(!preferences.getBoolean("absolute_touch", true));
                     preloaderDialog.closeOnUiThread();
                     flags[0] = true;
                     learnGameScreenSize(window);
@@ -404,17 +387,6 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     }
 
     @Override
-    protected void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == MainActivity.EDIT_INPUT_CONTROLS_REQUEST_CODE && resultCode == Activity.RESULT_OK) {
-            if (editInputControlsCallback != null) {
-                editInputControlsCallback.run();
-                editInputControlsCallback = null;
-            }
-        }
-    }
-
-    @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         if (intent == null || !intent.getBooleanExtra(LaunchArgs.EXTRA_EXTERNAL_LAUNCH, false) || isFinishing()) return;
@@ -443,7 +415,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         if (hasFocus) {
             if (capturePointerOnExternalMouse) {
                 // Captured events are delivered to the focused view.
-                View captureView = inputControlsView.getVisibility() == View.VISIBLE ? inputControlsView : touchpadView;
+                View captureView = touchpadView;
                 if (captureView.requestFocus()) captureView.requestPointerCapture();
             }
 
@@ -500,10 +472,6 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         // 设置里改了触控方式，回到游戏时立刻生效
         applyTouchMode();
         if (galgameSideBar != null) galgameSideBar.invalidate();
-        if (inputControlsView != null) {
-            inputControlsView.setOverlayOpacity(preferences.getFloat("overlay_opacity", InputControlsView.DEFAULT_OVERLAY_OPACITY));
-            inputControlsView.invalidate();
-        }
         ForegroundService.onResumeSession(this);
     }
 
@@ -561,10 +529,6 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         switch (item.getItemId()) {
             case R.id.menu_item_keyboard:
                 AppUtils.showKeyboard(this);
-                drawerLayout.closeDrawers();
-                break;
-            case R.id.menu_item_input_controls:
-                showInputControlsDialog();
                 drawerLayout.closeDrawers();
                 break;
             case R.id.menu_item_toggle_fullscreen:
@@ -1089,18 +1053,6 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             touchpadView.toggleFullscreen();
         }
 
-        inputControlsView = new InputControlsView(this);
-        inputControlsView.setOverlayOpacity(preferences.getFloat("overlay_opacity", InputControlsView.DEFAULT_OVERLAY_OPACITY));
-        inputControlsView.setTouchHapticFeedbackEnabled(preferences.getBoolean("haptic_feedback", false));
-        inputControlsView.setTouchpadView(touchpadView);
-        if (capturePointerOnExternalMouse) {
-            inputControlsView.setOnCapturedPointerListener((view, event) ->
-                touchpadView.isEnabled() && touchpadView.onCapturedPointer(view, event));
-        }
-        inputControlsView.setXServer(xServer);
-        inputControlsView.setVisibility(View.GONE);
-        rootView.addView(inputControlsView);
-
         if (container != null && container.getHUDMode() != FrameRating.Mode.DISABLED.ordinal()) {
             frameRating = new FrameRating(this);
             frameRating.setMode(FrameRating.Mode.values()[container.getHUDMode()]);
@@ -1108,139 +1060,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             rootView.addView(frameRating);
         }
 
-        if (container != null) {
-            String controlsProfile = launchArgs != null ? launchArgs.getExtra("controlsProfile", container.getExtra("controlsProfile", "")) : container.getExtra("controlsProfile", "");
-            if (!controlsProfile.isEmpty()) {
-                ControlsProfile profile = inputControlsManager.getProfile(Integer.parseInt(controlsProfile));
-                if (profile != null) showInputControls(profile);
-            }
-        }
-
         if (MainActivity.DEBUG_MODE) rootView.addView(AppUtils.createDebugMsgTextView(this));
         AppUtils.observeSoftKeyboardVisibility(drawerLayout, renderer::setScreenOffsetYRelativeToCursor);
-    }
-
-    private void showInputControlsDialog() {
-        final ContentDialog dialog = new ContentDialog(this, R.layout.input_controls_dialog);
-        dialog.setTitle(R.string.input_controls);
-        dialog.setIcon(R.drawable.icon_input_controls);
-
-        final Spinner sProfile = dialog.findViewById(R.id.SProfile);
-        Runnable loadProfileSpinner = () -> {
-            ArrayList<ControlsProfile> profiles = inputControlsManager.getProfiles(true);
-            ArrayList<String> profileItems = new ArrayList<>();
-            int selectedPosition = 0;
-            ControlsProfile currentProfile = inputControlsView.getProfile();
-            profileItems.add("-- "+getString(R.string.disabled)+" --");
-            for (int i = 0; i < profiles.size(); i++) {
-                ControlsProfile profile = profiles.get(i);
-                if (currentProfile != null && profile.id == currentProfile.id) selectedPosition = i + 1;
-                profileItems.add(profile.getName());
-            }
-
-            sProfile.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, profileItems));
-            sProfile.setSelection(selectedPosition);
-        };
-        loadProfileSpinner.run();
-
-        final CheckBox cbRelativeMouseMovement = dialog.findViewById(R.id.CBRelativeMouseMovement);
-        cbRelativeMouseMovement.setChecked(xServer.isRelativeMouseMovement());
-
-        final CheckBox cbShowTouchscreenControls = dialog.findViewById(R.id.CBShowTouchscreenControls);
-        cbShowTouchscreenControls.setChecked(inputControlsView.isShowTouchscreenControls());
-
-        final CheckBox cbHapticFeedback = dialog.findViewById(R.id.CBHapticFeedback);
-        cbHapticFeedback.setChecked(inputControlsView.isTouchHapticFeedbackEnabled());
-
-        dialog.findViewById(R.id.BTSettings).setOnClickListener((v) -> {
-            int position = sProfile.getSelectedItemPosition();
-            int currentProfileId = position > 0 ? inputControlsManager.getProfiles().get(position - 1).id : 0;
-            Intent intent = new Intent(this, MainActivity.class);
-            intent.putExtra("edit_input_controls", true);
-            intent.putExtra("selected_profile_id", currentProfileId);
-            editInputControlsCallback = () -> {
-                hideInputControls();
-                inputControlsManager.loadProfiles(true);
-                ArrayList<ControlsProfile> profiles = inputControlsManager.getProfiles(true);
-                ArrayList<String> profileItems = new ArrayList<>();
-                int selectedPosition = 0;
-                profileItems.add("-- "+getString(R.string.disabled)+" --");
-                for (int i = 0; i < profiles.size(); i++) {
-                    ControlsProfile profile = profiles.get(i);
-                    if (currentProfileId > 0 && profile.id == currentProfileId) selectedPosition = i + 1;
-                    profileItems.add(profile.getName());
-                }
-                sProfile.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, profileItems));
-                sProfile.setSelection(selectedPosition);
-            };
-            startActivityForResult(intent, MainActivity.EDIT_INPUT_CONTROLS_REQUEST_CODE);
-        });
-
-        dialog.setOnConfirmCallback(() -> {
-            xServer.setRelativeMouseMovement(cbRelativeMouseMovement.isChecked());
-            inputControlsView.setShowTouchscreenControls(cbShowTouchscreenControls.isChecked());
-            inputControlsView.setTouchHapticFeedbackEnabled(cbHapticFeedback.isChecked());
-            preferences.edit().putBoolean("haptic_feedback", cbHapticFeedback.isChecked()).apply();
-            int position = sProfile.getSelectedItemPosition();
-            if (position > 0) {
-                showInputControls(inputControlsManager.getProfiles().get(position - 1));
-            }
-            else hideInputControls();
-        });
-
-        dialog.show();
-    }
-
-    private void showInputControls(ControlsProfile profile) {
-        inputControlsView.setVisibility(View.VISIBLE);
-        inputControlsView.requestFocus();
-        inputControlsView.setProfile(profile);
-
-        touchpadView.setSensitivity(profile.getCursorSpeed() * globalCursorSpeed);
-        if (preferences.getBoolean("absolute_touch", true)) {
-            // 直接触控优先于输入配置档里的触控板模式：手指点哪就是哪。
-            touchpadView.setTouchpadMode(TouchpadView.TOUCHPAD_MODE_V4);
-            touchpadView.setMoveCursorToTouchpoint(true);
-        }
-        else {
-            touchpadView.setTouchpadMode(profile.getTouchpadMode());
-            touchpadView.setMoveCursorToTouchpoint(profile.isMoveCursorToTouchpoint());
-        }
-        touchpadView.setTwoFingersDrag(profile.isTwoFingersDrag());
-        touchpadView.setTwoFingersRightClick(profile.isTwoFingersRightClick());
-        touchpadView.setLongPressRightClick(profile.isLongPressRightClick());
-        touchpadView.setPinchZoomEnabled(profile.isPinchZoomEnabled());
-        touchpadView.setShortDragEnabled(profile.isShortDragEnabled());
-        touchpadView.setTwoFingersScroll(profile.isTwoFingersScroll());
-        //可能为了防误触吧，影响以后触摸模式扩展
-        //touchpadView.setPointerButtonRightEnabled(false);
-
-        touchpadView.setEnabled(!profile.isDisableMouseInput());
-        updateCursorVisibility();
-
-        inputControlsView.invalidate();
-    }
-
-    private void hideInputControls() {
-        inputControlsView.setShowTouchscreenControls(true);
-        inputControlsView.setVisibility(View.GONE);
-        inputControlsView.setProfile(null);
-
-        touchpadView.setSensitivity(globalCursorSpeed);
-        touchpadView.setPointerButtonLeftEnabled(true);
-        touchpadView.setPointerButtonRightEnabled(true);
-
-        touchpadView.setEnabled(true);
-        updateCursorVisibility();
-
-        inputControlsView.invalidate();
-    }
-
-    private void updateCursorVisibility() {
-        ControlsProfile profile = inputControlsView.getProfile();
-        // 直接触控模式（手指就是指针）不画鼠标箭头：再画一个箭头只会挡视线。
-        boolean absoluteTouch = preferences.getBoolean("absolute_touch", true);
-        xServerView.getRenderer().setCursorVisible(!absoluteTouch && (profile == null || profile.isCursorVisible()));
     }
 
     private void extractGraphicsDriverFiles() {
@@ -1316,17 +1137,12 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
     @Override
     public boolean dispatchGenericMotionEvent(MotionEvent event) {
-        return !inputControlsView.onGenericMotionEvent(event) && !winHandler.onGenericMotionEvent(event) && !touchpadView.onExternalMouseEvent(event) && super.dispatchGenericMotionEvent(event);
+        return !touchpadView.onExternalMouseEvent(event) && super.dispatchGenericMotionEvent(event);
     }
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
-        return (!inputControlsView.onKeyEvent(event) && !winHandler.onKeyEvent(event) && xServer.keyboard.onKeyEvent(event)) ||
-               (!ExternalController.isGameController(event.getDevice()) && super.dispatchKeyEvent(event));
-    }
-
-    public InputControlsView getInputControlsView() {
-        return inputControlsView;
+        return xServer.keyboard.onKeyEvent(event) || super.dispatchKeyEvent(event);
     }
 
     private boolean extractDXWrapperFiles() {

@@ -6,7 +6,6 @@ import androidx.collection.ArraySet;
 
 import com.ewt45.winlator.E02_KeyInput;
 import com.winlator.core.Bitmask;
-import com.winlator.inputcontrols.ExternalController;
 
 import java.util.ArrayList;
 
@@ -96,7 +95,6 @@ public class Keyboard {
     }
 
     public boolean onKeyEvent(KeyEvent event) {
-        if (ExternalController.isGameController(event.getDevice())) return false;
 
         int action = event.getAction();
         if (action == KeyEvent.ACTION_DOWN || action == KeyEvent.ACTION_UP) {

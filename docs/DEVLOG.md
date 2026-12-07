@@ -1111,3 +1111,34 @@ cd android
 
 构建命令 `.\build.ps1 :app:assembleRelease -PtoriiCodeOnly` 通过（BUILD SUCCESSFUL）；
 Lint 仍会报项目原有的 `MissingSuperCall` 等历史告警，但不是这次清理引入的编译错误。
+
+## 39. 2026-12-07：品牌统一 Torii + 移除未接入的虚拟按键子系统
+
+**品牌**
+
+全仓库 1604 处 `galbox` 标识统一为 `Torii`：包名 `com.winlator.galbox` → `com.winlator.torii`，
+`Galbox*` 类名 → `Torii*`，`galbox_*` 资源键 → `torii_*`，`R.string/R.drawable` 引用同步更新。
+旧偏好键、快捷方式 extra、调试开关保留一次性兼容读取；签名别名 `galbox` 不动（证书连续性）。
+
+**删掉的 Winlator 旧输入子系统**
+
+Torii 只做 Galgame，现有入口是游戏库、触摸板 V4、侧边快捷键条；虚拟按键编辑、手柄绑定、
+图标包、图片选择器都没有接入 Torii 界面，只挂在隐藏的 XServer 抽屉里，整条删除：
+
+- `com.winlator.inputcontrols` 12 个类、`InputControlsView`、`ControlsEditorActivity`
+- `TouchpadViewV1/V2/V3`，只保留 V4；`TouchpadView` 外壳缩到 V4 委托
+- `IconPackManager/DetailsActivity`、`ExternalControllerBindingsActivity`、`ImageFilePickerActivity`
+- `GamepadHandler` 与 XServer 的 input-controls 菜单、profile、对话框、dispatch 分支
+- 旧布局 30+ 个、菜单/图标/字符串 450 条
+
+**结果**
+
+| 项目 | 清理前 | 现在 |
+|---|---:|---:|
+| Java/Kotlin 文件 | 501 | 430 |
+| 源码行 | 106,478 | 78,356 |
+| `res/` 文件 | 343 | 204 |
+| release APK（code-only） | 17,772,453 B | 16,387,426 B |
+
+构建 `:app:assembleRelease -PtoriiCodeOnly` 通过；架构边界与后续拆分计划见
+[docs/ARCHITECTURE.md](ARCHITECTURE.md)。

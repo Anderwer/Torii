@@ -1,8 +1,6 @@
 package com.winlator.winhandler;
 
 import android.content.SharedPreferences;
-import android.view.KeyEvent;
-import android.view.MotionEvent;
 
 import com.winlator.XServerDisplayActivity;
 import com.winlator.core.Callback;
@@ -46,7 +44,6 @@ public class WinHandler {
     private InetAddress localhost;
     protected final XServerDisplayActivity activity;
     private MIDIHandler midiHandler;
-    public final GamepadHandler gamepadHandler = new GamepadHandler(this);
     private Callback<String> requestCallback;
 
     public WinHandler(XServerDisplayActivity activity) {
@@ -367,18 +364,6 @@ public class WinHandler {
                 onGetProcessInfoListener.onGetProcessInfo(index, numProcesses, new ProcessInfo(pid, name, memoryUsage, affinityMask, wow64Process));
                 break;
             }
-            case RequestCodes.GET_GAMEPAD: {
-                gamepadHandler.handleGetGamepadRequest(port);
-                break;
-            }
-            case RequestCodes.RELEASE_GAMEPAD: {
-                gamepadHandler.handleReleaseGamepadRequest(port);
-                break;
-            }
-            case RequestCodes.SET_GAMEPAD_STATE: {
-                gamepadHandler.handleSetGamepadStateRequest(port);
-                break;
-            }
             case RequestCodes.CURSOR_POS_FEEDBACK: {
                 short x = receiveData.getShort();
                 short y = receiveData.getShort();
@@ -481,14 +466,6 @@ public class WinHandler {
             }
             catch (IOException e) {}
         });
-    }
-
-    public boolean onGenericMotionEvent(MotionEvent event) {
-        return gamepadHandler.onGenericMotionEvent(event);
-    }
-
-    public boolean onKeyEvent(KeyEvent event) {
-        return gamepadHandler.onKeyEvent(event);
     }
 
     public MIDIHandler getMIDIhandler() {

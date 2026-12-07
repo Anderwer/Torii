@@ -114,13 +114,6 @@ public class ToriiHomeFragment extends Fragment {
         executor.shutdownNow();
     }
 
-    private int computeSpanCount() {
-        int widthDp = getResources().getConfiguration().screenWidthDp;
-        if (widthDp >= 900) return 4;
-        if (widthDp >= 600) return 3;
-        return 2;
-    }
-
     // ------------------------------------------------------------------ 列表
 
     private void reload() {

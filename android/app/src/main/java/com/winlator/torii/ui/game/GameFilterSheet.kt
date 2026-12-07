@@ -257,8 +257,6 @@ internal fun GameFilterSheet(
 
 private val FilterSheetInset = 16.dp
 // SlidingTabRow 自带 12dp 内容留白，首尾标签和抽屉条目共用 16dp 对齐线。
-private val FilterScrollableInset = 4.dp
-
 @Composable
 private fun FilterResetButton(onReset: () -> Unit) {
     NoRippleButton(

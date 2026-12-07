@@ -426,7 +426,7 @@ public class TouchpadViewV4 extends View implements View.OnCapturedPointerListen
         handler.postDelayed(() -> updateXform(getWidth(), getHeight(), xServer.screenInfo.width, xServer.screenInfo.height), UPDATE_FORM_DELAYED_TIME);
     }
 
-    /** 供 InputControlsView 的摇杆/方向键复用：把「屏幕点」当作一次按下/移动/抬起。 */
+    /** 把「屏幕点」当作一次按下/移动/抬起。 */
     public void mouseMove(float x, float y, int action) {
         switch (action) {
             case MotionEvent.ACTION_DOWN:
