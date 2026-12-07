@@ -1070,3 +1070,44 @@ GitHub 仓库首页原来摊着 `app/`、`gradle/`、`gradlew*`、`build.gradle`
 cd android
 .\build.ps1 :app:assembleRelease -PtoriiCodeOnly
 ```
+
+## 38. 2026-12-07：全项目代码清理，只保留能走到的入口
+
+目标：Torii 现有的入口只有「游戏库 / 输入按键编辑 / 外部启动后回到文件管理器」，其余 Winlator
+旧界面全部是隐藏抽屉里的死路。按这个口径删，而不是把旧代码注释起来。
+
+**删掉的代码**
+
+- 20 个 Kotlin 文件零引用：`EnhancedLiquidGlassNavigation`（58KB 的旧增强底栏）、`MotionSwitch`、
+  `ImageViewer`、`CollapsingHeader`、`ParallaxCardPager`、`SliderRow`、`PlaceholderPage`、
+  `ShareImages`、`CropGuides`、`SmokeTest` 等
+- 5 个旧 Fragment：`ContainersFragment`、`ContainerDetailFragment`、`ShortcutsFragment`、
+  `SettingsFragment`、`ContentsFragment`
+- 只被上面这些界面引用的 11 个 Java 类：`AboutDialog`、`AddEnvVarDialog`、`CreateFolderDialog`、
+  `StorageInfoDialog`、`Box64EditPresetDialog`、`DXWrapperPicker`、`GraphicsDriverPicker`、
+  `GamepadPlayerConfigDialog`、`SoundFontTestDialog`、`ShortcutSettingsDialog`、`ElfHelper`
+- 4 个只被旧布局引用的自定义 View：`EnvVarsView`、`ImagePickerView`、`SimplePianoKeyboard`、
+  `TaggedSelectionBox`
+- `MainActivity` 去掉 `DrawerLayout` / `NavigationView` / `NavigationItemSelectedListener`，
+  只保留游戏库、输入按键编辑、外部启动文件管理器三条路径；`SettingsFragment` 的常量与
+  `resetPreferenceVersions` 收进 `SettingsPrefs`
+- `WineInstaller` 只保留 `generateWineprefix`，删掉 wine 导入的三条死链
+
+**删掉的资源**
+
+- 未使用字符串 2000+ 条（含 `values-zh` / `values-pt` / `values-ru`）
+- 106 个未使用的 drawable / layout / menu / xml 文件
+- 未使用的 styles、string-array、`main_menu` / `containers_fragment` / `settings_fragment` 等旧界面资源
+- 未使用 import 500+ 行
+
+**结果**
+
+| 项目 | 清理前 | 清理后 |
+|---|---:|---:|
+| Java/Kotlin 源文件 | 501 | 456 |
+| 源码行数 | 106,478 | 86,436 |
+| `res/` 文件 | 343 | 237 |
+| release APK（code-only） | 17,772,453 B | 16,615,245 B |
+
+构建命令 `.\build.ps1 :app:assembleRelease -PtoriiCodeOnly` 通过（BUILD SUCCESSFUL）；
+Lint 仍会报项目原有的 `MissingSuperCall` 等历史告警，但不是这次清理引入的编译错误。

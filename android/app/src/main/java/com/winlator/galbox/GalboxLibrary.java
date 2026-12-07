@@ -2,7 +2,6 @@ package com.winlator.galbox;
 
 import com.winlator.container.Container;
 import com.winlator.container.Shortcut;
-import com.winlator.core.Callback;
 import com.winlator.core.FileUtils;
 import com.winlator.core.StringUtils;
 

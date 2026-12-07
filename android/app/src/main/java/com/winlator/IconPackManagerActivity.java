@@ -3,7 +3,6 @@ package com.winlator;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
-import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.net.Uri;
 import android.os.Bundle;
@@ -27,7 +26,6 @@ import com.winlator.inputcontrols.IconPackManager;
 import com.winlator.inputcontrols.IconPackUtils;
 
 import java.io.File;
-import java.io.IOException;
 import java.util.ArrayList;
 
 public class IconPackManagerActivity extends AppCompatActivity {

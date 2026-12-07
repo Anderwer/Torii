@@ -3,7 +3,6 @@ package com.winlator.core;
 import android.content.Context;
 import android.content.SharedPreferences;
 
-import androidx.preference.PreferenceManager;
 
 /**
  * 按游戏记住「它自己开多大的窗口」。

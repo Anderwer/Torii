@@ -21,7 +21,6 @@ import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.itemsIndexed as staggeredGridItemsIndexed
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -32,7 +31,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -46,13 +44,9 @@ import com.winlator.galbox.core.game.model.GameTitleTags
 import com.winlator.galbox.core.game.model.ScanGame
 import com.winlator.galbox.core.settings.AppSettingsStore
 import com.winlator.galbox.theme.AppComponentShape
-import com.winlator.galbox.theme.CoverBadgeBackground
-import com.winlator.galbox.theme.CoverBadgeText
 import com.winlator.galbox.theme.PageTextColor
 import com.winlator.galbox.theme.glassBorder
 import com.winlator.galbox.ui.common.collectSettingAsState
-import com.winlator.galbox.ui.common.motion.BlurVisibility
-import com.winlator.galbox.ui.common.motion.CoverReveal
 import com.winlator.galbox.ui.common.motion.CoverSurface
 import com.winlator.galbox.ui.common.motion.ListItemPlacement
 import com.winlator.galbox.ui.common.motion.bounceOnChange
@@ -66,7 +60,6 @@ import com.winlator.galbox.ui.common.motion.rememberLastNonNull
 import com.winlator.galbox.ui.common.motion.staggeredEntrance
 import com.winlator.galbox.ui.game.gameRemovalDust
 import kotlin.math.abs
-import kotlin.math.roundToInt
 
 /**
  * 游戏页的封面网格（移植自 Tyranor `ui/game/GameScreen.kt` 的 `GameGrid` / `UniformGameGrid`）。

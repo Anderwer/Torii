@@ -35,7 +35,7 @@ import androidx.preference.PreferenceManager;
 
 import com.google.android.material.tabs.TabLayout;
 import com.winlator.R;
-import com.winlator.SettingsFragment;
+import com.winlator.SettingsPrefs;
 
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
@@ -67,9 +67,7 @@ public abstract class AppUtils {
 
     private static WeakReference<Toast> globalToastReference = null;
 
-    public static class RestartApplicationOptions {
-        public int selectedMenuItemId;
-        public int containerId;
+    public static class RestartApplicationOptions {        public int containerId;
         public String startPath;
     }
 
@@ -92,9 +90,7 @@ public abstract class AppUtils {
         Intent intent = context.getPackageManager().getLaunchIntentForPackage(context.getPackageName());
         Intent mainIntent = Intent.makeRestartActivityTask(intent.getComponent());
 
-        if (options != null) {
-            if (options.selectedMenuItemId > 0) mainIntent.putExtra("selected_menu_item_id", options.selectedMenuItemId);
-            if (options.containerId > 0) mainIntent.putExtra("container_id", options.containerId);
+        if (options != null) {            if (options.containerId > 0) mainIntent.putExtra("container_id", options.containerId);
             if (options.startPath != null) mainIntent.putExtra("start_path", options.startPath);
         }
 
@@ -400,11 +396,11 @@ public abstract class AppUtils {
 
     public static void setActivityTheme(Activity activity) {
         SharedPreferences preferences = PreferenceManager.getDefaultSharedPreferences(activity);
-        int appTheme = preferences.getInt("app_theme", SettingsFragment.APP_THEME_LIGHT);
-        if (appTheme == SettingsFragment.APP_THEME_LIGHT) {
+        int appTheme = preferences.getInt("app_theme", SettingsPrefs.APP_THEME_LIGHT);
+        if (appTheme == SettingsPrefs.APP_THEME_LIGHT) {
             activity.setTheme(R.style.AppThemeLight);
         }
-        else if (appTheme == SettingsFragment.APP_THEME_DARK) {
+        else if (appTheme == SettingsPrefs.APP_THEME_DARK) {
             activity.setTheme(R.style.AppThemeDark);
         }
     }

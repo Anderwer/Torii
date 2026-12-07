@@ -4,7 +4,6 @@ import android.graphics.Bitmap;
 
 import com.winlator.container.Container;
 import com.winlator.container.Shortcut;
-import com.winlator.core.WineUtils;
 
 import java.io.File;
 

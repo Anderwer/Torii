@@ -6,7 +6,6 @@ import android.system.OsConstants;
 
 import androidx.annotation.NonNull;
 
-import com.winlator.MainActivity;
 
 import java.io.BufferedReader;
 import java.io.File;

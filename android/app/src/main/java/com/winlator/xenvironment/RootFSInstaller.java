@@ -6,7 +6,7 @@ import androidx.appcompat.app.AppCompatActivity;
 
 import com.winlator.MainActivity;
 import com.winlator.R;
-import com.winlator.SettingsFragment;
+import com.winlator.SettingsPrefs;
 import com.winlator.container.Container;
 import com.winlator.container.ContainerManager;
 import com.winlator.core.AppUtils;
@@ -49,7 +49,7 @@ public abstract class RootFSInstaller {
         RootFS rootFS = RootFS.find(activity);
         final File rootDir = rootFS.getRootDir();
 
-        SettingsFragment.resetPreferenceVersions(activity);
+        SettingsPrefs.resetPreferenceVersions(activity);
 
         final DownloadProgressDialog dialog = new DownloadProgressDialog(activity);
         dialog.show(R.string.installing_system_files);

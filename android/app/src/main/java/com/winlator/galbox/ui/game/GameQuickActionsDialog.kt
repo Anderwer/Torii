@@ -55,7 +55,6 @@ import com.winlator.galbox.ui.common.AppSearchField
 import com.winlator.galbox.ui.common.DialogTextButton
 import com.winlator.galbox.ui.common.DialogTextButton
 import com.winlator.galbox.ui.common.NoIndication
-import com.winlator.galbox.ui.common.motion.PressSquishDefaults
 import com.winlator.galbox.ui.common.motion.ProvideEntrance
 import com.winlator.galbox.ui.common.motion.pressSquish
 

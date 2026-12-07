@@ -916,7 +916,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         envVars.put("WINE_DO_NOT_CREATE_DXGI_DEVICE_MANAGER", "1");
 
         boolean enableWineDebug = preferences.getBoolean("enable_wine_debug", false);
-        String wineDebugChannels = preferences.getString("wine_debug_channels", SettingsFragment.DEFAULT_WINE_DEBUG_CHANNELS);
+        String wineDebugChannels = preferences.getString("wine_debug_channels", SettingsPrefs.DEFAULT_WINE_DEBUG_CHANNELS);
         if (debugWine) {
             // 诊断模式：把模块加载/错误通道全开，配合 torii-wine.log 排「黑屏不出画面」这类问题
             envVars.put("WINEDEBUG", "+err,+warn,+fixme,+module,+loaddll,+seh");
@@ -1630,7 +1630,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         WineUtils.applySystemTweaks(this, wineInfo);
         container.putExtra("dxwrapper", null);
         container.putExtra("desktopTheme", null);
-        SettingsFragment.resetPreferenceVersions(this);
+        SettingsPrefs.resetPreferenceVersions(this);
     }
 
     public void changeFrameRatingVisibility(Window window, boolean visible) {

@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -51,7 +50,6 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.inset
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import kotlin.math.abs
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import kotlin.math.roundToInt
@@ -86,7 +84,6 @@ import com.winlator.galbox.theme.UnselectedGrey
 import com.winlator.galbox.theme.TextColor
 import com.winlator.galbox.theme.glassBorder
 import com.winlator.galbox.ui.common.motion.MotionMode
-import com.winlator.galbox.ui.common.motion.MotionSprings
 import com.winlator.galbox.ui.common.motion.pressSquish
 import com.winlator.galbox.ui.common.motion.MotionTokens
 import androidx.compose.animation.animateColorAsState

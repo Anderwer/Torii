@@ -26,7 +26,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import com.winlator.galbox.ui.common.notice.NoticeHost
 import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -35,9 +34,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.winlator.galbox.core.settings.AppSettingsStore
 import com.winlator.galbox.core.i18n.AppLocaleController
 import com.winlator.R
 import com.winlator.galbox.theme.AppThemeColors

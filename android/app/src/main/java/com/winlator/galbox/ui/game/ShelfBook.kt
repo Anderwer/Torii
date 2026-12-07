@@ -1,7 +1,5 @@
 package com.winlator.galbox.ui.game
 
-import android.graphics.Typeface
-import android.os.Build
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -17,7 +15,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -46,7 +43,6 @@ import androidx.compose.foundation.shape.AbsoluteCutCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -101,7 +97,6 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.AlignmentLine
@@ -112,7 +107,6 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -149,7 +143,6 @@ import com.winlator.galbox.theme.AppThemeColors
 import com.winlator.galbox.theme.CoverBadgeBackground
 import com.winlator.galbox.theme.CoverBadgeText
 import com.winlator.galbox.theme.GlassBorder
-import com.winlator.galbox.theme.LocalAppDialogContent
 import com.winlator.galbox.theme.MilkGlassPanelBackground
 import com.winlator.galbox.theme.SecondaryTextColor
 import com.winlator.galbox.theme.SheetScrimColor
@@ -202,14 +195,12 @@ import com.winlator.galbox.ui.common.motion.BlurCrossfade
 import com.winlator.galbox.ui.common.motion.ExpandVisibility
 import com.winlator.galbox.ui.common.motion.ProvideEntrance
 import com.winlator.galbox.ui.common.motion.nestedPanelContentDim
-import com.winlator.galbox.ui.common.motion.pressSquish
 import com.winlator.galbox.ui.common.motion.rememberEntranceState
 import com.winlator.galbox.ui.common.motion.shelfBookMarker
 import com.winlator.galbox.ui.common.notice.NoticeHost
 import com.winlator.galbox.ui.common.privacy.DismissOnAppLockEffect
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.io.File
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.PI

@@ -2,7 +2,6 @@ package com.winlator.galbox.ui.common
 
 import android.content.res.Configuration
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalConfiguration
 import com.winlator.galbox.core.settings.AppSettingsStore
