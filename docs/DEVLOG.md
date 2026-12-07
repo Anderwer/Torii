@@ -1160,11 +1160,14 @@ Torii 只做 Galgame，现有入口是游戏库、触摸板 V4、侧边快捷键
 
 | 段落 | 截图 |
 |---|---|
-| 游戏库 | `library.png` |
-| 导入即玩 | `add-game.png` |
-| 封面 | `cover-search.png` |
-| 运行时 | `runtime.png` |
-| 统计 | `stats.png` |
+| 游戏库 | `library.jpg` |
+| 导入即玩 | `add-game.jpg` |
+| 封面 | `cover-search.jpg` |
+| 运行时 | `runtime.jpg` |
+| 统计 | `stats.jpg` |
 
 删掉 README 里所有未被引用的旧截图（`cover-bound` / `cover-source` / `first-run` /
 `settings` / `stats-size` / `stats-time`），`docs/screenshots` 只保留 5 张在用的。
+
+截图统一为 `.jpg`（q92 渐进式，约 200–430KB）。之前有几张实际是 JPEG 却存成 `.png`，
+扩展名与实际格式不符，GitHub 与文档工具会解析失败。

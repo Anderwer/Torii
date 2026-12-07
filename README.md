@@ -4,7 +4,7 @@
 
 选一个游戏文件夹导入，点封面进游戏。容器、Wine、Box64、图形驱动，一个都不用碰。
 
-![游戏库](docs/screenshots/library.png)
+![游戏库](docs/screenshots/library.jpg)
 
 ## 导入即玩
 
@@ -14,7 +14,7 @@
 容器在第一次导入时自动建好：`turnip,gladio` 驱动、4-7 核绑核、1280×720、HUD 关闭，
 全部按真机实测调过，没有一个需要用户填。
 
-![添加游戏](docs/screenshots/add-game.png)
+![添加游戏](docs/screenshots/add-game.jpg)
 
 ## 封面
 
@@ -23,7 +23,7 @@
 在线来源 VNDB / Bangumi / Steam / NextMoe，可排序、可只补缺封面的。
 搜出来不满意可以手动搜关键词、换来源，或者直接从相册挑一张。
 
-![封面搜索](docs/screenshots/cover-search.png)
+![封面搜索](docs/screenshots/cover-search.jpg)
 
 ## 运行时
 
@@ -34,14 +34,14 @@
 退出带确认，避免误触把没存档的进度关掉。
 分辨率按游戏记住：第一次进场学一次窗口尺寸，之后这个游戏每次都铺满，不同游戏互不影响。
 
-![运行时](docs/screenshots/runtime.png)
+![运行时](docs/screenshots/runtime.jpg)
 
 ## 统计
 
 游戏数、总占用、总时长；逐游戏按**时长**或**占用**排名。
 占用是真的把目录遍历一遍算出来的，不是估算。
 
-![统计](docs/screenshots/stats.png)
+![统计](docs/screenshots/stats.jpg)
 
 ## 特点
 
