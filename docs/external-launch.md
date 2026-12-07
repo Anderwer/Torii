@@ -8,11 +8,11 @@
 
 | 内容 | 位置 |
 |---|---|
-| 外部入口 Activity | `app/src/main/java/com/winlator/ExternalLaunchActivity.java` |
-| 路径解析、盘符分配/拼接、挂载点探测 | `app/src/main/java/com/winlator/core/LaunchPathResolver.java` |
-| 覆盖参数白名单与校验、运行时取值 | `app/src/main/java/com/winlator/container/LaunchArgs.java` |
-| 临时盘符不落盘（`setTransientDrives`） | `app/src/main/java/com/winlator/container/Container.java` |
-| 会话接入（三级优先级 / onNewIntent 重启 / 目录启动） | `app/src/main/java/com/winlator/XServerDisplayActivity.java` |
+| 外部入口 Activity | `android/app/src/main/java/com/winlator/ExternalLaunchActivity.java` |
+| 路径解析、盘符分配/拼接、挂载点探测 | `android/app/src/main/java/com/winlator/core/LaunchPathResolver.java` |
+| 覆盖参数白名单与校验、运行时取值 | `android/app/src/main/java/com/winlator/container/LaunchArgs.java` |
+| 临时盘符不落盘（`setTransientDrives`） | `android/app/src/main/java/com/winlator/container/Container.java` |
+| 会话接入（三级优先级 / onNewIntent 重启 / 目录启动） | `android/app/src/main/java/com/winlator/XServerDisplayActivity.java` |
 | 设置开关 | `SettingsFragment.java`、`res/layout/settings_fragment.xml`（`CBAllowExternalLaunch` / `CBExternalLaunchConfirm`） |
 | 字符串 | `res/values/strings.xml`、`res/values-zh/strings.xml` |
 | Manifest | `AndroidManifest.xml`（`ExternalLaunchActivity` + `winlator://launch`） |
@@ -410,18 +410,18 @@ public class LaunchArgs {
 
 | 功能 | 文件:行 |
 |---|---|
-| 外部入口（解析/校验/确认/转发/save） | `app/src/main/java/com/winlator/ExternalLaunchActivity.java` |
-| 覆盖白名单与校验 | `app/src/main/java/com/winlator/container/LaunchArgs.java` |
-| 路径解析与校验 | `app/src/main/java/com/winlator/core/LaunchPathResolver.java` |
-| 会话核心 onCreate | `app/src/main/java/com/winlator/XServerDisplayActivity.java:146-303` |
+| 外部入口（解析/校验/确认/转发/save） | `android/app/src/main/java/com/winlator/ExternalLaunchActivity.java` |
+| 覆盖白名单与校验 | `android/app/src/main/java/com/winlator/container/LaunchArgs.java` |
+| 路径解析与校验 | `android/app/src/main/java/com/winlator/core/LaunchPathResolver.java` |
+| 会话核心 onCreate | `android/app/src/main/java/com/winlator/XServerDisplayActivity.java:146-303` |
 | 快捷方式覆盖解析 | `XServerDisplayActivity.java:221-243` |
 | 启动命令组装 | `XServerDisplayActivity.java:1047-1091` |
 | overrideEnvVars | `XServerDisplayActivity.java:623-625, 1113-1116` |
 | 会话销毁清理 | `XServerDisplayActivity.java:368-373` |
-| 跳板先例 | `app/src/main/java/com/winlator/ShortcutLauncherActivity.java` |
-| 容器激活 symlink | `app/src/main/java/com/winlator/container/ContainerManager.java:67-72` |
-| Shortcut extras | `app/src/main/java/com/winlator/container/Shortcut.java:101-144` |
-| 覆盖项写入口径 | `app/src/main/java/com/winlator/contentdialog/ShortcutSettingsDialog.java:147-193` |
-| 路径映射 | `app/src/main/java/com/winlator/core/WineUtils.java:262-286` |
-| 内部存储路径（E 盘） | `app/src/main/java/com/winlator/core/AppUtils.java:63-67` |
-| Manifest | `app/src/main/AndroidManifest.xml:43-55` |
+| 跳板先例 | `android/app/src/main/java/com/winlator/ShortcutLauncherActivity.java` |
+| 容器激活 symlink | `android/app/src/main/java/com/winlator/container/ContainerManager.java:67-72` |
+| Shortcut extras | `android/app/src/main/java/com/winlator/container/Shortcut.java:101-144` |
+| 覆盖项写入口径 | `android/app/src/main/java/com/winlator/contentdialog/ShortcutSettingsDialog.java:147-193` |
+| 路径映射 | `android/app/src/main/java/com/winlator/core/WineUtils.java:262-286` |
+| 内部存储路径（E 盘） | `android/app/src/main/java/com/winlator/core/AppUtils.java:63-67` |
+| Manifest | `android/app/src/main/AndroidManifest.xml:43-55` |

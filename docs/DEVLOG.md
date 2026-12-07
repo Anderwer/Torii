@@ -1040,3 +1040,33 @@ APK 13.3MB → **17.0MB**（DLL 压缩后约 3.7MB）。这是一次性代价，
 `F:\galgame` 里 1224 个 DLL 全是吉里吉里插件（wuvorbis/krmovie/layerExDraw…），
 运行时类只有 `d3d9.dll`、`d3dcompiler_47.dll`、`libpng16.dll` 三个 —— 从游戏目录捞运行库这条路
 基本走不通，正解还是从系统的 `System32 / SysWOW64` 里拿。
+
+## 37. 2026-12-07：仓库根目录瘦身，构建相关全部收进 `android/`
+
+GitHub 仓库首页原来摊着 `app/`、`gradle/`、`gradlew*`、`build.gradle`、`settings.gradle`、
+`gradle.properties`、`build.ps1`、`.idea/`、`.ci/`、`tools/`，加上 `.github/`、`docs/`、`README.md`
+一屏放不下。现在构建相关全部放进 `android/`：
+
+| 新路径 | 内容 |
+|---|---|
+| `android/app` | Android 模块 |
+| `android/gradle`、`android/gradlew*` | Gradle wrapper |
+| `android/build.gradle`、`android/settings.gradle`、`android/gradle.properties` | 构建脚本与属性 |
+| `android/build.ps1` | 一键构建（内部路径已相对 `android/`） |
+| `android/.ci` | CNB Dockerfile |
+| `android/tools` | `clean.ps1` / `release.ps1` |
+| `android/.idea` | Android Studio 工程配置 |
+
+仓库根只留 `.github/`（Actions 必须在根）、`.cnb.yml`（CNB 必须在根）、`docs/`、`android/`、
+`README.md`、`LICENSE`、`logo.png`、`.gitignore`。
+
+同步改动：`.cnb.yml` 的 Dockerfile 路径与全部 stage 加 `cd android`；三个 GitHub workflow 增加
+`defaults.run.working-directory: android`，产物与缓存路径加 `android/` 前缀；本地 `.toolchain`
+与签名文件一起搬进 `android/`。
+
+构建命令变成：
+
+```powershell
+cd android
+.\build.ps1 :app:assembleRelease -PtoriiCodeOnly
+```

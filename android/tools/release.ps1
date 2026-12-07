@@ -1,4 +1,4 @@
-﻿<#
+<#
 发布助手：把「发布说明 + APK」发成 GitHub Release，并发完回读校验。
 
 存在的理由（踩过）：`Invoke-RestMethod -Body <字符串>` 会按 ASCII 发送，中文全部变成 '?'。
@@ -6,8 +6,8 @@
 （4 条提交因此重写）。这里一律 `[Text.Encoding]::UTF8.GetBytes()` + 显式 `charset=utf-8`，
 提交信息同理，并且发布后 GET 回来检查有没有 '????'，有就直接报错。
 
-用法：
-  .\tools\release.ps1 -Tag v0.4.8 -NotesFile docs\release\v0.4.8.md -Apk Torii-0.4.8-release.apk
+用法（在仓库根目录执行）：
+  .\android\tools\release.ps1 -Tag v0.4.8 -NotesFile docs\release\v0.4.8.md -Apk Torii-0.4.8-release.apk
 
 令牌：优先 $env:GITHUB_TOKEN；没有就用 git credential manager 里存的 github.com 凭据。
 #>

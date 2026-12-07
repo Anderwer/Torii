@@ -11,7 +11,10 @@ env:
 jobs:
   build:
     runs-on: ubuntu-latest
-    
+    defaults:
+      run:
+        working-directory: android
+
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -76,5 +79,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: apk
-          path: "*.apk"
+          path: "android/*.apk"
           retention-days: 7

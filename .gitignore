@@ -1,31 +1,32 @@
 *.iml
 .gradle
-/local.properties
-/.idea/caches
-/.idea/libraries
-/.idea/modules.xml
-/.idea/workspace.xml
-/.idea/navEditor.xml
-/.idea/assetWizardSettings.xml
+**/.idea/caches
+**/.idea/libraries
+**/.idea/modules.xml
+**/.idea/workspace.xml
+**/.idea/navEditor.xml
+**/.idea/assetWizardSettings.xml
 .DS_Store
-/build
-/captures
+build/
+captures/
 .externalNativeBuild
-/.local-docs/
-/CODEBUDDY.md
+.local-docs/
+CODEBUDDY.md
 .cxx
 local.properties
-/build-apk.sh
-/app-release-*.apk
-/WinlatorCN-logcat.txt
-/grab-logcat.sh
+build-apk.sh
+app-release-*.apk
+WinlatorCN-logcat.txt
+grab-logcat.sh
 
 *.hprof
 *.log
+.kotlin/
+build_tc.log
 
 keystore.properties
 *.jks
 *.apk
 *.aab
-# 项目自带的 JDK / SDK / Gradle 缓存（3.6GB，绝不入库）
+# 项目自带的 JDK / SDK / Gradle 缓存（11GB，绝不入库）
 .toolchain/
