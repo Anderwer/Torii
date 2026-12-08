@@ -1248,17 +1248,25 @@ err:module:loader_init "Nekura_CHS.dll" failed to initialize, aborting
 把 `根クラ_CHS.exe` 的 `SizeOfStackReserve` 从 `0x100000` 改成 `0x1000000`（16MB）、
 `SizeOfStackCommit` 改成 `0x40000`，再把整个游戏目录 8 个 exe 一起改（0.5.3 的做法）。
 
-**实测无效**。把设备上的文件读回来确认头部确实是 `0x1000000`，但运行时崩溃的栈顶地址
-和改之前完全一样，还是 `0x00B31FFC`：
+**改了没用，但原因不是「没生效」。** 栈底地址（`info[1]`）随补丁变化，说明 16MB 确实
+拿到了：
 
-```
-SizeOfStackReserve = 0x1000000     ← 文件里是 16MB
-info[1] = 0x0000000000B31FFC       ← 运行时仍是 1MB 栈
-```
+| 运行 | 是否打过补丁 | 栈底 |
+|---|---|---|
+| 第一次 | 否（1MB） | `0x00121FFC` |
+| 第二次 | 是 | `0x00B31FFC` |
+| 第三次 | 是 | `0x00B31FFC` |
 
-结论：**Wine 的 experimental wow64 不读 32 位 PE 头的 `SizeOfStackReserve`**。
-wow64 进程按 64 位加载器创建，32 位栈固定 1MB，跟 exe 头怎么写无关。
-这条路对任何 32 位游戏都没有意义，代码已删除（0.5.4）。
+Wine 源码也印证：`ntdll: Clear the first ~1MB of stack in signal_start_thread` 的提交
+说明写着「enforce a **minimum** reserved size of 1MB」，1MB 是下限不是上限。
+
+真实原因是 `Nekura_CHS.dll` 在 `DllMain` 里**无限递归**，16MB 也被撑爆。证据是崩溃线程
+从 `PROCESS_ATTACH` 到溢出只有 284 行 trace（98 × `RtlUnwindEx`、36 × `load_dll`、
+27 × `FindResourceExW`），几乎没有 API 调用 —— 说明每层递归只占几百字节、不碰系统调用，
+十几万层就把 16MB 吃完了。这是 Detours 最典型的失效形态：替身函数里的「原始函数指针」
+指向被 hook 后的入口，替身 → 原函数 → 又回到替身。
+
+所以扩栈代码删除（0.5.4）是对的，只是理由不是「Wine 不读这个字段」，而是「递归，给多少都不够」。
 
 ### 走过的弯路（不要重试）
 
@@ -1268,10 +1276,14 @@ wow64 进程按 64 位加载器创建，32 位栈固定 1MB，跟 exe 头怎么�
    known-DLL 名单里，搜索路径被忽略。
 3. 只 patch `user.reg` 的 `DllOverrides`：日志一直是 `get_load_order got hardcoded default`，
    读不到。要改得用 `WINEDLLOVERRIDES` 环境变量。
+4. 关掉 box64 的块合并和间接跳转直连（`BOX64_DYNAREC_BIGBLOCK=0` / `CALLRET=0` /
+   `STRONGMEM=3` / `WEAKBARRIER=0`），想让「改写的代码立即生效」：行为完全没变。
+   既然每层递归都不调 API，就不是代码缓存的问题。
 
 ### 当前状态
 
 - 日文原版 `根クラ.exe`：**可以正常游玩**（XInput 空桩修复后）。
-- 汉化版 `根クラ_CHS.exe`：Detours 与 wow64 不兼容，无解。除非有非 Detours 的补丁，
-  或者换 wine 版本。
+- 汉化版 `根クラ_CHS.exe`：`Nekura_CHS.dll` 的 `DllMain` 自递归，属于补丁自身问题，
+  框架层（栈 / DLL 覆盖顺序 / box64 dynarec）都调不动。只能换非 hook 型的补丁
+  （解包重写文本那种，NeXAS 有 `GIGA_NeXAS` + SExtractor 的工具链）。
 - 用户的游戏目录已经恢复成原始 exe（`根クラ.exe.orig` / `根クラ_CHS.exe.orig`）。
