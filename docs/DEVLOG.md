@@ -1223,38 +1223,55 @@ Torii 只做 Galgame，现有入口是游戏库、触摸板 V4、侧边快捷键
 1. `根暗なクラスメイトが俺の胃袋を掴んで放してくれない`：启动 → 自动更新对话框 → 点取消 → 进游戏。
 2. 日志里 `get_load_order_value got environment n,b` 之后应当出现 `Loaded ...: native`。
 3. 回归：随便开一个其它 32 位游戏，确认仍能启动。
-## 43. 2026-12-08：启动前自动给汉化补丁 exe 扩栈
+## 43. 2026-12-08：汉化补丁 DllMain 栈溢出——查清了，但改 PE 头无效
 
-### 问题
+### 病灶
 
-汉化补丁普遍是「原 exe + hook DLL」结构，hook DLL 在 `DllMain` 里用
-`SuspendThread` + `GetThreadContext/SetThreadContext` 装 inline hook。exe 的
-`SizeOfStackReserve` 还是 VS 默认的 1MB，`DllMain` 跑一半就
-`EXCEPTION_STACK_OVERFLOW`（`c00000fd`），loader 判定 DLL 初始化失败：
+`根暗なクラスメイトが俺の胃袋を掴んで放してくれない` 的汉化版 `根クラ_CHS.exe`
+（NeXAS 引擎 + Detours inline hook）在 Wine 里过不了 DLL 初始化：
 
 ```
+Loaded ...\Nekura_CHS.dll at 73B70000: native
+process_attach (L"Nekura_CHS.dll", 01B2FD24) - START
+dispatch_exception code=c00000fd (EXCEPTION_STACK_OVERFLOW)
+dispatch_exception info[1]=0000000000B31FFC  rsp=...  rbp=0000000000B32010
 err:module:loader_init "Nekura_CHS.dll" failed to initialize, aborting
-err:module:loader_init Initializing dlls for ...\根クラ_CHS.exe failed, status c00000fd
 ```
 
-表现就是双击完全没反应，连窗口都不出。
+栈区间 `[0x00A32000, 0x00B32000)` 正好 1MB。`Nekura_CHS.dll` 的 PE 节表里有
+`.detourc` / `.detourd` / `.fptable`，是 Microsoft Detours；它在 `DllMain` 里
+`SuspendThread` + `GetThreadContext/SetThreadContext` 给所有线程装 inline hook，
+在 wow64 下走不完就爆栈。
 
-### 做法
+### 试过、无效
 
-新增 `core/StackFixHelper`：只读 PE32 头的 `SizeOfStackReserve`，小于 16MB 就写 16MB、
-`SizeOfStackCommit` 写 256KB。不碰代码段，不改节表，幂等（已经够大直接返回 false）。
+把 `根クラ_CHS.exe` 的 `SizeOfStackReserve` 从 `0x100000` 改成 `0x1000000`（16MB）、
+`SizeOfStackCommit` 改成 `0x40000`，再把整个游戏目录 8 个 exe 一起改（0.5.3 的做法）。
 
-`setupWineSystemFiles()` 里通过 `resolveStartedExe()` 拿到这次要启动的 exe（`exec_path`
-或快捷方式路径，目录启动和 `.lnk` 不处理），调一次。失败静默——改不了不影响启动。
+**实测无效**。把设备上的文件读回来确认头部确实是 `0x1000000`，但运行时崩溃的栈顶地址
+和改之前完全一样，还是 `0x00B31FFC`：
 
-### 影响范围
+```
+SizeOfStackReserve = 0x1000000     ← 文件里是 16MB
+info[1] = 0x0000000000B31FFC       ← 运行时仍是 1MB 栈
+```
 
-- 只作用于「点封面启动的那一个 exe」，不动其它文件。
-- 栈从 1MB 抬到 16MB 对 32 位进程完全安全（用户态地址空间 2GB），游戏行为不变。
-- 不新增 APK 体积（纯 Java 逻辑）。
+结论：**Wine 的 experimental wow64 不读 32 位 PE 头的 `SizeOfStackReserve`**。
+wow64 进程按 64 位加载器创建，32 位栈固定 1MB，跟 exe 头怎么写无关。
+这条路对任何 32 位游戏都没有意义，代码已删除（0.5.4）。
 
-### 验证方式
+### 走过的弯路（不要重试）
 
-1. 汉化版 exe（`根クラ_CHS.exe` 这类）能过 DLL 初始化，不再 `aborting`。
-2. 日志出现 `ToriiStack: stack reserve raised: XXX.exe` 说明改过；第二次启动不应再出现。
-3. 原版 exe 仍能正常启动（回归）。
+1. 改 `根クラ.exe` 里 `XINPUT9_1_0.DLL` 字符串（偏移 `0x54F8AC`）让 `LoadLibrary` 直接失败：
+   游戏不检查返回值，`GetProcAddress` 拿到野指针后再调用，只是把崩溃点换个地方。
+2. 往容器 `syswow64` 和游戏目录各放一份同名 XInput 空桩：`XINPUT9_1_0` 在 wine 的
+   known-DLL 名单里，搜索路径被忽略。
+3. 只 patch `user.reg` 的 `DllOverrides`：日志一直是 `get_load_order got hardcoded default`，
+   读不到。要改得用 `WINEDLLOVERRIDES` 环境变量。
+
+### 当前状态
+
+- 日文原版 `根クラ.exe`：**可以正常游玩**（XInput 空桩修复后）。
+- 汉化版 `根クラ_CHS.exe`：Detours 与 wow64 不兼容，无解。除非有非 Detours 的补丁，
+  或者换 wine 版本。
+- 用户的游戏目录已经恢复成原始 exe（`根クラ.exe.orig` / `根クラ_CHS.exe.orig`）。

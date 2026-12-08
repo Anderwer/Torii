@@ -72,7 +72,6 @@ import com.winlator.core.WineRegistryEditor;
 import com.winlator.core.WineStartMenuCreator;
 import com.winlator.core.WineThemeManager;
 import com.winlator.core.WineUtils;
-import com.winlator.core.StackFixHelper;
 import com.winlator.math.Mathf;
 import com.winlator.renderer.GLRenderer;
 import com.winlator.services.ForegroundService;
@@ -753,29 +752,6 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     }
 
     /**
-     * 这次要启动的 exe（unix 路径）；目录启动、快捷方式指向 .lnk、或文件不存在都返回 null。
-     */
-    private File resolveStartedExe() {
-        try {
-            String dosPath = null;
-            if (shortcut != null && shortcut.path != null) {
-                if (shortcut.isLinkPath()) return null;
-                dosPath = shortcut.path;
-            }
-            else {
-                String execPath = getIntent().getStringExtra("exec_path");
-                if (execPath != null) dosPath = WineUtils.unixToDOSPath(execPath, container);
-            }
-            if (dosPath == null) return null;
-            File file = new File(WineUtils.dosToUnixPath(dosPath, container));
-            return file.isFile() ? file : null;
-        }
-        catch (Throwable t) {
-            return null;
-        }
-    }
-
-    /**
      * 把这次窗口的尺寸记成容器的屏幕尺寸。
      *
      * <p>Torii 建容器时固定写 1280×720，但很多 Galgame 自己开 1600×900 / 1960×1102 的窗口 ——
@@ -829,15 +805,6 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         // 真正的“转区”改由 LC_ALL=ja_JP.UTF-8 交给 wine 自己（效果等价，且不碰 ntdll 内部）。
         File gameDir = resolveGameDir();
         if (gameDir != null) localeEmulatorPatched = LocaleEmulatorCompat.patch(this, gameDir);
-
-        // 汉化补丁的 hook DLL 在 1MB 默认栈上会 EXCEPTION_STACK_OVERFLOW（c00000fd），
-        // loader 判定 DLL 初始化失败就直接拒绝启动 exe —— 表现是双击完全没反应，
-        // 日志里只有一行 loader_init "XXX.dll" failed to initialize, aborting。
-        // 只改 PE32 头里的 SizeOfStackReserve/Commit，不碰代码；已经是 16MB 就跳过。
-        File startedExe = resolveStartedExe();
-        if (startedExe != null && StackFixHelper.ensureLargeStack(startedExe)) {
-            android.util.Log.i("ToriiStack", "stack reserve raised: " + startedExe.getName());
-        }
 
         // 常用 Windows 运行库（VC++ 7.1 / 11.0 / 12.0 / 14.x、MFC42、MFC71、ATL）。
         // wine 只自带 2005/2010 两代，现在的 x86 小黄油大多是 VS2015+ 编的：缺 MSVCP140 /
