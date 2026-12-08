@@ -1171,3 +1171,90 @@ Torii 只做 Galgame，现有入口是游戏库、触摸板 V4、侧边快捷键
 
 截图统一为 `.jpg`（q92 渐进式，约 200–430KB）。之前有几张实际是 JPEG 却存成 `.png`，
 扩展名与实际格式不符，GitHub 与文档工具会解析失败。
+## 42. 2026-12-08：XInput9_1_0 空桩，修 NeXAS 引擎在 wow64 下点取消就退出
+
+### 病灶
+
+`根暗なクラスメイトが俺の胃袋を掴んで放してくれない`（NeXAS 引擎，32 位）在 Torii 里能跑到
+自动更新对话框，点「キャンセル」后容器直接结束。日志：
+
+```
+4093: LdrUnloadDll (L"XINPUT9_1_0.DLL") - START
+4099: LdrUnloadDll END
+4119: dispatch_exception code=c0000005 (EXCEPTION_ACCESS_VIOLATION) addr=7A6C2221
+      info[0]=0000000000000008   ← DEP：执行已释放页
+4146: Unhandled page fault on execute access to 7A6C2221
+```
+
+`7A6C2221` 落在 `XINPUT9_1_0.DLL` 的 `.text`（基址 `7A6C0000`）。主线程刚 `FreeLibrary`
+掉 XInput，工作线程还在调它的函数指针；wine 的 wow64 会真把模块从地址空间移除，于是跳到
+已释放页。PC 上系统 DLL 引用计数不会归零、不会真卸载，所以只在 wine 上暴露。
+
+### 做法
+
+1. 新增 `assets/runtimes/syswow64/XINPUT9_1_0.DLL`：3072 字节空桩，`DllMain` 里
+   `GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN | FROM_ADDRESS)` 把自己钉死，
+   `FreeLibrary` 也卸不掉；导出 7 个 XInput9_1_0 入口，统一返回
+   `ERROR_DEVICE_NOT_CONNECTED(1167)`，游戏看到的和 wine builtin 一致。
+2. **不能只靠 `RuntimeDllInstaller`**：它的 `isReady()` 只判断目标文件是否存在，而 wine
+   自带的 `syswow64/xinput9_1_0.dll`（49152 B）正好在那儿，于是判定「已就绪」，空桩从未被
+   复制进去——这就是日志里一直是 `Loaded ...: builtin` 的原因。改为在
+   `setupWineSystemFiles()` 里每次启动核对字节数，不等于 3072 就
+   `setWritable` → `delete` → 重写（`FileUtils.copy` 对只读文件会静默失败）。
+3. `WINEDLLOVERRIDES=xinput9_1_0=n,b` 走环境变量，绕开 `user.reg` 的 `DllOverrides`
+   读不到的问题（日志里 `get_load_order got hardcoded default`）。`n,b` = 原生优先、
+   加载失败回退 builtin。
+
+### 走过的弯路（不要重试）
+
+- 往容器和游戏目录各放一份同名空桩：`XINPUT9_1_0` 在 wine 的 known-DLL 名单里，
+  搜索路径被忽略，`native` 仍然读 `syswow64` 里的那一份。
+- 改 `根クラ.exe` 里 `XINPUT9_1_0.DLL` 字符串（偏移 `0x54F8AC`）让 `LoadLibrary` 直接失败：
+  游戏不检查返回值，`GetProcAddress` 拿到野指针后再调用，换了个地方崩。
+
+### 影响范围
+
+- 所有 32 位容器。不需要手柄的游戏无感；需要手柄的游戏会拿到「无手柄」
+  （Torii 已经移除手柄子系统，这条路径本来也不存在）。
+- APK +750 B（压缩后）。
+
+### 验证方式
+
+1. `根暗なクラスメイトが俺の胃袋を掴んで放してくれない`：启动 → 自动更新对话框 → 点取消 → 进游戏。
+2. 日志里 `get_load_order_value got environment n,b` 之后应当出现 `Loaded ...: native`。
+3. 回归：随便开一个其它 32 位游戏，确认仍能启动。
+## 43. 2026-12-08：启动前自动给汉化补丁 exe 扩栈
+
+### 问题
+
+汉化补丁普遍是「原 exe + hook DLL」结构，hook DLL 在 `DllMain` 里用
+`SuspendThread` + `GetThreadContext/SetThreadContext` 装 inline hook。exe 的
+`SizeOfStackReserve` 还是 VS 默认的 1MB，`DllMain` 跑一半就
+`EXCEPTION_STACK_OVERFLOW`（`c00000fd`），loader 判定 DLL 初始化失败：
+
+```
+err:module:loader_init "Nekura_CHS.dll" failed to initialize, aborting
+err:module:loader_init Initializing dlls for ...\根クラ_CHS.exe failed, status c00000fd
+```
+
+表现就是双击完全没反应，连窗口都不出。
+
+### 做法
+
+新增 `core/StackFixHelper`：只读 PE32 头的 `SizeOfStackReserve`，小于 16MB 就写 16MB、
+`SizeOfStackCommit` 写 256KB。不碰代码段，不改节表，幂等（已经够大直接返回 false）。
+
+`setupWineSystemFiles()` 里通过 `resolveStartedExe()` 拿到这次要启动的 exe（`exec_path`
+或快捷方式路径，目录启动和 `.lnk` 不处理），调一次。失败静默——改不了不影响启动。
+
+### 影响范围
+
+- 只作用于「点封面启动的那一个 exe」，不动其它文件。
+- 栈从 1MB 抬到 16MB 对 32 位进程完全安全（用户态地址空间 2GB），游戏行为不变。
+- 不新增 APK 体积（纯 Java 逻辑）。
+
+### 验证方式
+
+1. 汉化版 exe（`根クラ_CHS.exe` 这类）能过 DLL 初始化，不再 `aborting`。
+2. 日志出现 `ToriiStack: stack reserve raised: XXX.exe` 说明改过；第二次启动不应再出现。
+3. 原版 exe 仍能正常启动（回归）。

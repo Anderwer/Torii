@@ -72,6 +72,7 @@ import com.winlator.core.WineRegistryEditor;
 import com.winlator.core.WineStartMenuCreator;
 import com.winlator.core.WineThemeManager;
 import com.winlator.core.WineUtils;
+import com.winlator.core.StackFixHelper;
 import com.winlator.math.Mathf;
 import com.winlator.renderer.GLRenderer;
 import com.winlator.services.ForegroundService;
@@ -115,6 +116,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
      * 只有补丁内容真的变了才递增；与 APK 版本号解耦，避免每次升级都重解压一遍。
      */
     private static final String PATCH_VERSION = "1";
+    /** assets/runtimes/syswow64/XINPUT9_1_0.DLL 的字节数，用来判断容器里装的是空桩还是 wine builtin。 */
+    private static final long XINPUT_STUB_SIZE = 3072L;
 
     private XServerView xServerView;
     private TouchpadView touchpadView;
@@ -750,6 +753,29 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     }
 
     /**
+     * 这次要启动的 exe（unix 路径）；目录启动、快捷方式指向 .lnk、或文件不存在都返回 null。
+     */
+    private File resolveStartedExe() {
+        try {
+            String dosPath = null;
+            if (shortcut != null && shortcut.path != null) {
+                if (shortcut.isLinkPath()) return null;
+                dosPath = shortcut.path;
+            }
+            else {
+                String execPath = getIntent().getStringExtra("exec_path");
+                if (execPath != null) dosPath = WineUtils.unixToDOSPath(execPath, container);
+            }
+            if (dosPath == null) return null;
+            File file = new File(WineUtils.dosToUnixPath(dosPath, container));
+            return file.isFile() ? file : null;
+        }
+        catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /**
      * 把这次窗口的尺寸记成容器的屏幕尺寸。
      *
      * <p>Torii 建容器时固定写 1280×720，但很多 Galgame 自己开 1600×900 / 1960×1102 的窗口 ——
@@ -804,6 +830,15 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         File gameDir = resolveGameDir();
         if (gameDir != null) localeEmulatorPatched = LocaleEmulatorCompat.patch(this, gameDir);
 
+        // 汉化补丁的 hook DLL 在 1MB 默认栈上会 EXCEPTION_STACK_OVERFLOW（c00000fd），
+        // loader 判定 DLL 初始化失败就直接拒绝启动 exe —— 表现是双击完全没反应，
+        // 日志里只有一行 loader_init "XXX.dll" failed to initialize, aborting。
+        // 只改 PE32 头里的 SizeOfStackReserve/Commit，不碰代码；已经是 16MB 就跳过。
+        File startedExe = resolveStartedExe();
+        if (startedExe != null && StackFixHelper.ensureLargeStack(startedExe)) {
+            android.util.Log.i("ToriiStack", "stack reserve raised: " + startedExe.getName());
+        }
+
         // 常用 Windows 运行库（VC++ 7.1 / 11.0 / 12.0 / 14.x、MFC42、MFC71、ATL）。
         // wine 只自带 2005/2010 两代，现在的 x86 小黄油大多是 VS2015+ 编的：缺 MSVCP140 /
         // VCRUNTIME140 时插件 DLL 进不去 DllMain，表现是「窗口建出来、画面永远是黑的」。
@@ -811,6 +846,20 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         File winDir = new File(rootFS.getRootDir(), RootFS.WINEPREFIX + "/drive_c/windows");
         if (!RuntimeDllInstaller.isReady(this, winDir)) {
             if (RuntimeDllInstaller.install(this, winDir)) containerDataChanged = true;
+        }
+
+        // XInput9_1_0 的 wine builtin 在 wow64 下有个坑：游戏 FreeLibrary 之后仍会调用它的函数指针，
+        // 模块此时已经真被卸载 → 执行已释放页 → c0000005（info[0]=8，DEP 违例），进程直接没了。
+        // 空桩把自己 PIN 住，FreeLibrary 也卸不掉，指针永远有效；导出统一返回
+        // ERROR_DEVICE_NOT_CONNECTED，游戏看到的和 wine builtin 一模一样。
+        // 每次启动都核对：wineboot 更新 prefix 时会把 syswow64 里的 builtin 复原，只装一次会被抹掉。
+        File xinputStub = new File(winDir, "syswow64/XINPUT9_1_0.DLL");
+        if (!xinputStub.isFile() || xinputStub.length() != XINPUT_STUB_SIZE) {
+            // FileOutputStream 打不开只读文件，FileUtils.copy 又是静默 catch，所以先清掉再写。
+            xinputStub.setWritable(true);
+            xinputStub.delete();
+            FileUtils.copy(this, "runtimes/syswow64/XINPUT9_1_0.DLL", xinputStub);
+            containerDataChanged = true;
         }
 
         boolean wineprefixWasUpdated = WineUtils.isWineprefixWasUpdated(container);
@@ -909,6 +958,12 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 String tz = launchArgs.getOverride("tz", "");
                 if (!tz.isEmpty()) envVars.put("TZ", tz);
             }
+            // XInput9_1_0 空桩（见 setupWineSystemFiles 的说明）。注册表 DllOverrides 在部分 prefix
+            // 里读不到（日志里一直是 "got hardcoded default" → builtin），这里再用 WINEDLLOVERRIDES
+            // 兜一层：环境变量优先级最高。n,b = 原生优先、加载失败再回退 builtin，不会把游戏卡死。
+            String xinputOverride = envVars.get("WINEDLLOVERRIDES");
+            envVars.put("WINEDLLOVERRIDES", xinputOverride.isEmpty() ? "xinput9_1_0=n,b" : xinputOverride+";xinput9_1_0=n,b");
+
             if (!envVars.has("WINEESYNC")) envVars.put("WINEESYNC", "1");
 
             // 把汉化补丁的 LocaleEmulator 换成空桩后，转区这件事交给 wine：
