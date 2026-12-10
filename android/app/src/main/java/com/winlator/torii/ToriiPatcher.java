@@ -72,17 +72,98 @@ public final class ToriiPatcher {
 
         int done = 0;
         long wrote = 0;
+        List<String> written = new ArrayList<>();
         for (File file : files) {
-            if (progress != null && !progress.onProgress(relative(root, file), done, files.size(), wrote, bytes[0])) {
+            String rel = relative(root, file);
+            if (progress != null && !progress.onProgress(rel, done, files.size(), wrote, bytes[0])) {
                 return Result.cancelled(done);
             }
-            File target = new File(gameDir, relative(root, file));
-            if (!copyFile(file, target)) return Result.fail("copy_failed:" + relative(root, file));
+            File target = new File(gameDir, rel);
+            if (!copyFile(file, target)) return Result.fail("copy_failed:" + rel);
+            written.add(rel);
             done++;
             wrote += file.length();
         }
         Log.i(TAG, "patched " + done + " file(s) from " + root);
+        writeReport(gameDir, written);
+        flattenWrappers(gameDir);
         return Result.ok(done, 0);
+    }
+
+    /** 把这次写入的路径记到 /sdcard/torii_patch_last.txt，出问题时能直接看落点对不对。 */
+    private static void writeReport(File gameDir, List<String> rels) {
+        try {
+            File report = new File(android.os.Environment.getExternalStorageDirectory(), "torii_patch_last.txt");
+            StringBuilder sb = new StringBuilder();
+            sb.append("target: ").append(gameDir).append('\n');
+            sb.append("files: ").append(rels.size()).append('\n');
+            int limit = Math.min(rels.size(), 400);
+            for (int i = 0; i < limit; i++) sb.append(rels.get(i)).append('\n');
+            if (rels.size() > limit) sb.append("... (").append(rels.size() - limit).append(" more)\n");
+            try (java.io.FileOutputStream out = new java.io.FileOutputStream(report)) {
+                out.write(sb.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            }
+        }
+        catch (Exception e) {
+            Log.w(TAG, "report failed: " + e);
+        }
+    }
+
+    /**
+     * 补救「补丁外面还套了一层」的情况。
+     *
+     * <p>用户选到补丁的上层目录时，文件会落进 {@code <游戏>/<壳名>/system/...}，
+     * 引擎按相对路径找不到，等于白打 —— 表现就是「补丁打完了还是日文」。
+     *
+     * <p>判定一个子目录是壳：它下面有 {@code system} / {@code scenario} / {@code font}
+     * 其中之一，且自己不含任何 exe（真游戏目录一定有 exe，壳不会有）。命中就把它的内容
+     * 整体提到游戏根，然后删掉空壳。
+     */
+    private static void flattenWrappers(File gameDir) {
+        File[] children = gameDir.listFiles();
+        if (children == null) return;
+        for (File child : children) {
+            if (!child.isDirectory() || !looksLikePatchRoot(child)) continue;
+            if (!mergeInto(child, gameDir)) continue;
+            deleteTree(child);
+            Log.i(TAG, "patch wrapper flattened: " + child.getName());
+        }
+    }
+
+    private static boolean looksLikePatchRoot(File dir) {
+        boolean hasKnownDir = false;
+        File[] children = dir.listFiles();
+        if (children == null) return false;
+        for (File child : children) {
+            String name = child.getName().toLowerCase(java.util.Locale.ROOT);
+            if (child.isDirectory()) {
+                if (name.equals("system") || name.equals("scenario") || name.equals("font")) hasKnownDir = true;
+            }
+            else if (name.endsWith(".exe")) return false;
+        }
+        return hasKnownDir;
+    }
+
+    /** 把 {@code src} 下的内容递归并进 {@code dst}，同名以 src 为准。 */
+    private static boolean mergeInto(File src, File dst) {
+        File[] children = src.listFiles();
+        if (children == null) return false;
+        for (File child : children) {
+            File target = new File(dst, child.getName());
+            if (child.isDirectory()) {
+                if (!target.isDirectory() && !target.mkdirs()) return false;
+                if (!mergeInto(child, target)) return false;
+            }
+            else if (!copyFile(child, target)) return false;
+        }
+        return true;
+    }
+
+    private static void deleteTree(File file) {
+        File[] children = file.listFiles();
+        if (children != null) for (File child : children) deleteTree(child);
+        //noinspection ResultOfMethodCallIgnored
+        file.delete();
     }
 
     /** SAF 目录树 → 游戏目录。 */
@@ -116,6 +197,8 @@ public final class ToriiPatcher {
             wrote += files.get(i).length();
         }
         Log.i(TAG, "patched " + done + " file(s) via SAF");
+        writeReport(gameDir, rels);
+        flattenWrappers(gameDir);
         return Result.ok(done, 0);
     }
 
@@ -143,16 +226,20 @@ public final class ToriiPatcher {
 
             int done = 0;
             long wrote = 0;
+            List<String> written = new ArrayList<>();
             for (ZipEntry entry : entries) {
                 String rel = stripPrefix(entry.getName(), prefix);
                 if (progress != null && !progress.onProgress(rel, done, entries.size(), wrote, bytes[0])) {
                     return Result.cancelled(done);
                 }
                 if (!extractEntry(zip, entry, new File(gameDir, rel))) return Result.fail("copy_failed:" + rel);
+                written.add(rel);
                 done++;
                 wrote += Math.max(0, entry.getSize());
             }
             Log.i(TAG, "patched " + done + " file(s) from " + zipFile.getName());
+            writeReport(gameDir, written);
+            flattenWrappers(gameDir);
             return Result.ok(done, 0);
         }
         catch (IOException e) {

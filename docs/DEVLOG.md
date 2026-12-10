@@ -1457,3 +1457,28 @@ INPUT/： MOVIE/  README.TXT  WITCHPAR.EXE  WITCHPAR.PFS
 ### 版本
 
 0.5.9（versionCode 89）。
+## 49. 2026-12-11：补丁打完还是日文 —— 壳检测 + 写入报告
+
+### 现象
+
+0.5.9 打完补丁提示「写入 N 个文件」，进游戏仍是日文。
+
+### 两个候选原因
+
+1. **补丁外面多套了一层**。用户选到补丁的上层目录时，文件落到
+   {@code <游戏>/<壳名>/system/...}，引擎按相对路径找不到 —— 提示成功但等于白打。
+2. **引擎只读 pfs 不读松散文件**。为了排除这条，读了一下 pfs 的索引：前 2MB 里只有
+   `image\` 条目，没有 `scenario\` / `system\` / `.iet` / `.asb`，但分卷 `.000`~`.003`
+   各有自己的索引，所以不能据此下结论。
+
+### 做法
+
+- `ToriiPatcher.flattenWrappers(gameDir)`：写完扫游戏根目录，子目录里含
+  `system` / `scenario` / `font` 且自己不含任何 exe（真游戏目录一定有 exe）的，判定为壳，
+  `mergeInto` 提上一层后删掉。
+- `writeReport(gameDir, rels)`：把目标路径和全部写入的相对路径写到
+  `/sdcard/torii_patch_last.txt`（最多 400 行）。下次再出问题直接看落点，不用猜。
+
+### 版本
+
+0.5.10（versionCode 90）。
