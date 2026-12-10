@@ -38,8 +38,6 @@ public class ToriiHomeFragment extends Fragment {
     private static final int REQ_IMPORT_DIR = 0x6A01;
     private static final int REQ_EXPORT_DIR = 0x6A02;
     private static final int REQ_COVER = 0x6A03;
-    private static final int REQ_PATCH_TREE = 0x6A04;
-    private static final int REQ_PATCH_ZIP = 0x6A05;
 
     private ComposeView composeView;
     private ContainerManager manager;
@@ -54,8 +52,6 @@ public class ToriiHomeFragment extends Fragment {
     /** 导入过程中待确认的目标。 */
     private ToriiImporter.Scan pendingScan;
     private final List<Container> pendingContainers = new ArrayList<>();
-    /** 正在等补丁来源的那个游戏。 */
-    private ToriiGame pendingPatchGame;
 
     @Nullable
     @Override
@@ -104,7 +100,6 @@ public class ToriiHomeFragment extends Fragment {
         @Override public void removeGame(ToriiGame game) { confirmRemove(game); }
         @Override public void reloadLibrary() { reload(); }
         @Override public void pickCover(ToriiGame game) { ToriiHomeFragment.this.pickCover(game); }
-        @Override public void applyPatch(ToriiGame game) { ToriiHomeFragment.this.pickPatch(game); }
     };
 
     @Override
@@ -249,142 +244,6 @@ public class ToriiHomeFragment extends Fragment {
         if (requestCode == REQ_IMPORT_DIR) startImportScan(uri);
         else if (requestCode == REQ_EXPORT_DIR && pendingExportGame != null) startExport(pendingExportGame, uri);
         else if (requestCode == REQ_COVER && pendingCoverGame != null) applyCover(pendingCoverGame, uri);
-        else if (requestCode == REQ_PATCH_TREE && pendingPatchGame != null) startPatchFromTree(pendingPatchGame, uri);
-        else if (requestCode == REQ_PATCH_ZIP && pendingPatchGame != null) startPatchFromZip(pendingPatchGame, uri);
-    }
-
-    // ------------------------------------------------------------------ 打补丁
-
-    /** 选补丁：可以是文件夹（保留目录结构直接覆盖），也可以是一个 zip。 */
-    private void pickPatch(ToriiGame game) {
-        if (taskRunning) {
-            AppUtils.showToast(requireContext(), getString(R.string.torii_busy));
-            return;
-        }
-        pendingPatchGame = game;
-        new AlertDialog.Builder(requireContext())
-            .setTitle(getString(R.string.torii_patch))
-            .setMessage(getString(R.string.torii_patch_hint))
-            .setPositiveButton("文件夹", (d, w) -> pickPatchTree(game))
-            .setNegativeButton("zip 文件", (d, w) -> pickPatchZip(game))
-            .setNeutralButton(R.string.torii_cancel, null)
-            .show();
-    }
-
-    private void pickPatchTree(ToriiGame game) {
-        pendingPatchGame = game;
-        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
-        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-        try {
-            startActivityForResult(intent, REQ_PATCH_TREE);
-        }
-        catch (Throwable t) {
-            AppUtils.showToast(requireContext(), getString(R.string.torii_no_file_picker));
-        }
-    }
-
-    private void pickPatchZip(ToriiGame game) {
-        pendingPatchGame = game;
-        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-        intent.addCategory(Intent.CATEGORY_OPENABLE);
-        intent.setType("*/*");
-        try {
-            startActivityForResult(Intent.createChooser(intent, getString(R.string.torii_patch)), REQ_PATCH_ZIP);
-        }
-        catch (Throwable t) {
-            AppUtils.showToast(requireContext(), getString(R.string.torii_no_file_picker));
-        }
-    }
-
-    private void startPatchFromTree(ToriiGame game, Uri treeUri) {
-        final File target = game.dir();
-        if (target == null) {
-            AppUtils.showToast(requireContext(), getString(R.string.torii_patch_failed, "no target"));
-            return;
-        }
-        final Context appContext = requireContext().getApplicationContext();
-        runPatch(game, target, (progress) -> {
-            // 能还原成真实路径就直接复制（快，不走 SAF 桥），否则按 DocumentFile 走
-            String path = com.winlator.core.FileUtils.getFilePathFromUri(treeUri);
-            File real = path != null && !path.isEmpty() ? new File(path) : null;
-            if (real != null && real.isDirectory()) return ToriiPatcher.applyDirectory(real, target, progress);
-            return ToriiPatcher.applyTree(appContext, treeUri, target, progress);
-        });
-    }
-
-    private void startPatchFromZip(ToriiGame game, Uri zipUri) {
-        final File target = game.dir();
-        if (target == null) {
-            AppUtils.showToast(requireContext(), getString(R.string.torii_patch_failed, "no target"));
-            return;
-        }
-        final Context appContext = requireContext().getApplicationContext();
-        runPatch(game, target, (progress) -> {
-            File tmp = new File(appContext.getCacheDir(), "torii_patch.zip");
-            if (!copyUriToFile(appContext, zipUri, tmp)) return ToriiPatcher.Result.fail("read_failed");
-            try {
-                return ToriiPatcher.applyZip(tmp, target, progress);
-            }
-            finally {
-                //noinspection ResultOfMethodCallIgnored
-                tmp.delete();
-            }
-        });
-    }
-
-    private interface PatchTask {
-        ToriiPatcher.Result run(ToriiPatcher.Progress progress);
-    }
-
-    private void runPatch(ToriiGame game, File target, PatchTask task) {
-        taskCancelled = false;
-        taskRunning = true;
-        showProgress(getString(R.string.torii_patch_applying, game.title));
-        Context appContext = requireContext().getApplicationContext();
-
-        executor.execute(() -> {
-            ToriiPatcher.Result result = task.run((rel, done, total, bytesDone, bytesTotal) -> {
-                if (taskCancelled) return false;
-                Activity activity = getActivity();
-                if (activity != null) {
-                    activity.runOnUiThread(() -> updateProgress(rel, done, total, bytesDone, bytesTotal, game.title));
-                }
-                return true;
-            });
-
-            Activity activity = getActivity();
-            if (activity == null) return;
-            taskRunning = false;
-            activity.runOnUiThread(() -> {
-                hideProgress();
-                if (result.cancelled) {
-                    AppUtils.showToast(requireContext(), getString(R.string.torii_cancel));
-                }
-                else if (result.error == null) {
-                    AppUtils.showToast(requireContext(), getString(R.string.torii_patch_done, result.copied));
-                }
-                else if ("empty".equals(result.error)) {
-                    AppUtils.showToast(requireContext(), getString(R.string.torii_patch_empty));
-                }
-                else {
-                    AppUtils.showToast(requireContext(), getString(R.string.torii_patch_failed, result.error));
-                }
-            });
-        });
-    }
-
-    private static boolean copyUriToFile(Context context, Uri uri, File dst) {
-        try (java.io.InputStream in = context.getContentResolver().openInputStream(uri);
-             java.io.FileOutputStream out = new java.io.FileOutputStream(dst)) {
-            if (in == null) return false;
-            byte[] buffer = new byte[8192];
-            int len;
-            while ((len = in.read(buffer)) > 0) out.write(buffer, 0, len);
-            return true;
-        }
-        catch (Exception e) {
-            return false;
-        }
     }
 
     // ------------------------------------------------------------------ 自定义封面
