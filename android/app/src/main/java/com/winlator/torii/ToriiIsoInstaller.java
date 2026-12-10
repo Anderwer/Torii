@@ -146,6 +146,8 @@ public final class ToriiIsoInstaller {
             }
         }
 
+        repairSplitArchives(dstRoot);
+
         File icon = ToriiImporter.resolveIcon(dstRoot, title);
         if (!ToriiLibrary.register(container, title, first.relativePath, icon)) {
             FileUtils.delete(dstRoot);
@@ -153,6 +155,51 @@ public final class ToriiIsoInstaller {
         }
         Log.i(TAG, "installed " + title + " exe=" + first.relativePath);
         return Result.ok(first.relativePath);
+    }
+
+    /** 分卷包常见的扩展名。 */
+    private static final String[] SPLIT_ARCHIVE_EXTS = {"pfs", "pac", "pak", "arc", "dat", "bin", "mpk", "ypf"};
+    private static final java.util.regex.Pattern SPLIT_PART =
+        java.util.regex.Pattern.compile("^(.+)\\.(\\d{3})$");
+
+    /**
+     * 修复被 8.3 文件名毁掉的分卷包。
+     *
+     * <p>只带 ISO9660 主记录（没有 Joliet / Rock Ridge）的盘，文件名会被压成 8.3，
+     * {@code WitchParade.pfs.000} 只能存成 {@code WITCHPAR.000}。引擎按
+     * 「主包名 + .000」去找分卷，找不到就报 {@code main.iet} 缺失 —— 看起来像文件丢了，
+     * 其实是分卷没认出来。
+     *
+     * <p>规则：{@code NAME.000} 这种三位数字结尾、且同目录存在 {@code NAME.<归档扩展名>} 的，
+     * 改回 {@code NAME.<扩展名>.000}。只改名不动内容，匹配全部忽略大小写。
+     */
+    private static void repairSplitArchives(File dir) {
+        File[] files = dir.listFiles();
+        if (files == null) return;
+
+        java.util.Map<String, File> archives = new java.util.HashMap<>();
+        for (File file : files) {
+            if (!file.isFile()) continue;
+            String lower = file.getName().toLowerCase(java.util.Locale.ROOT);
+            for (String ext : SPLIT_ARCHIVE_EXTS) {
+                if (lower.endsWith("." + ext)) {
+                    archives.put(lower.substring(0, lower.length() - ext.length() - 1), file);
+                    break;
+                }
+            }
+        }
+        if (archives.isEmpty()) return;
+
+        for (File file : files) {
+            if (!file.isFile()) continue;
+            java.util.regex.Matcher m = SPLIT_PART.matcher(file.getName());
+            if (!m.matches()) continue;
+            File base = archives.get(m.group(1).toLowerCase(java.util.Locale.ROOT));
+            if (base == null) continue;
+            File target = new File(dir, base.getName() + "." + m.group(2));
+            if (target.exists()) continue;
+            if (file.renameTo(target)) Log.i(TAG, "split volume renamed: " + file.getName() + " -> " + target.getName());
+        }
     }
 
     /** 把 {@code src} 下的内容递归并进 {@code dst}，同名文件以 src 为准。 */

@@ -1379,3 +1379,52 @@ ISO 必须能还原成真实路径（解包要随机访问，SAF 流式 Uri 做�
 - 新增文件：`torii/ToriiIso.java`、`torii/ToriiIsoInstaller.java`
 - `ToriiImporter.resolveIcon` 从 `private` 改成包内可见，供 ISO 安装复用
 - 版本 0.5.7（versionCode 87）
+## 47. 2026-12-10：ISO 导入后 `main.iet` 缺失 —— 8.3 文件名把分卷压坏了
+
+### 现场
+
+`夏の魔女のパレード` 用 0.5.7 导入 `WITCHPARADE.ISO` 后，Artemis 弹错：
+
+```
+C:\Galgame\WITCHPARADE\WITCHPAR.pfs <OK>
+C:\Galgame\WITCHPARADE
+main.iet
+```
+
+### 直接读镜像确认
+
+从设备上 `dd` 出卷描述符和根目录、INPUT 目录：
+
+```
+根目录： AUTORUN.INF  ICON.ICO  INPUT  SETUP.EXE  ________.TXT
+INPUT/： MOVIE/  README.TXT  WITCHPAR.EXE  WITCHPAR.PFS
+         WITCHPAR.000  WITCHPAR.001  WITCHPAR.002  WITCHPAR.003
+```
+
+卷描述符只有 type 1（PVD）+ 终止符：**没有 Joliet（没有 type 2 SVD），也没有 UDF
+（扇区 16 之后没有 BEA01/NSR02），目录记录的系统用区是空的 —— 没有 Rock Ridge**。
+
+所以文件名就是 8.3 大写。分卷 `WitchParade.pfs.000` 在 ISO9660 里只能存成 `WITCHPAR.000`；
+引擎按「主包名 + `.000`」找分卷，找不到 → `main.iet`（在后面某个分卷里）报缺失。
+
+主包本身找得到，所以日志里那行带 `<OK>`。
+
+### 做法
+
+`ToriiIsoInstaller.repairSplitArchives()`：解包 + 平铺之后，把
+`NAME.000`（三位数字结尾）改回 `NAME.<扩展名>.000`，前提是同目录存在
+`NAME.pfs` / `.pac` / `.pak` / `.arc` / `.dat` / `.bin` / `.mpk` / `.ypf`。
+只 rename，不复制，全部忽略大小写。
+
+通用规则，不是给这个游戏写死：凡是用安装器给分卷改名的盘都会撞上。
+
+### 补充：这张盘本来就没有 system/ scenario/ font/
+
+根目录只有 5 个条目，`INPUT/` 里也只有 exe + pfs + movie。用户之前那个文件夹里的
+`system/` `scenario/` `font/` 日期是 2024-07，来自后来的补丁包，不是 2016 的盘内容。
+所以：ISO 装完是「2016 原版」，要中文还得把 2024 的补丁覆盖进游戏根目录
+（`system/` 和 `scenario/` 会和 exe 同级，正好对上平铺后的布局）。
+
+### 版本
+
+0.5.8（versionCode 88）。已经导入过的游戏目录是坏的，要删掉重新导入。
