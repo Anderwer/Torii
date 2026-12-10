@@ -1482,3 +1482,52 @@ INPUT/： MOVIE/  README.TXT  WITCHPAR.EXE  WITCHPAR.PFS
 ### 版本
 
 0.5.10（versionCode 90）。
+## 50. 2026-12-11：补丁生效但正文仍日文 —— 代码页 936 把 CP932 路径解坏了
+
+### 怎么定位的
+
+加了 `/sdcard/torii_file_trace` 开关（`WINEDEBUG=+file`），让引擎自己说话：
+
+```
+00dc:trace:file:CreateFileW L"scenario\\01\5adf\6360\\MP_op_b.txt" ...
+00dc:warn:file:NtCreateFile ... not found (c000003a)
+00dc:warn:file:CreateFileW Unable to create file L"scenario\\01\5adf\6360\\MP_op_b.txt"
+```
+
+`\5adf` / `\6360` 是 wchar 码位，对应 `嫟捠`。磁盘上是 `01共通`。
+
+验证：
+
+```
+'共'.encode('cp932') = 8B A4  →  按 GBK 解码 = U+5ADF 嫟
+'通'.encode('cp932') = 92 CA  →  按 GBK 解码 = U+6360 捠
+```
+
+对得上。**游戏把 CP932 字节按 GBK 解码了。**
+
+### 为什么
+
+游戏的资源目录是 CP932 命名的，窄字符路径转宽字符走 `GetACP()`。容器跟随手机语言时
+`LC_ALL=zh_CN.UTF-8` → `GetACP()` 返回 936(GBK) → 路径全部算错。
+
+后果分两半，这也是最难判断的地方：
+
+- `scenario/01共通/...` 含日文目录名 → 找不到 → 回退读 `.pfs` 里的日文剧本
+- `system/`、`font/` 是纯 ASCII 名字 → 不受影响 → 补丁的标题水印和字体都正常
+
+所以症状是「补丁明显生效了，正文还是日文」。之前查了两轮目录布局、分卷命名、pfs 索引，
+全是对的，问题根本不在文件。
+
+### 做法
+
+`setupXEnvironment` 里给所有游戏默认上 `LC_ALL=ja_JP.UTF-8` / `LANG=ja_JP.UTF-8`，
+`launchArgs` 里显式指定过 `lcAll` 的仍然优先。`GetACP()` 回到 932，路径就对上了。
+
+### 附带收获
+
+`/sdcard/torii_file_trace` 这个开关值得长期留着：遇到「文件明明在、程序说找不到」，
+开它跑一次就能看到程序实际在要哪个路径，比猜目录结构快得多。
+
+### 版本
+
+0.5.12（versionCode 92）。不需要重新导入或重新打补丁。

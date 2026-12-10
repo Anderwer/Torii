@@ -153,6 +153,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     private GalgameSideBar galgameSideBar;
     /** 诊断开关：/sdcard/torii_wine_debug 存在时把 wine 日志写到 Download/torii-wine.log 并打开 WINEDEBUG */
     private boolean debugWine;
+    /** 文件名追踪开关：/sdcard/torii_file_trace 存在时 WINEDEBUG=+file，用来确认引擎到底开了哪个文件 */
+    private boolean fileTrace;
     /** 本次会话是否把汉化补丁的 LocaleEmulator 换成了空桩（换过就要把语言切成日文） */
     private boolean localeEmulatorPatched;
     /** 这次会话是否已经把「游戏窗口尺寸」学进容器配置（只学一次） */
@@ -215,7 +217,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         File debugFlag = new File(android.os.Environment.getExternalStorageDirectory(), "torii_wine_debug");
         File legacyDebugFlag = new File(android.os.Environment.getExternalStorageDirectory(), "galbox_wine_debug");
         debugWine = debugFlag.exists() || legacyDebugFlag.exists();
-        boolean enableLogs = debugWine || preferences.getBoolean("enable_wine_debug", false) || preferences.getInt("box64_logs", 0) >= 1;
+        fileTrace = new File(android.os.Environment.getExternalStorageDirectory(), "torii_file_trace").exists();
+        boolean enableLogs = debugWine || fileTrace || preferences.getBoolean("enable_wine_debug", false) || preferences.getInt("box64_logs", 0) >= 1;
         ProcessHelper.logToFile = enableLogs;
         if (enableLogs) ProcessHelper.addDebugCallback(debugDialog = new DebugDialog(this));
         Menu menu = navigationView.getMenu();
@@ -899,7 +902,12 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
         boolean enableWineDebug = preferences.getBoolean("enable_wine_debug", false);
         String wineDebugChannels = preferences.getString("wine_debug_channels", SettingsPrefs.DEFAULT_WINE_DEBUG_CHANNELS);
-        if (debugWine) {
+        if (fileTrace) {
+            // 只开文件名通道：确认引擎到底打开了哪个文件（补丁文件到底有没有被读）。
+            // 单独一个开关，避免和 +module 之类混在一起把日志撑爆。
+            envVars.put("WINEDEBUG", "+file");
+        }
+        else if (debugWine) {
             // 诊断模式：把模块加载/错误通道全开，配合 torii-wine.log 排「黑屏不出画面」这类问题
             envVars.put("WINEDEBUG", "+err,+warn,+fixme,+module,+loaddll,+seh");
         }
@@ -917,13 +925,27 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             guestProgramLauncherComponent.setGuestExecutable(guestExecutable);
 
             envVars.putAll(container.getEnvVars());
+            String lcOverride = "";
             if (launchArgs != null) {
                 envVars.putAll(launchArgs.getExtra("envVars"));
                 // 语言环境/时区单独覆盖，不影响其它环境变量
-                String lcAll = launchArgs.getOverride("lcAll", "");
-                if (!lcAll.isEmpty()) envVars.put("LC_ALL", lcAll);
+                lcOverride = launchArgs.getOverride("lcAll", "");
+                if (!lcOverride.isEmpty()) envVars.put("LC_ALL", lcOverride);
                 String tz = launchArgs.getOverride("tz", "");
                 if (!tz.isEmpty()) envVars.put("TZ", tz);
+            }
+
+            // 日系 Galgame 默认按日文区域跑。
+            //
+            // 这些游戏的资源目录是 CP932 命名的（scenario/01共通 之类），运行时要把窄字符路径
+            // 转成宽字符，用的是 GetACP()。容器跟随手机语言时 GetACP() 是 936(GBK)：
+            // CP932 的「共通」(8B A4 92 CA) 会被当成 GBK 解成「嫟捠」，于是
+            // C:\Galgame\X\scenario\01嫟捠\MP_01.txt 找不到 —— 松散剧本读不到就回退读 .pfs
+            // 归档，表现就是「补丁明明打进去了，正文还是日文」，而 system/、font/ 因为全是
+            // ASCII 名字照常生效（标题水印、字体都对，就更难看出来）。
+            if (lcOverride.isEmpty()) {
+                envVars.put("LC_ALL", "ja_JP.UTF-8");
+                envVars.put("LANG", "ja_JP.UTF-8");
             }
             // XInput9_1_0 空桩（见 setupWineSystemFiles 的说明）。注册表 DllOverrides 在部分 prefix
             // 里读不到（日志里一直是 "got hardcoded default" → builtin），这里再用 WINEDLLOVERRIDES
