@@ -393,6 +393,15 @@
     <string name="torii_cover">更换封面</string>
     <string name="torii_cover_applying">正在应用封面…</string>
     <string name="torii_cover_done">封面已更新</string>
+    <string name="torii_import">导入游戏</string>
+    <string name="torii_import_folder">文件夹</string>
+    <string name="torii_import_iso">ISO 镜像</string>
+    <string name="torii_import_hint">导入游戏目录，或者直接选一张 .iso 光盘镜像自动安装</string>
+    <string name="torii_iso_installing">正在解包 %1$s…</string>
+    <string name="torii_iso_done">已安装 %1$s（%2$s）</string>
+    <string name="torii_iso_failed">ISO 安装失败：%1$s</string>
+    <string name="torii_iso_need_path">请把 ISO 放在手机存储里的目录中再导入</string>
+    <string name="torii_iso_not_found">这不是可识别的 ISO9660 镜像</string>
     <string name="torii_cover_failed">封面更新失败</string>
     <string name="torii_tab_stats">统计</string>
     <string name="torii_tab_settings">设置</string>

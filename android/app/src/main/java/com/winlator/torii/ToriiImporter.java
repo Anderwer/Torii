@@ -289,7 +289,7 @@ public final class ToriiImporter {
     // ------------------------------------------------------------------ 杂项
 
     /** 找一个能作封面的图片：优先同目录 .ico / logo.* / package.*，否则 null。 */
-    private static File resolveIcon(File gameDir, String name) {
+    static File resolveIcon(File gameDir, String name) {
         String[] preferred = {"icon.ico", "logo.ico", "icon.png", "logo.png", "package.jpg", "package.png", "cover.jpg", "cover.png"};
         for (String p : preferred) {
             File f = new File(gameDir, p);

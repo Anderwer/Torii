@@ -38,6 +38,7 @@ public class ToriiHomeFragment extends Fragment {
     private static final int REQ_IMPORT_DIR = 0x6A01;
     private static final int REQ_EXPORT_DIR = 0x6A02;
     private static final int REQ_COVER = 0x6A03;
+    private static final int REQ_IMPORT_ISO = 0x6A04;
 
     private ComposeView composeView;
     private ContainerManager manager;
@@ -94,7 +95,7 @@ public class ToriiHomeFragment extends Fragment {
 
     private final ToriiLibraryActions libraryActions = new ToriiLibraryActions() {
         @Override public void launch(ToriiGame game) { launchGame(game); }
-        @Override public void importGame() { pickImportDirectory(); }
+        @Override public void importGame() { askImportSource(); }
         @Override public void pickLaunchExe(ToriiGame game) { ToriiHomeFragment.this.pickLaunchExe(game); }
         @Override public void exportGame(ToriiGame game) { pickExportDirectory(game); }
         @Override public void removeGame(ToriiGame game) { confirmRemove(game); }
@@ -199,6 +200,33 @@ public class ToriiHomeFragment extends Fragment {
 
     // ------------------------------------------------------------------ 导入
 
+    /** 导入入口：已有解压好的目录就选文件夹，手里是光盘镜像就选 ISO。 */
+    private void askImportSource() {
+        if (taskRunning) {
+            AppUtils.showToast(requireContext(), getString(R.string.torii_busy));
+            return;
+        }
+        new AlertDialog.Builder(requireContext())
+            .setTitle(getString(R.string.torii_import))
+            .setMessage(getString(R.string.torii_import_hint))
+            .setPositiveButton(getString(R.string.torii_import_folder), (d, w) -> pickImportDirectory())
+            .setNegativeButton(getString(R.string.torii_import_iso), (d, w) -> pickImportIso())
+            .setNeutralButton(R.string.torii_cancel, null)
+            .show();
+    }
+
+    private void pickImportIso() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        try {
+            startActivityForResult(Intent.createChooser(intent, getString(R.string.torii_import_iso)), REQ_IMPORT_ISO);
+        }
+        catch (Exception e) {
+            AppUtils.showToast(requireContext(), getString(R.string.torii_no_file_picker));
+        }
+    }
+
     private void pickImportDirectory() {
         if (taskRunning) {
             AppUtils.showToast(requireContext(), getString(R.string.torii_busy));
@@ -244,6 +272,86 @@ public class ToriiHomeFragment extends Fragment {
         if (requestCode == REQ_IMPORT_DIR) startImportScan(uri);
         else if (requestCode == REQ_EXPORT_DIR && pendingExportGame != null) startExport(pendingExportGame, uri);
         else if (requestCode == REQ_COVER && pendingCoverGame != null) applyCover(pendingCoverGame, uri);
+        else if (requestCode == REQ_IMPORT_ISO) startIsoInstall(uri);
+    }
+
+    // ------------------------------------------------------------------ ISO 一键安装
+
+    /**
+     * 把 .iso 解包成能直接玩的目录并登记。
+     *
+     * <p>ISO 必须能从真实路径读到：解包要随机访问（按扇区跳着读目录项、按偏移取文件），
+     * SAF 的流式 Uri 做不到。{@code /sdcard} 下的文件一般都能还原成路径。
+     */
+    private void startIsoInstall(Uri isoUri) {
+        String path = com.winlator.core.FileUtils.getFilePathFromUri(isoUri);
+        if (path == null || path.isEmpty()) {
+            AppUtils.showToast(requireContext(), getString(R.string.torii_iso_need_path));
+            return;
+        }
+        final File iso = new File(path);
+        if (!iso.isFile()) {
+            AppUtils.showToast(requireContext(), getString(R.string.torii_iso_need_path));
+            return;
+        }
+        final String title = ToriiIsoInstaller.titleFromIsoName(iso.getName());
+
+        List<Container> containers = manager.getContainers();
+        if (!containers.isEmpty()) {
+            runIsoInstall(containers.get(0), iso, title);
+            return;
+        }
+        showProgress(getString(R.string.torii_creating_container));
+        manager.createContainerAsync(ToriiContainerProfile.defaultConfig(getString(R.string.torii_container_name)), created -> {
+            hideProgress();
+            if (created == null) {
+                AppUtils.showToast(requireContext(), getString(R.string.torii_container_failed));
+                return;
+            }
+            runIsoInstall(created, iso, title);
+        });
+    }
+
+    private void runIsoInstall(Container container, File iso, String title) {
+        taskCancelled = false;
+        taskRunning = true;
+        showProgress(getString(R.string.torii_iso_installing, title));
+        Context appContext = requireContext().getApplicationContext();
+
+        executor.execute(() -> {
+            ToriiIsoInstaller.Result result = ToriiIsoInstaller.install(appContext, container, iso, title,
+                (file, done, total, bytesDone, bytesTotal) -> {
+                    if (taskCancelled) return false;
+                    Activity activity = getActivity();
+                    if (activity != null) {
+                        activity.runOnUiThread(() -> updateProgress(file, done, total, bytesDone, bytesTotal, title));
+                    }
+                    return true;
+                });
+
+            Activity activity = getActivity();
+            if (activity == null) return;
+            taskRunning = false;
+            activity.runOnUiThread(() -> {
+                hideProgress();
+                if (result.cancelled) {
+                    AppUtils.showToast(requireContext(), getString(R.string.torii_cancel));
+                }
+                else if (result.ok) {
+                    AppUtils.showToast(requireContext(), getString(R.string.torii_iso_done, title, result.exeRel));
+                    reload();
+                }
+                else if ("bad_image".equals(result.error) || "empty_image".equals(result.error)) {
+                    AppUtils.showToast(requireContext(), getString(R.string.torii_iso_not_found));
+                }
+                else if ("no_exe".equals(result.error)) {
+                    AppUtils.showToast(requireContext(), getString(R.string.torii_no_exe));
+                }
+                else {
+                    AppUtils.showToast(requireContext(), getString(R.string.torii_iso_failed, String.valueOf(result.error)));
+                }
+            });
+        });
     }
 
     // ------------------------------------------------------------------ 自定义封面

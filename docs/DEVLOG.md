@@ -1324,3 +1324,58 @@ Wine 源码也印证：`ntdll: Clear the first ~1MB of stack in signal_start_thr
 
 1. `夏の魔女のパレード`：轻点推进剧情正常，不用按住。
 2. 回归：其它游戏（如 `RE：D Cherish！`）单击、拖动、右键菜单都正常。
+## 46. 2026-12-10：导入 ISO 一键安装；撤回 0.5.6 的打补丁
+
+### 为什么撤回打补丁
+
+0.5.6 在游戏抽屉里加了「打补丁」：选补丁目录 / zip，覆盖进 `C:\Galgame\<名字>`。功能本身能用，
+但没解决根本问题 —— 目录布局本来是**安装器**该产出的东西。让用户先导入、再事后覆盖一遍，
+只要补丁要盖的位置和引擎实际读的位置对不上，就白打。所以撤掉，改成在导入阶段一次装对。
+
+### ISO 一键安装
+
+新增 `ToriiIso`：极简 ISO9660 读取器，只做「列目录树 + 按偏移取数据」。
+
+- 卷描述符从扇区 16 开始，扫到 type 255 为止
+- **优先 Joliet**（type 2 + 转义序列 `%/@` `%/C` `%/E`）：Windows 刻的盘文件名用 UCS-2 存，
+  日文原名、小写、长名字都在
+- 没有 Joliet 就退回主记录：ASCII 名字，去掉 `;1` 版本后缀和结尾的点
+- 目录记录按 ECNA-119 布局读：extent LBA 在 +2（LE32）、数据长度在 +10（LE32）、
+  标志在 +25、名字长度在 +32、名字在 +33
+- 不解析 Rock Ridge：Windows 刻的盘不会有，Joliet 已经够
+
+新增 `ToriiIsoInstaller`：解包 + 平铺 + 登记。
+
+平铺规则只看一件事：**挑出来的主程序在哪个子目录里，就把那个子目录的内容整层提到根**。
+不写死 `Input` 这个名字 —— 同一个引擎的盘有的叫 `Input`、有的叫 `data`。
+同名文件以子目录为准（那才是 game payload）。
+
+### 验证
+
+PC 上没有现成 ISO，用 `pycdlib` 生成了一张等价的测试盘（Joliet + 日文文件名 +
+`input/` 嵌套 + `system/`、`scenario/`、`font/` 兄弟目录），然后用打好的 JDK 直接跑
+`ToriiIso`：
+
+```
+joliet=true
+entries=15
+  D input
+  F input/WitchParade.exe (5002)
+  F はじめにお読みください.txt (2)
+  ...
+extracted input/WitchParade.exe -> 5002 B      ← 字节数逐一对上
+```
+
+Joliet 检测、日文名 UCS-2 解码、嵌套目录递归、按偏移取数据都通过了。
+
+### 入口
+
+`importGame()` 改成先问来源：文件夹 / ISO 镜像。
+`REQ_IMPORT_ISO = 0x6A04`，选完走 `ToriiIsoInstaller.install`。
+ISO 必须能还原成真实路径（解包要随机访问，SAF 流式 Uri 做不到），拿不到就提示用户换位置。
+
+### 影响范围
+
+- 新增文件：`torii/ToriiIso.java`、`torii/ToriiIsoInstaller.java`
+- `ToriiImporter.resolveIcon` 从 `private` 改成包内可见，供 ISO 安装复用
+- 版本 0.5.7（versionCode 87）
