@@ -402,6 +402,12 @@
     <string name="torii_iso_failed">ISO 安装失败：%1$s</string>
     <string name="torii_iso_need_path">请把 ISO 放在手机存储里的目录中再导入</string>
     <string name="torii_iso_not_found">这不是可识别的 ISO9660 镜像</string>
+    <string name="torii_patch">打补丁</string>
+    <string name="torii_patch_hint">选补丁文件夹或 zip，按目录结构覆盖进这个游戏根目录</string>
+    <string name="torii_patch_applying">正在写入补丁 %1$s…</string>
+    <string name="torii_patch_done">补丁已写入（%1$d 个文件）</string>
+    <string name="torii_patch_failed">补丁写入失败：%1$s</string>
+    <string name="torii_patch_empty">这个补丁里没有文件</string>
     <string name="torii_cover_failed">封面更新失败</string>
     <string name="torii_tab_stats">统计</string>
     <string name="torii_tab_settings">设置</string>

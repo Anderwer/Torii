@@ -1428,3 +1428,32 @@ INPUT/： MOVIE/  README.TXT  WITCHPAR.EXE  WITCHPAR.PFS
 ### 版本
 
 0.5.8（versionCode 88）。已经导入过的游戏目录是坏的，要删掉重新导入。
+## 48. 2026-12-10：把「打补丁」加回来（0.5.6 撤早了）
+
+### 为什么撤早了
+
+0.5.6 加过「打补丁」，当时被判定「没解决问题」撤掉，理由是「目录布局本该由安装阶段产出」。
+0.5.7 的 ISO 安装确实解决了布局问题，但补丁本身还是得有个入口：ISO 装出来的
+`C:\Galgame\<名字>` 在 Android 侧看不到，用户没地方覆盖文件。
+
+而且这张 `WITCHPARADE.ISO` 读出来只有 2016 年的 `INPUT/`（exe + pfs + movie），
+根本没有 `system/`、`scenario/`、`font/` —— 用户在别处拿到的那三个目录日期是 2024-07，
+来自后来的补丁包。也就是说：**对这张盘，打补丁不是可选步骤，是必须步骤**。
+
+### 做法
+
+`git checkout 859537e` 取回 `ToriiPatcher` 和操作抽屉里的「打补丁」项，再手工接回
+`ToriiHomeFragment`：
+
+- 请求码避开 ISO 导入：`REQ_PATCH_TREE = 0x6A05`、`REQ_PATCH_ZIP = 0x6A06`
+  （`REQ_IMPORT_ISO = 0x6A04`）
+- `applyPatch(game)` → `pickPatch()` 弹对话框选来源 → 目录走 `applyDirectory` / `applyTree`，
+  zip 先复制到 `cacheDir` 再 `applyZip`
+- 字符串 `torii_patch*` 加在 `torii_iso_not_found` 后面
+
+`ToriiPatcher` 的剥壳规则不变：目录只有一个子目录就下钻（最多 4 层），zip 所有条目共用同一个
+顶层目录就去掉那一层。像 `font/` + `scenario/` + `system/` 这种并列三目录的补丁不会被误剥。
+
+### 版本
+
+0.5.9（versionCode 89）。
