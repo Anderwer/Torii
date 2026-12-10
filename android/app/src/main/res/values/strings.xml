@@ -393,6 +393,12 @@
     <string name="torii_cover">更换封面</string>
     <string name="torii_cover_applying">正在应用封面…</string>
     <string name="torii_cover_done">封面已更新</string>
+    <string name="torii_patch">打补丁</string>
+    <string name="torii_patch_hint">选补丁文件夹或 zip，按目录结构覆盖进这个游戏</string>
+    <string name="torii_patch_applying">正在写入补丁 %1$s…</string>
+    <string name="torii_patch_done">补丁已写入（%1$d 个文件）</string>
+    <string name="torii_patch_failed">补丁写入失败：%1$s</string>
+    <string name="torii_patch_empty">这个补丁里没有文件</string>
     <string name="torii_cover_failed">封面更新失败</string>
     <string name="torii_tab_stats">统计</string>
     <string name="torii_tab_settings">设置</string>

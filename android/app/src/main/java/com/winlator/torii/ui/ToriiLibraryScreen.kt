@@ -75,6 +75,8 @@ interface ToriiLibraryActions {
     fun removeGame(game: ToriiGame)
     fun reloadLibrary()
     fun pickCover(game: ToriiGame)
+    /** 选一个补丁文件夹 / zip，覆盖进这个游戏的容器目录。 */
+    fun applyPatch(game: ToriiGame)
 }
 
 /** Java 侧入口：把 Compose 内容挂到 Fragment 的 ComposeView 上。 */
@@ -179,7 +181,8 @@ fun ToriiLibraryScreen(host: ToriiLibraryHost, actions: ToriiLibraryActions) {
         val labelRename = stringResource(R.string.torii_rename)
         val labelRemove = stringResource(R.string.torii_remove)
         val labelCover = stringResource(R.string.torii_cover)
-        val ui = remember(game, labelPickExe, labelExport, labelRename, labelRemove, labelCover) {
+        val labelPatch = stringResource(R.string.torii_patch)
+        val ui = remember(game, labelPickExe, labelExport, labelRename, labelRemove, labelCover, labelPatch) {
             GameActionsUi(
                 launchFile = GameActionItem(
                     key = "launchFile",
@@ -189,6 +192,12 @@ fun ToriiLibraryScreen(host: ToriiLibraryHost, actions: ToriiLibraryActions) {
                     onClick = { sheetPath = null; actions.pickLaunchExe(game) },
                 ),
                 items = listOf(
+                    GameActionItem(
+                        key = "patch",
+                        title = labelPatch,
+                        icon = R.drawable.ic_engine_item,
+                        onClick = { sheetPath = null; actions.applyPatch(game) },
+                    ),
                     GameActionItem(
                         key = "export",
                         title = labelExport,

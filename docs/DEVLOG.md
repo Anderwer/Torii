@@ -1324,3 +1324,50 @@ Wine 源码也印证：`ntdll: Clear the first ~1MB of stack in signal_start_thr
 
 1. `夏の魔女のパレード`：轻点推进剧情正常，不用按住。
 2. 回归：其它游戏（如 `RE：D Cherish！`）单击、拖动、右键菜单都正常。
+## 45. 2026-12-10：游戏库里「打补丁」，把汉化补丁盖进已导入的游戏
+
+### 问题
+
+导入会把整个游戏目录复制进容器的 `C:\Galgame\<名字>`，这个位置在 Android 侧不可见，
+用户拿到一个汉化补丁（`font/` + `scenario/` + `system/` 这种要覆盖进游戏根目录的文件）
+没有任何通道写进去。
+
+### 做法
+
+新增 `ToriiPatcher`：
+
+- `applyDirectory(File src, File gameDir, Progress)` —— 真实路径目录直接复制
+- `applyTree(Context, Uri, File gameDir, Progress)` —— SAF 目录树走 DocumentFile
+- `applyZip(File zip, File gameDir, Progress)` —— zip 用 `ZipFile`，先扫一遍算掉外层壳
+
+三种输入共用一个规则：**剥掉外层壳**。
+
+- 目录：只有一个子目录、没有别的文件就下钻，最多 4 层
+- zip：所有条目共用同一个顶层目录时去掉那一层
+
+不剥壳的后果很具体：补丁会被塞进 `C:\Galgame\<游戏>\夏の魔女のパレード补丁\system\...`，
+引擎按相对路径找不到，等于白打。
+
+写入用 `目标.part` + `renameTo`，中途失败不会留下半个文件；同名文件先 `delete` 再改名
+（Windows 语义下 rename 不能覆盖）。
+
+### 入口
+
+- `ToriiLibraryActions` 加 `applyPatch(game)`，Java 侧 `ToriiHomeFragment.pickPatch()`
+- 操作抽屉里加一项「打补丁」（`GameActionItem(key = "patch")`）
+- 先弹一个小对话框让用户选来源：文件夹 / zip
+- `REQ_PATCH_TREE = 0x6A04`、`REQ_PATCH_ZIP = 0x6A05`
+- zip 先经 `ContentResolver` 复制到 `cacheDir/torii_patch.zip`（`ZipFile` 需要随机访问），
+  打完删掉
+
+### 影响范围
+
+- 只写游戏目录，不碰容器配置、不碰快捷方式。
+- 补丁写坏了大不了重装游戏；不会影响别的游戏。
+
+### 验证方式
+
+1. `夏の魔女のパレード` 导入后，抽屉里点「打补丁」→ 选 `夏の魔女のパレードclaude-3-5-sonnet補丁`
+   文件夹 → 进度条走完 → 进游戏确认文本是中文。
+2. 同样的补丁打成 zip 再打一次，结果一致。
+3. 选一个外层套了目录的补丁，确认文件落在游戏根目录而不是子目录。
