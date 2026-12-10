@@ -1287,3 +1287,40 @@ Wine 源码也印证：`ntdll: Clear the first ~1MB of stack in signal_start_thr
   框架层（栈 / DLL 覆盖顺序 / box64 dynarec）都调不动。只能换非 hook 型的补丁
   （解包重写文本那种，NeXAS 有 `GIGA_NeXAS` + SExtractor 的工具链）。
 - 用户的游戏目录已经恢复成原始 exe（`根クラ.exe.orig` / `根クラ_CHS.exe.orig`）。
+## 44. 2026-12-10：轻点改成「按下保持 100ms」，修轮询型引擎左键失灵
+
+### 问题
+
+`夏の魔女のパレード`（Artemis 引擎）里鼠标左键完全没反应，必须按住才有效；其它游戏正常。
+
+### 原因
+
+`TouchpadViewV4.clickAt()` 原来是 `pressLeft(); releaseLeft();` 连着发两条 X11 事件。
+大部分游戏靠窗口消息（`WM_LBUTTONDOWN`）走，两条事件顺序处理没问题；但 Artemis 这类引擎
+用 DirectInput 的 `GetDeviceState` **每帧轮询**鼠标状态，按下和松开落在同一个轮询间隔里，
+就整次点击都被吞掉 —— 按住不动时状态跨了很多帧，反而能被读到。
+
+`WitchParade.exe` 的导入表里有 `DINPUT.dll`，是 DirectInput 7，印证这一点。
+
+### 做法
+
+新增 `CLICK_HOLD_MS = 100` 和 `tapButton(boolean right)`：按下后延时 100ms 再松开。
+60Hz 下跨 6 帧，轮询必中；对消息驱动的游戏只是晚 100ms 收到抬起，无感。
+
+配套改动：
+
+- 新增 `clickReleaseRunnable = this::releaseHeldButtons`，`ACTION_DOWN` / `ACTION_CANCEL` /
+  `setEnabled(false)` 里 `removeCallbacks`，避免上一次的延时松开把这一轮的新按下放掉
+- 双指轻点（右键）原先 `tapButton` 之后紧跟一句 `releaseHeldButtons()`，会把刚按下的键
+  立刻放开 —— 改成 `tap` 分支才延时松开，非 tap 分支才立即释放
+
+### 影响范围
+
+- 所有触摸输入。拖动、滚轮、双指手势路径不变。
+- 消息驱动游戏：单击延迟 100ms 抬起，无可感知差异。
+- 连续快速点击：第二下 `ACTION_DOWN` 会先强制释放上一轮的键，不会丢点击。
+
+### 验证方式
+
+1. `夏の魔女のパレード`：轻点推进剧情正常，不用按住。
+2. 回归：其它游戏（如 `RE：D Cherish！`）单击、拖动、右键菜单都正常。

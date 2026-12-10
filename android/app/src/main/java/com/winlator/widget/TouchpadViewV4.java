@@ -38,6 +38,14 @@ public class TouchpadViewV4 extends View implements View.OnCapturedPointerListen
     private static final int TAP_TRAVEL_PX = 10;
     private static final int LONG_PRESS_MS = 500;
     private static final int TAP_MS = 220;
+    /**
+     * 轻点时鼠标键按下到松开的间隔。
+     *
+     * <p>不能按下就立刻松开：Artemis、吉里吉里这类引擎用 {@code GetDeviceState} 轮询鼠标状态，
+     * 按下和松开落在同一次轮询里就整次点击都被吞掉 —— 表现是「点哪都没反应，按住不动才有用」。
+     * 100ms 在 60Hz 下跨了 6 帧，轮询一定能读到按下的那一帧。
+     */
+    private static final int CLICK_HOLD_MS = 100;
     private static final float SCROLL_STEP_PX = 40.0f;
     private static final float CURSOR_ACCELERATION = 1.5f;
     private static final float CURSOR_ACCELERATION_THRESHOLD = 6;
@@ -96,6 +104,9 @@ public class TouchpadViewV4 extends View implements View.OnCapturedPointerListen
             else pressRight();
         }
     };
+
+    /** 轻点的收尾：延时松开，见 {@link #CLICK_HOLD_MS}。 */
+    private final Runnable clickReleaseRunnable = this::releaseHeldButtons;
 
     public TouchpadViewV4(Context context, XServer xServer, boolean capturePointerOnExternalMouse) {
         super(context);
@@ -201,16 +212,17 @@ public class TouchpadViewV4 extends View implements View.OnCapturedPointerListen
         return touchDown;
     }
 
+    /** 轻点：按下 → 保持 {@link #CLICK_HOLD_MS} → 松开。见 CLICK_HOLD_MS 的说明。 */
+    private void tapButton(boolean right) {
+        handler.removeCallbacks(clickReleaseRunnable);
+        if (right) pressRight();
+        else pressLeft();
+        handler.postDelayed(clickReleaseRunnable, CLICK_HOLD_MS);
+    }
+
     private void clickAt(float x, float y) {
         movePointerTo(x, y);
-        if (swapMouseButtons) {
-            pressRight();
-            releaseRight();
-        }
-        else {
-            pressLeft();
-            releaseLeft();
-        }
+        tapButton(swapMouseButtons);
     }
 
     private float midY(MotionEvent event) {
@@ -234,6 +246,7 @@ public class TouchpadViewV4 extends View implements View.OnCapturedPointerListen
                 // 新的一次触控序列。上一轮如果因为系统吞掉 UP（来电、下拉通知、切后台、
                 // 手势导航抢触摸）而残留了按住的键，这里一次清干净 —— 否则 guest 会一直
                 // 以为左键还按着，表现就是「点哪都没反应，但键盘还能推进剧情」。
+                handler.removeCallbacks(clickReleaseRunnable);
                 if (leftHeld || rightHeld) {
                     leftHeld = false;
                     rightHeld = false;
@@ -320,18 +333,15 @@ public class TouchpadViewV4 extends View implements View.OnCapturedPointerListen
                 touchDown = false;
                 long duration = System.currentTimeMillis() - touchTime;
                 if (twoFingerGesture) {
-                    if (!scrollConsumed && duration < TAP_MS && twoFingersRightClick && !leftHeld && !rightHeld) {
+                    boolean tap = !scrollConsumed && duration < TAP_MS && twoFingersRightClick
+                        && !leftHeld && !rightHeld;
+                    if (tap) {
                         movePointerTo(event.getX(), event.getY());
-                        if (swapMouseButtons) {
-                            pressLeft();
-                            releaseLeft();
-                        }
-                        else {
-                            pressRight();
-                            releaseRight();
-                        }
+                        // 双指轻点 = 右键（交换过按键就是左键）。同样要走「按下保持一会儿」，
+                        // 否则轮询型引擎感知不到这次点击。
+                        tapButton(!swapMouseButtons);
                     }
-                    releaseHeldButtons();
+                    else releaseHeldButtons();
                     twoFingerGesture = false;
                     numFingers = 0;
                     dragging = false;
@@ -351,6 +361,7 @@ public class TouchpadViewV4 extends View implements View.OnCapturedPointerListen
             }
             case MotionEvent.ACTION_CANCEL: {
                 handler.removeCallbacks(longPressRunnable);
+                handler.removeCallbacks(clickReleaseRunnable);
                 touchDown = false;
                 releaseHeldButtons();
                 dragging = false;
@@ -366,6 +377,7 @@ public class TouchpadViewV4 extends View implements View.OnCapturedPointerListen
     @Override
     public void setEnabled(boolean enabled) {
         if (!enabled) {
+            handler.removeCallbacks(clickReleaseRunnable);
             releaseHeldButtons();
             touchDown = false;
         }
