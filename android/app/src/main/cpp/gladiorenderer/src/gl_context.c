@@ -260,6 +260,14 @@ static void* requestHandlerThread(void* param) {
     while (context->running) {
         if (!gl_recv(context->serverRing, &requestCode, &context->inputBuffer)) break;
 
+        /* 还没拿到 renderer（这条线程还没处理过 SET_CURRENT_RENDER_WINDOW）时，
+           除握手请求外一律丢弃并回一个空响应：以前这里直接往下跑，任何取 clientState
+           的 handler 都会踩空崩掉整个进程。 */
+        if (!currentRenderer && requestCode != REQUEST_CODE_SET_CURRENT_RENDER_WINDOW) {
+            gl_send(context->clientRing, requestCode, NULL, 0);
+            continue;
+        }
+
         if (isCanDrawImmediate(requestCode)) GLRenderer_drawImmediate(currentRenderer);
 
         switch (requestCode) {
@@ -273,9 +281,15 @@ static void* requestHandlerThread(void* param) {
                     destroyDisplayBuffer();
                     eglMakeCurrent(eglGetDisplay(EGL_DEFAULT_DISPLAY), EGL_NO_SURFACE, EGL_NO_SURFACE, glxContext->eglContext);
                     context->glxContext = glxContext;
-                    currentRenderer = &glxContext->renderer;
-                    GLRenderer_resetFrameCount(currentRenderer);
+                    GLRenderer_resetFrameCount(&glxContext->renderer);
                 }
+
+                /* currentRenderer 是 thread_local，而上面那个 if 判断的是「连接上的 context 变没变」。
+                   同一个 context 换到另一条线程处理时，if 不成立，新线程的 currentRenderer 就一直是
+                   NULL —— 后续任何 GL 请求都会在取 clientState 时踩空（fault addr 约 0x3e8，
+                   栈顶落在 GLTexture_getBound）。所以这里必须无条件赋值，只有 eglMakeCurrent 那类
+                   真正需要重建的副作用才留在 if 里。 */
+                if (glxContext) currentRenderer = &glxContext->renderer;
 
                 setCurrentRenderWindow(context, windowId);
                 gl_send(context->clientRing, REQUEST_CODE_SET_CURRENT_RENDER_WINDOW, NULL, 0);

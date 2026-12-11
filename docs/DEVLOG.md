@@ -1531,3 +1531,61 @@ INPUT/： MOVIE/  README.TXT  WITCHPAR.EXE  WITCHPAR.PFS
 ### 版本
 
 0.5.12（versionCode 92）。不需要重新导入或重新打补丁。
+## 51. 2026-12-11：玩着突然闪退 —— 渲染线程 currentRenderer 为空
+
+### 现场
+
+logcat 里不是 wine 崩，是应用自己：
+
+```
+Fatal signal 11 (SIGSEGV), code 1 (SEGV_MAPERR), fault addr 0x3e8 in tid 29683 (Thread-44)
+  #00 libgladiorenderer.so (GLTexture_getBound+48)
+  #01 libgladiorenderer.so (GLRenderer_getCompressedTexImage+100)
+  #02 libgladiorenderer.so (gd_handle_glGetCompressedTexImage+88)
+  #03 libgladiorenderer.so
+  #04 libc.so (__pthread_start)
+```
+
+同一天出现三次（03:30、03:31、15:04），栈完全一致。`fault addr 0x3e8` 是「NULL + 结构体偏移」。
+
+### 原因
+
+`gl_renderer.c` 里 `currentRenderer` 是 `thread_local`，全项目只有一处赋值，在
+`gl_context.c` 的 `SET_CURRENT_RENDER_WINDOW` 分支里：
+
+```c
+if (glxContext && context->glxContext != glxContext) {
+    ...
+    currentRenderer = &glxContext->renderer;   // ← 藏在「context 变没变」的 if 里面
+}
+```
+
+那个 if 判断的是**连接**上的 context 有没有换。同一条连接换到另一条线程处理时条件不成立，
+新线程的 `currentRenderer` 保持 NULL，于是后面任何读 `clientState` 的 handler 都会踩空。
+`GLTexture_getBound` 是最先碰它的，所以栈顶在那里。
+
+### 修法
+
+1. `currentRenderer = &glxContext->renderer;` 提到 if 外面，只要拿到 glxContext 就赋值；
+   `destroyDisplayBuffer` / `eglMakeCurrent` / `resetFrameCount` 这些真正需要重建的留在 if 里
+2. `requestHandlerThread` 的循环加兜底：`currentRenderer` 为空时，除
+   `SET_CURRENT_RENDER_WINDOW` 外一律 `gl_send(context->clientRing, requestCode, NULL, 0)`
+   然后 continue —— 注意发响应走的是 **clientRing**，收请求走 serverRing，别写反
+3. `GLTexture_getBound` 自己再判一次 NULL
+
+### 附带：音频侧另一个闪退
+
+同一时期还有一次：
+
+```
+java.lang.IllegalArgumentException: newLimit > capacity: (7680 > 6144)
+  at com.winlator.alsaserver.ALSARequestHandler.copySharedBuffer
+```
+
+guest 按自己的周期长度要数据，比共享段大。`copySharedBuffer` 改成按
+`min(requestLength, sharedBuffer.capacity()-BUFFER_OFFSET, auxBuffer.capacity())` 截断，
+长度为 0 时回一个「没有数据」的响应。
+
+### 版本
+
+0.5.13（versionCode 93），含 arm64 原生库重编。

@@ -21,6 +21,10 @@ GLuint GLTexture_create() {
 }
 
 GLTexture* GLTexture_getBound(GLenum target) {
+    /* 请求可能在 SET_CURRENT_RENDER_WINDOW 之前到达（新线程接管同一个 GL context），
+       这时 currentRenderer 还是 NULL，直接取 clientState 会 SIGSEGV。
+       返回 NULL 让调用方按「没有绑定纹理」处理，比整进程崩掉好。 */
+    if (!currentRenderer) return NULL;
     uint8_t activeTexture = currentRenderer->clientState.activeTexture;
     return currentRenderer->clientState.texture[activeTexture][indexOfGLTarget(target)];
 }

@@ -86,8 +86,20 @@ public class ALSARequestHandler implements RequestHandler {
         ByteBuffer sharedBuffer = alsaClient.getSharedBuffer();
         ByteBuffer auxBuffer = alsaClient.getAuxBuffer();
 
-        auxBuffer.position(0).limit(requestLength);
-        sharedBuffer.position(ALSAClient.BUFFER_OFFSET).limit(ALSAClient.BUFFER_OFFSET + requestLength);
+        // guest 偶尔会按自己那套周期长度要数据，比我们分配的共享段更大（日志里见过 7680 > 6144），
+        // 直接 limit() 会抛 IllegalArgumentException 把整个进程带走。按两侧实际容量截断，
+        // 少拷一点顶多丢一小段音频，比闪退好。
+        int maxShared = Math.max(0, sharedBuffer.capacity() - ALSAClient.BUFFER_OFFSET);
+        int length = Math.min(requestLength, Math.min(maxShared, auxBuffer.capacity()));
+        if (length <= 0) {
+            try (XStreamLock lock = outputStream.lock()) {
+                outputStream.writeByte((byte)0);
+            }
+            return;
+        }
+
+        auxBuffer.position(0).limit(length);
+        sharedBuffer.position(ALSAClient.BUFFER_OFFSET).limit(ALSAClient.BUFFER_OFFSET + length);
         auxBuffer.put(sharedBuffer);
 
         try (XStreamLock lock = outputStream.lock()) {
