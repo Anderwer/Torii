@@ -274,6 +274,9 @@ public abstract class FileUtils {
         if (path == null) return "";
         path = StringUtils.removeEndSlash(path);
         int index = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
+        // 空串/没有分隔符时 index 是 -1，substring(0,-1) 会抛 StringIndexOutOfBoundsException，
+        // 上层（XServerDisplayActivity 拼启动命令行）会被当成「容器启动失败」弹窗。
+        if (index < 0) return "";
         return path.substring(0, index);
     }
 

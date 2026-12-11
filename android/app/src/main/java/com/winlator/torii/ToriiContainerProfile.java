@@ -1,6 +1,9 @@
 package com.winlator.torii;
 
 import com.winlator.container.Container;
+import com.winlator.core.KeyValueSet;
+
+import java.io.File;
 
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -78,6 +81,7 @@ public final class ToriiContainerProfile {
      */
     public static void ensure(Container container) {
         if (container == null) return;
+        ensureNativeDirectShow(container);
         String profile = container.getExtra(EXTRA_PROFILE, "");
         if (profile.isEmpty()) profile = container.getExtra(LEGACY_EXTRA_PROFILE, "");
         if (PROFILE_VERSION.equals(profile)) {
@@ -114,5 +118,52 @@ public final class ToriiContainerProfile {
     /** 首次进入时给用户看的说明。 */
     public static String onboardingHint() {
         return "首次使用会解压 Wine 运行环境（约 100MB），需要几分钟。之后导入游戏即可点开就玩。";
+    }
+
+    /**
+     * DirectShow 一律换用原生 quartz。
+     *
+     * <p>wine 自带的 DirectShow 只有 MPEG-PS 的 splitter 和音频解码，
+     * <b>没有 MPEG-1 视频解码器</b>，而且这条链要靠 winegstreamer + gst 才能补上，
+     * 真机上 winegstreamer 从来没被加载过（日志里一次都没有）。结果是：
+     * 剧情一到 OP/过场动画，filter graph 建不起来 → 播放器窗口永远全黑 → 卡死。
+     *
+     * <p>原生 quartz.dll（wincomponents/directshow.tzst，Win7 的）自带
+     * MPEG-1 splitter + MPEG-1 video/audio 解码器 + Video Renderer，
+     * 解码在 CPU 里做，出帧交给 ddraw → wined3d → gladio，这条 GL 链已经实测能出画面。
+     *
+     * <p>后路：/sdcard/torii_dshow_builtin 存在时不动它（万一某台设备上原生 quartz 更糟）。
+     */
+    private static void ensureNativeDirectShow(Container container) {
+        // 真机日志实证（+ole / BOX64_WINEDBG 回溯栈）：
+        //  - wine 自带 quartz + winegstreamer：wg_format_from_caps 对
+        //    "video/mpeg, mpegversion=(int)1" 直接回 "Unhandled caps"，
+        //    媒体类型缺失 → VMR 拷贝循环按错误 pitch 越界读 → 过场动画必崩。
+        //    也就是说 wine 这条路根本解不了 MPEG-1，换 ddraw 后端也没用。
+        //  - 原生 quartz（Win7）：自带 MPEG-1 分离器 + 视频/音频解码器 + VMR，
+        //    只要把 CLSID 注册齐（尤其 VMR 私有的 {7d8aa343}）就能整条跑通。
+        // 所以默认用原生；
+        // 后路 /sdcard/torii_dshow_builtin 回到 wine 自带实现。
+        // 图（FilterGraph）和渲染器（VMR）交给 wine 自带实现 —— 它能把窗口化的视频画到游戏窗口上；
+        // MPEG-1 解码器则由原生 quartz 提供（wine 的 winegstreamer 不支持 MPEG-1 caps）。
+        // 只有原生 quartz 整包替换时 VMR 会走 Windows 那套，在 wine 的 ddraw 上画不出来（黑屏）。
+        // 结论（真机 + 反汇编实证）：
+        //  1) wine 自带 quartz/winegstreamer 不支持 MPEG-1 caps（wg_format "Unhandled caps"），必崩；
+        //  2) 原生解码器 + wine VMR 混搭会 pitch 不一致，拷贝循环越界，也必崩；
+        //  3) 整包原生 quartz 不崩（剧情能推进），只剩 VMR 画面不显示。
+        // 所以默认整包原生；要回 wine 自带实现建 /sdcard/torii_dshow_builtin。
+        boolean wantBuiltin = new File(android.os.Environment.getExternalStorageDirectory(),
+                "torii_dshow_builtin").exists();
+        String desired = wantBuiltin ? "0" : "1";
+
+        String current = container.getWinComponents();
+        if (current == null || current.isEmpty()) current = Container.DEFAULT_WINCOMPONENTS;
+
+        KeyValueSet wincomponents = new KeyValueSet(current);
+        if (desired.equals(wincomponents.get("directshow"))) return;
+
+        wincomponents.put("directshow", desired);
+        container.setWinComponents(wincomponents.toString());
+        container.saveData();
     }
 }

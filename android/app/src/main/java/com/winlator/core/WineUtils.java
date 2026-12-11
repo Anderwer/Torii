@@ -277,6 +277,19 @@ public abstract class WineUtils {
                 driveLetter = "C:";
                 dosPath = unixPath.substring(index + 14).replace("/", "\\");
             }
+            else {
+                // 兜底：rootfs 根就是 Z:（和 dosToUnixPath 里 Z: 的语义一致）。
+                // 以前这里直接返回空串，调用方 getDirname("") 会抛 StringIndexOutOfBoundsException，
+                // 表现就是「外部启动 /opt/apps 里的 exe」直接弹「容器启动失败」。
+                try {
+                    String rootPath = new File(container.getRootDir(), "../../").getCanonicalPath();
+                    if (unixPath.startsWith(rootPath)) {
+                        driveLetter = "Z:";
+                        dosPath = unixPath.substring(rootPath.length()).replace("/", "\\");
+                    }
+                }
+                catch (IOException ignored) {}
+            }
         }
 
         if (!dosPath.startsWith("\\")) dosPath += "\\";

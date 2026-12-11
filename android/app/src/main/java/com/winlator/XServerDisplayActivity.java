@@ -117,6 +117,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     private static final String PATCH_VERSION = "1";
     /** assets/runtimes/syswow64/XINPUT9_1_0.DLL 的字节数，用来判断容器里装的是空桩还是 wine builtin。 */
     private static final long XINPUT_STUB_SIZE = 3072L;
+    /** assets/runtimes/lib/libEGL.so.1 的字节数；每次启动核对，换了新桥就覆盖旧文件。 */
+    private static final long LIB_EGL_SIZE = 87680L;
 
     private XServerView xServerView;
     private TouchpadView touchpadView;
@@ -364,6 +366,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                     setupWineSystemFiles();
                     extractGraphicsDriverFiles();
                     changeWineAudioDriver();
+                    forceWined3dSoftwareRenderer();
                 }
                 setupXEnvironment();
             }
@@ -808,6 +811,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         // 真正的“转区”改由 LC_ALL=ja_JP.UTF-8 交给 wine 自己（效果等价，且不碰 ntdll 内部）。
         File gameDir = resolveGameDir();
         if (gameDir != null) localeEmulatorPatched = LocaleEmulatorCompat.patch(this, gameDir);
+        applyMovieSkipSwitch();
+        fixMovieFileNames();
 
         // 常用 Windows 运行库（VC++ 7.1 / 11.0 / 12.0 / 14.x、MFC42、MFC71、ATL）。
         // wine 只自带 2005/2010 两代，现在的 x86 小黄油大多是 VS2015+ 编的：缺 MSVCP140 /
@@ -830,6 +835,38 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             xinputStub.delete();
             FileUtils.copy(this, "runtimes/syswow64/XINPUT9_1_0.DLL", xinputStub);
             containerDataChanged = true;
+        }
+
+        // ---- usr/lib/libEGL.so.1：给 wine 的 wgl 补一个 EGL ----
+        // wine 10 的 wgl 只认 EGL：win32u.so 里有 egl_init / describe_egl_config，
+        // 整个库里没有一个 glX 符号。可运行时只有 gladio 的 libGL.so.1（纯 GLX），
+        // 于是每次 GL 初始化都死在「Failed to load libEGL.so.1」。
+        // D3D9 的 GalGame 平时由 DXVK/Vulkan 出画面，看不出问题；一旦 quartz 播过场动画
+        // （Video Renderer -> ddraw -> wined3d -> wgl）拿不到 GL 上下文就永久黑屏。
+        // 这个 EGL 桥把 EGL 调译成 gladio 的 GLX（源码 daemon 在 cpp/eglbridge/libEGL.c）。
+        // 后路：/sdcard/torii_no_egl 存在时不安装（万一某台设备上它反而更糟）。
+        File eglBridge = new File(rootFS.getRootDir(), "usr/lib/libEGL.so.1");
+        boolean eglDisabled = new File(android.os.Environment.getExternalStorageDirectory(), "torii_no_egl").exists();
+        if (eglDisabled) {
+            if (eglBridge.exists()) {
+                eglBridge.setWritable(true);
+                eglBridge.delete();
+                containerDataChanged = true;
+            }
+        }
+        else {
+            if (!eglBridge.isFile() || eglBridge.length() != LIB_EGL_SIZE) {
+                File libDir = eglBridge.getParentFile();
+                if (libDir != null && !libDir.isDirectory()) libDir.mkdirs();
+                eglBridge.setWritable(true);
+                eglBridge.delete();
+                FileUtils.copy(this, "runtimes/lib/libEGL.so.1", eglBridge);
+                containerDataChanged = true;
+            }
+            if (eglBridge.isFile()) eglBridge.setExecutable(true);
+            // 排查用：确认设备上到底是哪一版桥（长度对不上 = 还是旧的）。
+            android.util.Log.i("ToriiEgl", "libEGL installed=" + eglBridge.isFile()
+                    + " len=" + eglBridge.length() + " want=" + LIB_EGL_SIZE);
         }
 
         boolean wineprefixWasUpdated = WineUtils.isWineprefixWasUpdated(container);
@@ -864,6 +901,21 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             container.putExtra("wincomponents", wincomponents);
             containerDataChanged = true;
         }
+
+        // 两套 DirectShow 方案互斥：
+        //   directshow=0（wine builtin quartz）→ wine 没有 MPEG-1 解码器，注入原生解码类；
+        //   directshow=1（原生 quartz）→ 图和 VMR 都是原生的，必须跑 regsvr32 注册它全部 CLSID，
+        //                                否则 CoCreateInstance(CLSID_FilterGraph) 返回 NULL，
+        //                                游戏直接崩在 0x515112（已反汇编确认：eax=[this+0xc]==0，
+        //                                紧接着 mov ecx,[eax] 读空指针）。
+        boolean nativeQuartzMode = "1".equals(new KeyValueSet(wincomponents).get("directshow"));
+        android.util.Log.i("ToriiDS", "wincomponents="+wincomponents
+                +" nativeQuartzMode="+nativeQuartzMode
+                +" containerPrefix="+container.getRootDir().getAbsolutePath());
+        // 整包原生时不需要单独注入解码器（会造 pitch 不一致 → 拷贝越界崩溃）
+        if (!nativeQuartzMode && installNativeMpegDecoder()) containerDataChanged = true;
+        if (nativeQuartzMode && registerNativeVmrClasses()) containerDataChanged = true;
+        dumpRegistryForDiagnosis();
 
         String desktopTheme = container.getDesktopTheme();
         if (!(desktopTheme+","+xServer.screenInfo).equals(container.getExtra("desktopTheme"))) {
@@ -908,8 +960,13 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             envVars.put("WINEDEBUG", "+file");
         }
         else if (debugWine) {
-            // 诊断模式：把模块加载/错误通道全开，配合 torii-wine.log 排「黑屏不出画面」这类问题
-            envVars.put("WINEDEBUG", "+err,+warn,+fixme,+module,+loaddll,+seh");
+            // 诊断模式：模块加载/错误通道全开，配合 torii-wine.log 排「黑屏/闪退」这类问题。
+            // +quartz/+strmbase 看 filter graph，+wined3d/+ddraw 看呈现，+seh 看崩溃。
+            envVars.put("WINEDEBUG", "+err,+warn,+fixme,+module,+loaddll,+seh,+quartz,+strmbase,+wined3d,+ddraw");
+            // box64 默认拒绝拉起 winedbg，崩溃时只剩一句「Couldn't start debugger」。
+            // 打开这个开关后 winedbg 会真的跑起来，日志里就有带符号的回溯（函数名 + 偏移），
+            // 定位「哪个函数在越界读写」靠它。
+            envVars.put("BOX64_WINEDBG", "1");
         }
         else envVars.put("WINEDEBUG", enableWineDebug && !wineDebugChannels.isEmpty() ? "+"+wineDebugChannels.replace(",", ",+") : "-all");
 
@@ -1026,6 +1083,28 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         environment.startEnvironmentComponents();
 
         winHandler.start();
+
+        // 原生 quartz 必须自己注册 CLSID。
+        // winlator 的组件安装只做「解压 dll + 写 DllOverrides」，从不跑 regsvr32；
+        // 而 wine 自带那套 CLSID（FilterGraph / VMR / MPEG 解码）都是给 builtin quartz 注册的。
+        // 换成原生 quartz 后 DllGetClassObject 拿不到类 → CoCreateInstance 返回 NULL →
+        // 游戏在 0x515112 读空指针崩掉（0.5.27 之前一直误判成 VMR/解码问题）。
+        // 游戏是 32 位进程，注册的必须是 syswow64 视图，所以调 32 位 regsvr32。
+        if ("1".equals(new KeyValueSet(wincomponents != null ? wincomponents : container.getWinComponents()).get("directshow"))) {
+            for (int delay : new int[]{6000, 25000}) {
+                AppUtils.runDelayed(() -> {
+                    try {
+                        winHandler.exec("C:\\windows\\syswow64\\regsvr32.exe",
+                                "/s C:\\windows\\syswow64\\quartz.dll");
+                        android.util.Log.i("ToriiDS", "regsvr32 native quartz sent");
+                    }
+                    catch (Throwable t) {
+                        android.util.Log.w("ToriiDS", "regsvr32 native quartz failed: "+t);
+                    }
+                }, delay);
+            }
+        }
+
         envVars.clear();
         graphicsDriver = null;
         dxwrapperConfig = null;
@@ -1491,6 +1570,374 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             container.putExtra("audioDriver", audioDriver);
             container.saveData();
         }
+    }
+
+    /**
+     * wined3d 的后端选择。过场动画走的是 DirectDraw（quartz 的 VMR），
+     * 而 VMR 会给解码器申请一块 FOURCC YV12 的 DDraw 离屏表面再 Lock 写帧。
+     *
+     * <p>真机日志实测三种后端：
+     * <ul>
+     *   <li><b>默认（gl）</b>：VMR 建窗口表面时报
+     *       <code>Failed to find a suitable pixel format.</code> → 永久黑屏。</li>
+     *   <li><b>no3d（纯软件）</b>：能建表面，但 <code>Lock</code> 返回的 YV12 表面
+     *       在 memcpy 时越过缓冲区尾部（<code>read access 0x0EF00000</code> 落在
+     *       msvcrt 的 memcpy 里）→ 解码线程崩。</li>
+     *   <li><b>vulkan</b>：wined3d 自带 adapter_vk，YV12 当普通纹理处理，
+     *       窗口表面走 Vulkan WSI（turnip），两条路都不碰 GL pixel format 表。</li>
+     * </ul>
+     *
+     * <p>所以默认用 vulkan。后路：
+     * <code>/sdcard/torii_ddraw_no3d</code> → no3d，<code>/sdcard/torii_ddraw_gl</code> → gl。
+     */
+    private void forceWined3dSoftwareRenderer() {
+        File sd = android.os.Environment.getExternalStorageDirectory();
+        // 默认 vulkan：真机验证过「过场动画不再闪退、剧情能继续推进」。
+        // no3d 也能跑但会报 “Video memory surfaces not supported without 3D support”，
+        // 只作为诊断后路：/sdcard/torii_ddraw_no3d；gl 同理由 torii_ddraw_gl 开启。
+        String wanted = "vulkan";
+        if (new File(sd, "torii_ddraw_no3d").exists()) wanted = "no3d";
+        else if (new File(sd, "torii_ddraw_gl").exists()) wanted = "gl";
+
+        if (wanted.equals(container.getExtra("wined3dRenderer2", ""))) return;
+
+        File userRegFile = new File(rootFS.getRootDir(), RootFS.WINEPREFIX+"/user.reg");
+        try (WineRegistryEditor registryEditor = new WineRegistryEditor(userRegFile)) {
+            registryEditor.setStringValue("Software\\Wine\\Direct3D", "renderer", wanted);
+        }
+        container.putExtra("wined3dRenderer2", wanted);
+        container.saveData();
+        android.util.Log.i("ToriiDS", "wined3d renderer = " + wanted);
+    }
+
+    /** 原生 quartz.dll（Win7）在 syswow64 里的字节数。 */
+    private static final long NATIVE_QUARTZ_SIZE = 1328128L;
+
+    /**
+     * 「跳过过场动画」开关：/sdcard/torii_skip_movie 存在时，把 MOVIE 目录里的
+     * 视频文件临时改名加 .off，引擎发现文件不在就不进 DirectShow。
+     * 注意：本作引擎会先建 VMR 再问尺寸，所以这个开关对它无效（留着给别的游戏）。
+     */
+    private void applyMovieSkipSwitch() {
+        File gameDir = resolveGameDir();
+        if (gameDir == null || !gameDir.isDirectory()) return;
+
+        boolean skip = new File(android.os.Environment.getExternalStorageDirectory(), "torii_skip_movie").exists();
+        File movieDir = new File(gameDir, "MOVIE");
+        if (!movieDir.isDirectory()) movieDir = gameDir;
+
+        File[] files = movieDir.listFiles();
+        if (files == null) return;
+
+        int changed = 0;
+        for (File file : files) {
+            String name = file.getName();
+            String lower = name.toLowerCase(java.util.Locale.ENGLISH);
+            if (skip) {
+                if (lower.endsWith(".mpg") || lower.endsWith(".mpeg") || lower.endsWith(".wmv") || lower.endsWith(".avi")) {
+                    if (file.renameTo(new File(movieDir, name + ".off"))) changed++;
+                }
+            }
+            else if (lower.endsWith(".off")) {
+                String base = name.substring(0, name.length() - 4).toLowerCase(java.util.Locale.ENGLISH);
+                if (base.endsWith(".mpg") || base.endsWith(".mpeg") || base.endsWith(".wmv") || base.endsWith(".avi")) {
+                    if (file.renameTo(new File(movieDir, name.substring(0, name.length() - 4)))) changed++;
+                }
+            }
+        }
+        if (changed > 0) {
+            android.util.Log.i("ToriiMovie", (skip ? "skipped " : "restored ") + changed + " movie files in " + movieDir);
+        }
+    }
+
+    /**
+     * 把 ISO 里被压成 8.3 的动画文件名还原成游戏真正要找的名字。
+     *
+     * <p>真机日志实锤：引擎调用 <code>FilterGraph2_RenderFile("movie/WitchParade_OP.mpg")</code>，
+     * 文件不存在（0x80070002）→ graph 里没有源 → VMR 输入引脚是空的 →
+     * 引擎一问 <code>GetNativeVideoSize</code> 就在 quartz 里解引用崩掉。
+     *
+     * <p>setup.exe（Inno Setup）的清单里写的是
+     * <code>{src}\Input\movie\WitchParade_OP.mpg</code>、<code>WitchParade_ED_1st_arisa.mpg</code>……
+     * 但 ISO 的 9660 主记录只有 <code>WITCHPAR.MPG</code> / <code>WITCHPA2..9.MPG</code> 这种 8.3 名，
+     * 我们用 ISO 直装没走过 setup.exe，名字就没被还原。
+     *
+     * <p>映射靠字节数定，不猜：最大的是 OP，两组各 4 个相同大小的分别是 ED_1st / ED_2nd
+     * （同组内容完全相同，组内怎么对都行）。用软链接，1.8GB 不占第二份空间。
+     */
+    private void fixMovieFileNames() {
+        File gameDir = resolveGameDir();
+        if (gameDir == null || !gameDir.isDirectory()) return;
+
+        File srcDir = new File(gameDir, "MOVIE");
+        if (!srcDir.isDirectory()) srcDir = gameDir;
+        File dstDir = new File(gameDir, "movie");
+
+        File op = new File(dstDir, "WitchParade_OP.mpg");
+        if (op.isFile()) return;
+
+        File[] all = srcDir.listFiles();
+        if (all == null) return;
+
+        ArrayList<File> vids = new ArrayList<>();
+        for (File f : all) {
+            if (!f.isFile()) continue;
+            String n = f.getName().toLowerCase(java.util.Locale.ENGLISH);
+            if (n.endsWith(".mpg") || n.endsWith(".mpeg") || n.endsWith(".wmv") || n.endsWith(".avi"))
+                vids.add(f);
+        }
+        if (vids.size() < 5) return;
+
+        vids.sort((a, b) -> Long.compare(b.length(), a.length()));
+
+        final String[] ed1 = {"WitchParade_ED_1st_arisa.mpg", "WitchParade_ED_1st_azuki.mpg",
+                              "WitchParade_ED_1st_carol.mpg", "WitchParade_ED_1st_sasya.mpg"};
+        final String[] ed2 = {"WitchParade_ED_2nd_arisa.mpg", "WitchParade_ED_2nd_azuki.mpg",
+                              "WitchParade_ED_2nd_carol.mpg", "WitchParade_ED_2nd_sasya.mpg"};
+
+        if (!dstDir.isDirectory() && !dstDir.mkdirs()) return;
+
+        int made = 0;
+        made += linkMovie(vids.get(0), new File(dstDir, "WitchParade_OP.mpg"));
+        for (int i = 0; i < 4 && 1 + i < vids.size(); i++)
+            made += linkMovie(vids.get(1 + i), new File(dstDir, ed1[i]));
+        for (int i = 0; i < 4 && 5 + i < vids.size(); i++)
+            made += linkMovie(vids.get(5 + i), new File(dstDir, ed2[i]));
+
+        android.util.Log.i("ToriiMovie", "movie names restored: " + made + " links in " + dstDir
+                + " (op=" + vids.get(0).getName() + ")");
+    }
+
+    /** 先试软链接（省 1.8GB），不支持就退回重命名。 */
+    private int linkMovie(File source, File target) {
+        target.delete();
+        try {
+            android.system.Os.symlink(source.getAbsolutePath(), target.getAbsolutePath());
+            return 1;
+        }
+        catch (Throwable ignored) {}
+        return source.renameTo(target) ? 1 : 0;
+    }
+
+    /**
+     * 只把 MPEG-1 的三个 DirectShow 类换成原生实现，图和渲染器仍是 wine 的。
+     *
+     * <p>Wine 的 DirectShow 里没有任何 MPEG-1 视频解码器，filter graph 到 VMR 时
+     * 输入引脚是空的，引擎一问尺寸就在 quartz 里崩。做法：把 wincomponents 里那份
+     * 原生 quartz.dll 复制成 <code>syswow64\quartz_dshow.dll</code>（换名字，
+     * 不影响 quartz.dll 本身），然后把 CLSID 只改这三项指向它。
+     *
+     * <p>后路：/sdcard/torii_no_native_decoder 存在时什么都不做。
+     */
+    private boolean installNativeMpegDecoder() {
+        File sd = android.os.Environment.getExternalStorageDirectory();
+        if (new File(sd, "torii_no_native_decoder").exists()) return false;
+
+        File rootDir = rootFS.getRootDir();
+        File windowsDir = new File(rootDir, RootFS.WINEPREFIX+"/drive_c/windows");
+        File target = new File(windowsDir, "syswow64/quartz_dshow.dll");
+
+        final String[] prefixes = {
+                "Software\\Classes\\CLSID\\",
+                "Software\\Classes\\Wow6432Node\\CLSID\\"
+        };
+        final String[] clsids = {
+                "{336475D0-942A-11CE-A870-00AA002FEAB5}",  // MPEG-I Stream Splitter
+                "{FEB50740-7BEF-11CE-9BD9-0000E202599C}",  // MPEG Video Decoder
+                "{4A2286E0-7BEF-11CE-9BD9-0000E202599C}"   // MPEG Audio Decoder
+        };
+        final String builtinDll = "C:\\windows\\system32\\quartz.dll";
+
+        // 默认走 wine 自带那条链。真机回溯栈已经证实：
+        //   0 msvcrt!memcpy
+        //   1 quartz!+0x29316      ← 逐行 memcpy 的拷贝循环
+        //   2 quartz!+0x3f134
+        //   3 quartz!+0x4907
+        //   4 quartz!+0x1986f
+        //   5 winegstreamer!+0x388c3
+        // 也就是 **winegstreamer 本来就在解 MPEG-1**，把原生 MS 解码器塞进 wine 的 VMR
+        // 反而让两边的缓冲区/pitch 约定对不上，拷贝循环越界读（page fault）。
+        // 所以默认不注入；要试原生解码器就建 /sdcard/torii_native_decoder。
+        boolean wantNative = new File(sd, "torii_native_decoder").exists();
+
+        File systemRegFile = new File(rootDir, RootFS.WINEPREFIX+"/system.reg");
+        if (!systemRegFile.isFile()) return false;
+
+        boolean changed = false;
+        try (WineRegistryEditor registryEditor = new WineRegistryEditor(systemRegFile)) {
+            for (String prefix : prefixes) {
+                for (String clsid : clsids) {
+                    String key = prefix+clsid+"\\InprocServer32";
+                    String current = registryEditor.getStringValue(key, "@", "");
+                    String want = wantNative
+                            ? "C:\\windows\\syswow64\\quartz_dshow.dll"
+                            : builtinDll;
+                    if (current.equalsIgnoreCase(want)) continue;
+                    registryEditor.setStringValue(key, "@", want);
+                    registryEditor.setStringValue(key, "ThreadingModel", "Both");
+                    changed = true;
+                }
+            }
+        }
+        catch (Throwable t) {
+            android.util.Log.w("ToriiDS", "adjust mpeg decoder CLSIDs failed: "+t);
+            return false;
+        }
+
+        if (wantNative && (!target.isFile() || target.length() != NATIVE_QUARTZ_SIZE)) {
+            File tempDir = new File(rootFS.getTmpDir(), "dshow_extract");
+            FileUtils.delete(tempDir);
+            tempDir.mkdirs();
+            TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, "wincomponents/directshow.tzst", tempDir);
+            File src = new File(tempDir, "syswow64/quartz.dll");
+            if (src.isFile()) {
+                File parent = target.getParentFile();
+                if (parent != null && !parent.isDirectory()) parent.mkdirs();
+                target.setWritable(true);
+                target.delete();
+                FileUtils.copy(src, target);
+            }
+            FileUtils.delete(tempDir);
+        }
+
+        // 同样的默认值格式问题：WineRegistryEditor 写成 "\"@\"=..."，wine 只认裸 @=...
+        // 不修正的话这几个 CLSID 等于没注册（之前一直因此回落到 winegstreamer，然后 Unhandled caps 崩）。
+        for (String clsid : clsids) {
+            fixDefaultValueMarkers(systemRegFile, clsid);
+        }
+
+        if (changed) android.util.Log.i("ToriiDS", "mpeg decoder CLSIDs -> "
+                + (wantNative ? "native quartz_dshow.dll" : "builtin wine quartz"));
+        return changed;
+    }
+
+    /**
+     * 原生 quartz 模式下，补注册 VMR 内部私有类。
+     *
+     * <p>真机 `+ole` 日志（0.5.35）：
+     * <pre>
+     * warn:ole:apartment_get_inproc_class_object class {7d8aa343-6e63-4663-be90-6b80f66540a3} not registered inproc
+     * wine: Unhandled page fault on read access to 00000000 at address 00515112
+     * </pre>
+     * 这个 GUID 只存在于 quartz.dll 内部（VMR-7 创建自己的子对象时用），
+     * 正常 Windows 上是 quartz 自己 regsvr32 时注册的；winlator 的组件安装从不跑 regsvr32，
+     * 于是 CoCreateInstance 返回 NULL，游戏不判空 → 一进过场动画就崩。
+     *
+     * <p>把它（以及同族的几个）在两个注册表视图里都指回 quartz.dll 就够了：
+     * native quartz 的 DllGetClassObject 认得自己的类，注册表只是让 COM 找到入口。
+     */
+    /** 把某个 GUID 那几个块里的 "\\"@\\"=" 改成裸 @=" （wine 的默认值格式）。 */
+    private void fixDefaultValueMarkers(File regFile, String guid) {
+        if (regFile == null || !regFile.isFile()) return;
+        try {
+            java.util.ArrayList<String> lines = new java.util.ArrayList<>(
+                    java.util.Arrays.asList(FileUtils.readString(regFile).split("\n", -1)));
+            boolean inside = false;
+            boolean touched = false;
+            for (int i = 0; i < lines.size(); i++) {
+                String line = lines.get(i);
+                if (line.startsWith("[")) {
+                    inside = line.toLowerCase(java.util.Locale.ENGLISH).contains(guid.toLowerCase(java.util.Locale.ENGLISH));
+                    continue;
+                }
+                if (inside && line.startsWith("\"@\"=")) {
+                    lines.set(i, "@" + line.substring(3));
+                    touched = true;
+                }
+            }
+            if (touched) {
+                StringBuilder sb = new StringBuilder();
+                for (String line : lines) sb.append(line).append('\n');
+                FileUtils.writeString(regFile, sb.toString());
+                android.util.Log.i("ToriiDS", "default value markers fixed in "+regFile.getName());
+            }
+        }
+        catch (Throwable t) {
+            android.util.Log.w("ToriiDS", "fixDefaultValueMarkers failed: "+t);
+        }
+    }
+
+    /** 诊断：把容器 prefix 的 system.reg/user.reg 复制到 /sdcard/Download，方便直接看写没写进去。 */
+    private void dumpRegistryForDiagnosis() {
+        if (!debugWine) return;
+        try {
+            File prefix = new File(container.getRootDir(), ".wine");
+            File outDir = android.os.Environment.getExternalStoragePublicDirectory(
+                    android.os.Environment.DIRECTORY_DOWNLOADS);
+            for (String name : new String[]{"system.reg", "user.reg"}) {
+                File src = new File(prefix, name);
+                if (!src.isFile()) continue;
+                File dst = new File(outDir, "torii_"+name);
+                dst.delete();
+                FileUtils.copy(src, dst);
+            }
+            android.util.Log.i("ToriiDS", "registry dumped from "+prefix.getAbsolutePath());
+        }
+        catch (Throwable t) {
+            android.util.Log.w("ToriiDS", "dump registry failed: "+t);
+        }
+    }
+
+    private boolean registerNativeVmrClasses() {
+        // 注意：容器真正的 prefix 是 container.getRootDir()+"/.wine"，
+        // 不是 rootFS.getRootDir()+"/home/xuser/.wine"（那是模板/软链，容易写空）。
+        File prefix = new File(container.getRootDir(), ".wine");
+        File systemRegFile = new File(prefix, "system.reg");
+        File userRegFile = new File(prefix, "user.reg");
+
+        final String dll = "C:\\windows\\system32\\quartz.dll";
+        final String[] prefixes = {
+                "Software\\Classes\\CLSID\\",
+                "Software\\Classes\\Wow6432Node\\CLSID\\"
+        };
+        final String guid = "{7d8aa343-6e63-4663-be90-6b80f66540a3}";
+
+        int written = 0;
+        for (File regFile : new File[]{systemRegFile, userRegFile}) {
+            if (regFile == null || !regFile.isFile()) {
+                android.util.Log.w("ToriiDS", "reg missing: " + (regFile != null ? regFile.getAbsolutePath() : "null"));
+                continue;
+            }
+            try (WineRegistryEditor registryEditor = new WineRegistryEditor(regFile)) {
+                for (String prefixKey : prefixes) {
+                    String key = prefixKey+guid;
+                    registryEditor.setStringValue(key, "@", "VMR Allocator Presenter");
+                    registryEditor.setStringValue(key+"\\InprocServer32", "@", dll);
+                    registryEditor.setStringValue(key+"\\InprocServer32", "ThreadingModel", "Both");
+                    written++;
+                }
+            }
+            catch (Throwable t) {
+                android.util.Log.w("ToriiDS", "write "+regFile.getName()+" failed: "+t);
+            }
+        }
+
+        // WineRegistryEditor.setStringValue(key, "@", v) 写出的是 "\"@\"=..."，
+        // 而 wine 的默认值必须写成裸 @="..." —— 加引号的 "@" 会被当成「名为 @ 的普通值」，
+        // 于是 ole32 查 InprocServer32 的默认值永远查不到（日志：not registered inproc）。
+        // 这里把刚才写出来的那几行逐个修正成裸 @。
+        fixDefaultValueMarkers(systemRegFile, guid);
+        fixDefaultValueMarkers(userRegFile, guid);
+
+        // 落盘后重新打开确认（同一个 editor 的读可能是缓冲区内答，不算数）
+        String verify = "n/a";
+        try (WineRegistryEditor check = new WineRegistryEditor(systemRegFile)) {
+            verify = check.getStringValue(prefixes[0]+guid+"\\InprocServer32", "@", "<missing>");
+        }
+        catch (Throwable t) {
+            verify = "err:"+t;
+        }
+        int rawHits = 0;
+        try {
+            String text = FileUtils.readString(systemRegFile);
+            int idx = 0;
+            while ((idx = text.indexOf("7d8aa343", idx)) >= 0) { rawHits++; idx += 4; }
+        }
+        catch (Throwable ignored) {}
+
+        android.util.Log.i("ToriiDS", "vmr clsid written="+written
+                +" verify="+verify+" rawHits="+rawHits+" prefix="+prefix.getAbsolutePath());
+        return written > 0;
     }
 
     private void applyGeneralPatches(Container container) {

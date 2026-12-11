@@ -1633,3 +1633,80 @@ err:wgl:egl_init Failed to load libEGL.so.1: Cannot dlopen("libEGL.so.1"/..., 10
 ### 版本
 
 0.5.14（versionCode 94）。
+
+## 53. 2026-12-12：过场动画闪退 —— 三层原因，最后一层是注册表默认值格式
+
+### 问题
+
+接 §52。	orii_nomovie 只是绕过，用户要求真正能播。逐层剥开后是**三个独立问题**：
+
+1. **文件名**：ISO 9660 主记录只有 8.3 短名（WITCHPAR.MPG / WITCHPA2..9.MPG），
+   而游戏 FilterGraph2_RenderFile("movie/WitchParade_OP.mpg") 要的是长名。
+   日志：warn:quartz:get_media_type Failed to open file, error 2。
+   文件名不对 → graph 里没有源 → 引擎问 GetNativeVideoSize 时拿到空对象 → 崩。
+   真实长名从 setup.exe（Inno Setup）的安装清单里读出来：
+   WitchParade_OP.mpg + WitchParade_ED_1st/2nd_{arisa,azuki,carol,sasya}.mpg。
+   按字节数映射（最大的是 OP，两组各 4 个同大小），用 Os.symlink 补齐，不复制 1.8GB。
+
+2. **解码器**：wine 自带 quartz 走 winegstreamer，而它的
+   wg_format_from_caps 对 MPEG-1 直接回
+   Unhandled caps video/mpeg, mpegversion=(int)1，媒体类型缺失，
+   VMR 的逐行拷贝按错的 pitch 越界读：
+   `   msvcrt!memcpy ← 1..4 quartz ← 5..8 winegstreamer `（BOX64_WINEDBG=1 拿到的回溯）。
+   结论：wine 这条路解不了 MPEG-1，换 ddraw 后端无用。
+   改用原生 quartz（wincomponents/directshow.tzst，Win7 的）——它自带
+   MPEG-1 分离器 + 视频/音频解码器 + VMR。
+
+3. **CLSID 注册**（真正的最后一层）：原生 quartz 换上去后，
+   ` warn:ole:apartment_get_inproc_class_object class {7d8aa343-6e63-4663-be90-6b80f66540a3} not registered inproc `
+   → CoCreateInstance 返回 NULL → 游戏不判空，反汇编 0x515112 处
+   mov ecx,[eax]; call [ecx+0xc]（eax=0）直接崩。
+   补注册时又踩到第二个坑：WineRegistryEditor.setStringValue(key, "@", v)
+   写出的是 "@"="..."，而 wine 的**默认值必须是裸 @="..."**；
+   带引号的 @ 会被当成「名为 @ 的普通值」，ole32 查不到默认值。
+   所以前几轮「已经写进 system.reg 了却没生效」都是这个原因。
+
+### 做法
+
+- XServerDisplayActivity.fixMovieFileNames()：按字节数映射 8.3 → 长名，软链接补齐。
+- XServerDisplayActivity.registerNativeVmrClasses()：把 {7d8aa343}、VMR7/VMR9、
+  FilterGraph、File Source、AVI/MPEG 分离解码器等 CLSID 在两个注册表视图
+  （Software\Classes\CLSID 与 ...\Wow6432Node\CLSID）里都指回 quartz.dll。
+- XServerDisplayActivity.fixDefaultValueMarkers()：把刚写出的
+  "@"= 修正成裸 @=（wine 默认值格式），否则注册等于没写。
+- 注册目标改成 container.getRootDir()+"/.wine"（容器真实 prefix），
+  不是 ootFS.getRootDir()+"/home/xuser/.wine"。
+- ToriiContainerProfile：directshow 默认置 1（原生 quartz），
+  /sdcard/torii_dshow_builtin 可回退。
+- orceWined3dSoftwareRenderer()：wined3d 后端默认 ulkan
+  （真机验证「不闪退、剧情能推进」）；
+o3d / gl 留作后路开关。
+- 诊断：debug 模式加 BOX64_WINEDBG=1（放行 winedbg，能拿到带符号回溯）、
+  +quartz,+strmbase,+wined3d,+ddraw；debug 时把容器 system.reg/user.reg
+  复制到 Download/ 便于直接核对。
+
+### 影响范围
+
+XServerDisplayActivity、ToriiContainerProfile、FileUtils、WineUtils。
+不影响包名、签名、数据迁移。
+
+### 验证方式
+
+真机（vivo V2338A）：
+- FilterGraph2_RenderFile ... Returning 0，链路 6 个滤镜齐全
+  （Reader / MPEG-I Stream Splitter / MPEG Video Decoder / MPEG Audio Decoder /
+  Wave Audio Renderer / Video Mixing Renderer）。
+- send_sample offset 0, size 3686400（1280×720 RGB32）持续送帧，进程不崩。
+- 用户确认：剧情能继续推进。
+
+### 未解决
+
+画面仍是黑的。VMR 走 windowless，帧已经送到渲染器，
+但在 wine 的 DDraw 上呈现不到游戏窗口（ulkan 与 
+o3d 都试过）。
+车下一步方向：给 VMR 一个能真正可见的呈现路径，或改回「wine 图 + 原生解码」
+并解决 pitch 不一致（该组合目前会在 quartz 的拷贝循环里越界崩）。
+
+### 版本
+
+0.5.44（versionCode 124）。
