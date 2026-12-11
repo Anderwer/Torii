@@ -1589,3 +1589,47 @@ guest 按自己的周期长度要数据，比共享段大。`copySharedBuffer` �
 ### 版本
 
 0.5.13（versionCode 93），含 arm64 原生库重编。
+## 52. 2026-12-11：闪退修好后变成「过场动画全黑」
+
+### 现场
+
+0.5.13 之后同一剧情点不再崩，但稳定黑屏。日志尾部：
+
+```
+Loaded  C:\windows\system32\quartz.dll
+Loaded  C:\windows\system32\opengl32.dll
+Loaded  C:\windows\system32\wined3d.dll
+Loaded  C:\windows\system32\ddraw.dll
+[BOX64] Error initializing native libEGL.so.1 (... No such file or directory)
+err:wgl:egl_init Failed to load libEGL.so.1: Cannot dlopen("libEGL.so.1"/..., 102)
+```
+
+之后 6 分钟内没有任何新输出（日志 mtime 停在 15:21，进程仍在）。之前那一串
+`dispatch_exception "#"` 全是 `DBG_PRINTEXCEPTION_C`（OutputDebugString），不是错误。
+
+### 判断
+
+游戏在剧情里插了 OP/过场，用 DirectShow（quartz）播；渲染器走 DDraw/wined3d → OpenGL。
+`libEGL.so.1` 在整个运行时里根本不存在：
+
+- `rootfs.tzst` 只有 `usr/lib/libGL.so.1 -> libGL.so.1.7.0`
+- `gladio-1.1.tzst` 只带 `usr/lib/libGL.so.1.7.0`
+- `virgl` / `zink` 组件同样只有 `libGL`
+- `winegstreamer` 在这次会话里**没有**被加载 → 卡点在渲染器初始化，不是解码
+
+所以视频路径一定初始化失败，引擎等一个永远不来的回调 → 全黑。
+
+### 做法
+
+临时开关 `/sdcard/torii_nomovie`：存在时给 `WINEDLLOVERRIDES` 追加
+`quartz=d;amstream=d;mciqtz32=d`，让 DirectShow 直接不可用。引擎的 `CoCreateInstance`
+失败后通常按「没有动画」处理直接跳过。
+
+### 后续
+
+真要播动画，得给 rootfs 补一份 EGL 实现（gladio 只实现了 GLX 那一侧），工作量大，
+先按「跳过过场」处理。
+
+### 版本
+
+0.5.14（versionCode 94）。

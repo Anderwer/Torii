@@ -953,6 +953,15 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             String xinputOverride = envVars.get("WINEDLLOVERRIDES");
             envVars.put("WINEDLLOVERRIDES", xinputOverride.isEmpty() ? "xinput9_1_0=n,b" : xinputOverride+";xinput9_1_0=n,b");
 
+            // 实验开关：/sdcard/torii_nomovie 存在时禁掉 DirectShow。
+            //
+            // 有些 Galgame 在剧情里插 OP/过场动画，走 quartz → DirectShow → 视频渲染器；
+            // 容器里只有 gladio 的 GL，没有 libEGL，渲染器初始化失败就卡在全黑。
+            // 禁掉 quartz 之后 CoCreateInstance 失败，引擎通常按「没有动画」处理直接跳过。
+            if (new File(android.os.Environment.getExternalStorageDirectory(), "torii_nomovie").exists()) {
+                envVars.put("WINEDLLOVERRIDES", envVars.get("WINEDLLOVERRIDES")+";quartz=d;amstream=d;mciqtz32=d");
+            }
+
             if (!envVars.has("WINEESYNC")) envVars.put("WINEESYNC", "1");
 
             // 把汉化补丁的 LocaleEmulator 换成空桩后，转区这件事交给 wine：
