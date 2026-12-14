@@ -1870,3 +1870,18 @@ XML 里有、`setVisible(false)` 硬藏、`switch` 里没有分支。
 影响范围：`ToriiLibrary.autoDiscover`（拆成 `discoverUnder` / `pickMainExe` / `registerIfNew`）。
 已经生成的 `Lump of Sugar` 那条快捷方式不会自动消失，需要用户长按移除一次 ——
 注意移除时**不要勾选「同时删除文件」**，那条指向的是厂商目录，勾了会连两作品一起删。
+
+**修 BUG（同日）：选好封面后换一次启动文件，封面消失**
+
+用户报告：给游戏选好封面 → 把启动项从 A.exe 换成 B.exe → 退出回书架，封面变空白。
+
+原因：`writeShortcut` 最后会把 `iconFile` 复制进容器的 `icons/64/`。
+`setLaunchExe` / `setCustomCover` 传的 `game.iconFile` **本来就来自那个目录**，
+于是源和目标是同一个文件；`FileUtils.copy` 不判同路径，先截断目标再读源，
+结果图标被写成 0 字节，封面没了。
+
+做法：目标与源相同（`getAbsoluteFile()` 相等）时跳过复制。
+已经被清空的封面需要用户重新选一次 —— 图标文件已经没了，找不回来。
+
+影响范围：`ToriiLibrary.writeShortcut` 一处。
+验证：选封面 → 换启动 exe → 返回书架，封面仍在（0.5.47）。

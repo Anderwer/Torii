@@ -344,8 +344,13 @@ public final class ToriiLibrary {
 
         if (iconFile != null && iconFile.isFile()) {
             File iconDir = container.getIconsDir(64);
-            if (iconDir.isDirectory() || iconDir.mkdirs()) {
-                FileUtils.copy(iconFile, new File(iconDir, iconName + ".png"));
+            File dest = new File(iconDir, iconName + ".png");
+            // 图标本来就在 icons 目录里时必须跳过：换启动 exe / 改封面都会把 game.iconFile
+            // 传进来，而 FileUtils.copy 会先截断目标，源和目标同一个文件时读到的是 0 字节，
+            // 表现出来就是「换一次启动文件封面就没了」。
+            if (!dest.getAbsoluteFile().equals(iconFile.getAbsoluteFile())
+                && (iconDir.isDirectory() || iconDir.mkdirs())) {
+                FileUtils.copy(iconFile, dest);
             }
         }
         return ok;
