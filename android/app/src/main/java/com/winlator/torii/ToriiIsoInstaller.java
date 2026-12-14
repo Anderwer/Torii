@@ -69,9 +69,11 @@ public final class ToriiIsoInstaller {
         if (dstRoot.exists() && !FileUtils.delete(dstRoot)) return Result.fail("target_busy");
         if (!dstRoot.mkdirs()) return Result.fail("mkdir_failed");
 
+        ToriiIso image;
         List<ToriiIso.Entry> entries;
         try {
-            entries = ToriiIso.open(iso).list();
+            image = ToriiIso.open(iso);
+            entries = image.list();
         }
         catch (IOException e) {
             Log.w(TAG, "open failed: " + e);
@@ -81,15 +83,6 @@ public final class ToriiIsoInstaller {
         if (entries.isEmpty()) {
             FileUtils.delete(dstRoot);
             return Result.fail("empty_image");
-        }
-
-        ToriiIso image;
-        try {
-            image = ToriiIso.open(iso);
-        }
-        catch (IOException e) {
-            FileUtils.delete(dstRoot);
-            return Result.fail("bad_image");
         }
 
         List<ToriiIso.Entry> files = new ArrayList<>();

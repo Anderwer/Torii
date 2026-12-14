@@ -1885,3 +1885,56 @@ XML 里有、`setVisible(false)` 硬藏、`switch` 里没有分支。
 
 影响范围：`ToriiLibrary.writeShortcut` 一处。
 验证：选封面 → 换启动 exe → 返回书架，封面仍在（0.5.47）。
+
+## 56. 2026-12-14：全仓库轻量化 —— 清死代码、未引用资源、重复实现
+
+**问题**：0.5.45~0.5.47 连着修 bug，攒下一批没人调用的方法和未引用资源。
+lint 长期挂着 29 条 `UnusedResources`，AGENTS.md 要求这类告警清零。
+
+**做法**
+
+资源（lint 的 29 条全清，复验 `UnusedResources` = 0）：
+- 删 `values/ic_launcher_background.xml`：它定义的是 color，而 adaptive icon 引用的是同名的
+  **drawable**，color 那份没人用。
+- 删 6 个 `ic_launcher_round`（5 张 png + 一个 adaptive xml）：Manifest 只写了 `android:icon`，
+  没有 `roundIcon`。
+- 删 `AppThemeFullscreenLight`：Manifest 只用 `AppThemeDark` / `AppThemeFullscreenDark`。
+- 删 25 个未被引用的字符串（`direct3d` / `directsound` / `box64_env_var_help__*` 等 Box64
+  设置页残留，以及上一版改名后遗留的 `send_to_desktop`），四个语言目录合计 53 个条目。
+
+代码（未调用的方法，逐个在 `app/src/main` 全目录 grep 过）：
+- `ToriiGame.size()` / `setSize()` / 字段 `cachedSize` —— 从未读写，`size()` 恒返回 -1。
+- `ToriiContainerProfile.onboardingHint()`、`ToriiExporter.exportToDirectory()`（连同它专属的
+  `copyTree(File,...)`）、`ToriiImporter.deleteGameFiles()`、`ToriiLibrary.rename()`、
+  `ToriiIso.isJoliet()` 实例方法、`ContainerFileManagerFragment(int)` 单参构造、
+  `XServerDisplayActivity.getRootFs()` / `getDXWrapper()` / `getWinComponents()`
+  （三个 setter 保留，`Win32AppWorkarounds` 还在调）。
+- `ToriiHomeFragment`：删从未读写的 `pendingScan`、`pendingContainers`；去掉两处
+  `target == null ||`（`ToriiGame.dir()` 恒非 null，那半条件永远为假）。
+- `XServerDisplayActivity`：删未使用的 `import android.app.Activity`；修一个 `;;`；
+  三处重复的视频后缀判断抽成 `isMovieFile(String)`。
+- `ToriiPatcher`：`{ onlyDir = null; hasFile = true; break; }` 里赋值后立刻 break，去掉赋值。
+- `ToriiIsoInstaller`：ISO 被 `open()` 了两次，合并成一次（省一次目录树解析）。
+- `ToriiLibrary.writeShortcut`：`cleanupName(name);` 返回值被丢掉，等于没清理 —— 改成写回。
+- `XServerDisplayActivity.readFirstLine`：原先自己开 `BufferedReader`/`InputStreamReader`，
+  改为复用 `FileUtils.readString`，少 5 个 import。
+- `ToriiHomeFragment.reload`：两处「清空+重填+推给界面」抽成 `applyGames()`。
+
+**影响范围**：11 个 Java 文件、6 个资源文件、4 个语言 `strings.xml`。
+净减约 130 行代码 + 约 130 行资源，APK 少 6 张图标。
+
+**验证**：
+- `assembleRelease -PtoriiCodeOnly` 通过。
+- `lintRelease` 的 `UnusedResources`：29 → **0**（剩余 268 error / 445 warning 是
+  `MissingSuperCall` 一类的历史基线，本次未新增）。
+- 真机回归项：游戏库、启动、补丁、封面、文件管理器「加入游戏库」。
+
+**评估过但没做的**（风险大于收益，留给后续）：
+- `ToriiExporter.Counter` 与 `ToriiImporter.CopyCounter` 合并 —— 会动到两条复制管线的取消语义。
+- `ToriiPatcher.mergeInto` 与 `ToriiIsoInstaller.mergeInto` 合并 —— 「搬」与「拷」语义不同。
+- `ToriiImporter.sanitize` / `ToriiLibrary.cleanupName` / `setCustomCover` 内联的
+  `replaceAll("[^A-Za-z0-9_-]","_")` 三份文件名清理 —— 一份替换成 `_`、一份直接清空，
+  合并会改变已存在目录的名字。
+- 封面落盘管线（`ToriiHomeFragment.applyCover` vs `GameLibraryFacade.installCover`）。
+- 四处硬写的 `aspectRatio(3f / 4f)` 改引用 `SHELF_COVER_ASPECT_RATIO` —— 纯 Compose 改动，单独做更安全。
+- `updateProgress` 的 `title` 形参未用 —— 删掉会让 4 个调用点的 `title` 变量变死，需连带清理。

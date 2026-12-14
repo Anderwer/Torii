@@ -43,8 +43,6 @@
     <string name="version">Versão</string>
     <string name="unable_to_install_wine">Não foi possível instalar o Wine</string>
     <string name="finishing_installation">Finalizando a instalação...</string>
-    <string name="box64_preset">Predefinição Box64</string>
-    <string name="box64_version">Versão Box64</string>
     <string name="task_manager">Gerenciador de Tarefas</string>
     <string name="process_name">Nome do Processo</string>
     <string name="memory">Memória</string>
@@ -68,7 +66,6 @@
     <string name="magnifier">Lupa</string>
     <string name="bring_to_front">Trazer para Frente</string>
     <string name="logs">Logs</string>
-    <string name="box64_logs">Logs do Box64</string>
     <string name="logs_exported_to">Logs exportados para</string>
     <string name="new_folder">Nova Pasta</string>
     <string name="view_style">Estilo de Visualização</string>

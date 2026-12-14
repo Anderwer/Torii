@@ -34,27 +34,6 @@ public final class ToriiExporter {
 
     private ToriiExporter() {}
 
-    /** 导出到真实目录（如 /sdcard/Torii/export/xxx）。后台线程调用。 */
-    public static Result exportToDirectory(File gameDir, File dstDir, Progress progress) {
-        if (gameDir == null || !gameDir.isDirectory()) return new Result(false, false, dstDir.getPath());
-        if (dstDir.exists() && !FileUtils.delete(dstDir)) return new Result(false, false, dstDir.getPath());
-        if (!dstDir.isDirectory() && !dstDir.mkdirs()) return new Result(false, false, dstDir.getPath());
-
-        long[] total = ToriiLibrary.measure(gameDir);
-        Counter counter = new Counter((int) total[0], total[1], progress);
-        boolean ok = copyTree(gameDir, dstDir, "", counter);
-
-        if (counter.cancelled) {
-            FileUtils.delete(dstDir);
-            return new Result(false, true, dstDir.getPath());
-        }
-        if (!ok) {
-            FileUtils.delete(dstDir);
-            return new Result(false, false, dstDir.getPath());
-        }
-        return new Result(true, false, dstDir.getPath());
-    }
-
     /** 导出到 SAF 目录（用户选的 tree URI）。后台线程调用。 */
     public static Result exportToTree(Context context, File gameDir, Uri treeUri, String folderName, Progress progress) {
         DocumentFile root = DocumentFile.fromTreeUri(context, treeUri);
@@ -79,27 +58,6 @@ public final class ToriiExporter {
     }
 
     // ------------------------------------------------------------------
-
-    private static boolean copyTree(File srcDir, File dstDir, String relPrefix, Counter counter) {
-        if (!dstDir.isDirectory() && !dstDir.mkdirs()) return false;
-        File[] files = srcDir.listFiles();
-        if (files == null) return false;
-
-        for (File file : files) {
-            String rel = relPrefix.isEmpty() ? file.getName() : relPrefix + "/" + file.getName();
-            File target = new File(dstDir, file.getName());
-            if (file.isDirectory()) {
-                if (!copyTree(file, target, rel, counter)) return false;
-            }
-            else {
-                if (counter.stopped(rel)) return false;
-                if (!FileUtils.copy(file, target)) return false;
-                counter.add(rel, file.length());
-            }
-        }
-        return true;
-    }
-
     private static boolean copyTreeSaf(Context context, File srcDir, DocumentFile dstDir, String relPrefix, Counter counter) {
         File[] files = srcDir.listFiles();
         if (files == null) return false;

@@ -180,12 +180,6 @@ public final class ToriiImporter {
         }
         return Result.ok();
     }
-
-    /** 删除已导入的游戏目录（导出完成后清理用）。 */
-    public static void deleteGameFiles(Container container, String name) {
-        FileUtils.delete(ToriiLibrary.gameDir(container, name));
-    }
-
     // ------------------------------------------------------------------ 复制
 
     private static boolean copyTree(File srcDir, File dstDir, String relPrefix, CopyCounter counter) {

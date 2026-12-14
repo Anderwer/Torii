@@ -315,7 +315,7 @@ public final class ToriiLibrary {
     }
 
     private static boolean writeShortcut(Container container, String name, String exeRel, String exeDos, File iconFile) {
-        cleanupName(name);
+        name = cleanupName(name);
         File desktop = desktopDir(container);
         if (!desktop.isDirectory() && !desktop.mkdirs()) return false;
 
@@ -396,33 +396,6 @@ public final class ToriiLibrary {
         // 用 game.dir()：游戏可能装在 C:\Galgame 之外，按 title 拼会删不到东西
         if (deleteFiles) FileUtils.delete(game.dir());
     }
-
-    /** 改名：库内目录跟着改；库外目录只改显示名，不动用户的安装位置。 */
-    public static boolean rename(Container container, ToriiGame game, String newName) {
-        newName = cleanupName(newName);
-        if (newName.isEmpty() || newName.equals(game.title)) return false;
-        if (shortcutFile(container, newName).exists()) return false;
-
-        File dir = game.dir();
-        File parent = dir.getParentFile();
-        boolean inLibrary = parent != null && parent.equals(gamesRoot(container));
-
-        File moved = null;
-        if (inLibrary) {
-            File newDir = gameDir(container, newName);
-            if (newDir.exists()) return false;
-            if (!dir.isDirectory() || !dir.renameTo(newDir)) return false;
-            moved = newDir;
-        }
-
-        if (!game.shortcutFile.renameTo(shortcutFile(container, newName))) {
-            if (moved != null) moved.renameTo(dir);
-            return false;
-        }
-        // 目录名变了（或没变）都要按新名字重新指向，否则 Exec 会留在旧路径
-        return registerAt(container, moved != null ? moved : dir, newName, game.exeRel(), game.iconFile);
-    }
-
     private static String cleanupName(String name) {
         return StringUtils.clearReservedChars(name == null ? "" : name).trim();
     }

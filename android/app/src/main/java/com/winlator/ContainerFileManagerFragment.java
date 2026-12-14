@@ -48,10 +48,6 @@ public class ContainerFileManagerFragment extends BaseFileManagerFragment<FileIn
     private String startPath;
     private Container container;
 
-    public ContainerFileManagerFragment(int containerId) {
-        this(containerId, null);
-    }
-
     public ContainerFileManagerFragment(int containerId, String startPath) {
         this.containerId = containerId;
         this.startPath = startPath;

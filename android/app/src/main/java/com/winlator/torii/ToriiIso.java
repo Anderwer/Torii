@@ -102,10 +102,6 @@ public final class ToriiIso {
         }
     }
 
-    public boolean isJoliet() {
-        return joliet;
-    }
-
     /** 列出整棵目录树（含空目录，不含根自身）。 */
     public List<Entry> list() throws IOException {
         List<Entry> out = new ArrayList<>();

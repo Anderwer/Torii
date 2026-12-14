@@ -115,11 +115,6 @@ public final class ToriiContainerProfile {
         container.saveData();
     }
 
-    /** 首次进入时给用户看的说明。 */
-    public static String onboardingHint() {
-        return "首次使用会解压 Wine 运行环境（约 100MB），需要几分钟。之后导入游戏即可点开就玩。";
-    }
-
     /**
      * DirectShow 一律换用原生 quartz。
      *

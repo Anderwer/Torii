@@ -300,7 +300,7 @@ public final class ToriiPatcher {
             boolean hasFile = false;
             for (File child : children) {
                 if (child.isDirectory()) {
-                    if (onlyDir != null) { onlyDir = null; hasFile = true; break; }
+                    if (onlyDir != null) { hasFile = true; break; }
                     onlyDir = child;
                 }
                 else hasFile = true;

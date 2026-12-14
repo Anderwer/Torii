@@ -111,17 +111,6 @@ public final class ToriiGame {
         return dir().isDirectory();
     }
 
-    /** 缓存过的字节数；尚未统计时为 -1。 */
-    private long cachedSize = -1;
-
-    public long size() {
-        return cachedSize;
-    }
-
-    public void setSize(long size) {
-        this.cachedSize = size;
-    }
-
     /** 发给 XServerDisplayActivity 的快捷方式路径。 */
     public String shortcutPath() {
         return shortcutFile.getAbsolutePath();

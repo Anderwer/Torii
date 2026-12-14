@@ -58,7 +58,6 @@ public class ToriiHomeFragment extends Fragment {
     private ToriiImporter.Scan pendingScan;
     /** 正在等补丁来源的那个游戏。 */
     private ToriiGame pendingPatchGame;
-    private final List<Container> pendingContainers = new ArrayList<>();
 
     @Nullable
     @Override
@@ -129,14 +128,11 @@ public class ToriiHomeFragment extends Fragment {
         // 顺手把旧容器的配置纠正到当前档位（驱动/CPU/HUD），
         // 让老用户升级后不需要进设置页手动改
         for (Container c : manager.getContainers()) ToriiContainerProfile.ensure(c);
-
-        games.clear();
-        games.addAll(ToriiLibrary.listAll(manager.getContainers()));
-        host.getGames().setValue(new ArrayList<>(games));
+        applyGames();
 
         // パッケージ版安装器只认自己的默认路径（实测「学☆王」装进 C:\Lump of Sugar\…），
-        // 这类目录不在 C:\Galgame 下，书架按约定扫不到。后台扫一遍 C 盘一层补登记，
-        // 有新增才重建列表，避免每帧无谓重绘。
+        // 这类目录不在 C:\Galgame 下，书架按约定扫不到。后台扫一遍 C 盘补登记，
+        // 有新增才重建列表，避免每次刷新都重绘。
         if (discoverRunning) return;
         discoverRunning = true;
         executor.execute(() -> {
@@ -156,12 +152,17 @@ public class ToriiHomeFragment extends Fragment {
             if (activity == null) return;
             activity.runOnUiThread(() -> {
                 if (getActivity() == null || manager == null) return;
-                games.clear();
-                games.addAll(ToriiLibrary.listAll(manager.getContainers()));
-                host.getGames().setValue(new ArrayList<>(games));
+                applyGames();
                 AppUtils.showToast(requireContext(), getString(R.string.torii_discover_added, found));
             });
         });
+    }
+
+    /** 把当前容器里的游戏灌进界面状态。 */
+    private void applyGames() {
+        games.clear();
+        games.addAll(ToriiLibrary.listAll(manager.getContainers()));
+        host.getGames().setValue(new ArrayList<>(games));
     }
 
     private void launchGame(ToriiGame game) {
@@ -361,7 +362,7 @@ public class ToriiHomeFragment extends Fragment {
 
     private void startPatchFromTree(ToriiGame game, Uri treeUri) {
         final File target = game.dir();
-        if (target == null || !target.isDirectory()) {
+        if (!target.isDirectory()) {
             AppUtils.showToast(requireContext(), getString(R.string.torii_patch_failed, "no target"));
             return;
         }
@@ -376,7 +377,7 @@ public class ToriiHomeFragment extends Fragment {
 
     private void startPatchFromZip(ToriiGame game, Uri zipUri) {
         final File target = game.dir();
-        if (target == null || !target.isDirectory()) {
+        if (!target.isDirectory()) {
             AppUtils.showToast(requireContext(), getString(R.string.torii_patch_failed, "no target"));
             return;
         }

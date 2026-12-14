@@ -1,6 +1,5 @@
 package com.winlator;
 
-import android.app.Activity;
 import android.app.PictureInPictureParams;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -104,12 +103,7 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-import java.io.BufferedReader;
 import java.io.File;
-import java.io.FileInputStream;
-import java.io.IOException;
-import java.io.InputStreamReader;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.concurrent.Executors;
@@ -956,15 +950,11 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     /** 读诊断文件首行；文件不存在或内容为空时返回 null。 */
     private static String readFirstLine(File file) {
         if (!file.isFile()) return null;
-        try (BufferedReader reader = new BufferedReader(new InputStreamReader(new FileInputStream(file), StandardCharsets.UTF_8))) {
-            String line = reader.readLine();
-            if (line == null) return null;
-            line = line.trim();
-            return line.isEmpty() ? null : line;
-        }
-        catch (IOException e) {
-            return null;
-        }
+        String text = FileUtils.readString(file);
+        if (text == null) return null;
+        int newline = text.indexOf('\n');
+        String line = (newline >= 0 ? text.substring(0, newline) : text).trim();
+        return line.isEmpty() ? null : line;
     }
 
     private void setupXEnvironment() {
@@ -1436,7 +1426,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         File wineSystem32Dir = new File(wineDir, "/lib/wine/x86_64-windows");
         File wineSysWoW64Dir = new File(wineDir, "/lib/wine/i386-windows");
         File containerSystem32Dir = new File(rootDir, RootFS.WINEPREFIX+"/drive_c/windows/system32");
-        File containerSysWoW64Dir = new File(rootDir, RootFS.WINEPREFIX+"/drive_c/windows/syswow64");;
+        File containerSysWoW64Dir = new File(rootDir, RootFS.WINEPREFIX+"/drive_c/windows/syswow64");
 
         for (String dll : dlls) {
             FileUtils.copy(new File(wineSysWoW64Dir, dll), new File(containerSysWoW64Dir, dll));
@@ -1530,17 +1520,9 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         return container;
     }
 
-    public RootFS getRootFs() {
-        return rootFS;
-    }
-
     public EnvVars getOverrideEnvVars() {
         if (overrideEnvVars == null) overrideEnvVars = new EnvVars();
         return overrideEnvVars;
-    }
-
-    public String getDXWrapper() {
-        return dxwrapper;
     }
 
     public void setDXWrapper(String dxwrapper) {
@@ -1561,10 +1543,6 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         int width = AppUtils.getScreenWidth();
         int height = AppUtils.getScreenHeight();
         return new ScreenInfo(width - (width % 2), height - (height % 2));
-    }
-
-    public String getWinComponents() {
-        return wincomponents;
     }
 
     public void setWinComponents(String wincomponents) {
@@ -1641,6 +1619,12 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     /** 原生 quartz.dll（Win7）在 syswow64 里的字节数。 */
     private static final long NATIVE_QUARTZ_SIZE = 1328128L;
 
+    /** 是不是 MOVIE 目录里的视频后缀（ISO 里被压成 8.3 短名的那些）。 */
+    private static boolean isMovieFile(String lowerName) {
+        return lowerName.endsWith(".mpg") || lowerName.endsWith(".mpeg")
+            || lowerName.endsWith(".wmv") || lowerName.endsWith(".avi");
+    }
+
     /**
      * 「跳过过场动画」开关：/sdcard/torii_skip_movie 存在时，把 MOVIE 目录里的
      * 视频文件临时改名加 .off，引擎发现文件不在就不进 DirectShow。
@@ -1662,13 +1646,13 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             String name = file.getName();
             String lower = name.toLowerCase(java.util.Locale.ENGLISH);
             if (skip) {
-                if (lower.endsWith(".mpg") || lower.endsWith(".mpeg") || lower.endsWith(".wmv") || lower.endsWith(".avi")) {
+                if (isMovieFile(lower)) {
                     if (file.renameTo(new File(movieDir, name + ".off"))) changed++;
                 }
             }
             else if (lower.endsWith(".off")) {
                 String base = name.substring(0, name.length() - 4).toLowerCase(java.util.Locale.ENGLISH);
-                if (base.endsWith(".mpg") || base.endsWith(".mpeg") || base.endsWith(".wmv") || base.endsWith(".avi")) {
+                if (isMovieFile(base)) {
                     if (file.renameTo(new File(movieDir, name.substring(0, name.length() - 4)))) changed++;
                 }
             }
@@ -1711,7 +1695,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         for (File f : all) {
             if (!f.isFile()) continue;
             String n = f.getName().toLowerCase(java.util.Locale.ENGLISH);
-            if (n.endsWith(".mpg") || n.endsWith(".mpeg") || n.endsWith(".wmv") || n.endsWith(".avi"))
+            if (isMovieFile(n))
                 vids.add(f);
         }
         if (vids.size() < 5) return;
