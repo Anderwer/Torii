@@ -1710,3 +1710,145 @@ o3d 都试过）。
 ### 版本
 
 0.5.44（versionCode 124）。
+## 54. 2026-12-14：加一条自定义 WINEDEBUG 通道，用来查「游戏启动即退」
+
+**问题**：真机上 GACKOH（学☆王 -THE ROYAL SEVEN STARS-，BGI/Ethornell 1.535）点开就退，
+黑一下就回游戏库。`torii_wine_debug` 的内置通道组合固定，想临时换
+`+d3d` / `+process` / `+seh` 只能改代码重装一次，排这种「进程正常 ExitProcess 而非崩溃」
+的问题时通道换来换去成本太高。
+
+**做法**：新增开关 `/sdcard/torii_winedebug`，首行整行当作 `WINEDEBUG` 原样传给 wine，
+优先级高于 `torii_wine_debug` / `torii_file_trace` / 设置里的通道，同时放行
+`BOX64_WINEDBG=1`（崩溃时能拿到带符号回溯）。文件不存在或首行为空时行为不变。
+
+**影响范围**：
+- `XServerDisplayActivity`：新增 `customWineDebug` 字段、`readFirstLine()` 工具方法、
+  `enableLogs` 判定和 `WINEDEBUG` 分支各加一条判断。
+- 不影响 `torii_wine_debug` / `torii_file_trace` 原有语义，也不改用户设置。
+- 用户可感知：无。纯诊断入口。
+
+**验证方式**：
+- `printf '+err,+warn,+file' > /sdcard/torii_winedebug`，启动任意游戏，
+  `Download/torii-wine.log` 里只剩 file 通道，`+d3d` 换成 `+process` 立即生效。
+- 删掉文件回到默认行为。
+
+**这一轮查到的 GACKOH 结论**（留给下次接着查）：
+- 进程不是崩溃，是 `LdrShutdownProcess`，即 `ExitProcess(0)`；没有 page fault、
+  没有 unhandled exception、没有 MessageBox。
+- `+win` 显示游戏窗口确实建出来了（896x640 的 surface，drawable 800x600），
+  首帧也 flush 了，然后销毁窗口退出。
+- 游戏只打开了 `sjis_ext.bin`、`system.arc`、`Gackoh`（16 字节 `0123456789ABCDEF`），
+  **从没打开 `BGI.hvl`、`sysgrp.arc`、`data0*.arc`**；`+d3d` 全通道零输出，
+  说明 `Direct3DCreate9` 一次都没被调用。
+- `system.arc` 是 `PackFile` 格式，里面只有一条 `ipl._bp`（48 字节，`DSC FORMAT 1.00`）。
+  卡点就在「读完 system.arc、解 ipl._bp 之后」到「加载 BGI.hvl」之间。
+- 换 `dxwrapper=dxvk` / `dxwrapper=wined3d`（Vulkan → OpenGL）结果完全一致。
+- **踩坑**：`C:\Galgame\GACKOH` 是 rootfs 里 `drive_c` 的真实副本，**不是** `/sdcard/Galgame`
+  的软链。在 `/sdcard` 上 mv 掉 `winmm.dll` / `d3d9.dll` 对游戏毫无影响，
+  白测了两轮。要改 rootfs 里的文件，adb 没有可写路径，只能走 `Z:` 从 wine 侧动。
+
+**这一轮又排除的项 + 新拿到的实验通道**：
+- `/sdcard/Galgame/GACKOH` 那份（含 UIF 补丁）在 rootfs 里有独立副本，adb 改不到；
+  但 `winlator://launch?dir=/sdcard/Galgame/GACKOH&exe=Gackoh_lc.exe` 会把它挂成
+  `W:` 盘再跑，于是能直接拿可写的 `/sdcard` 副本做对照实验。以后调「导入后只有某个
+  DLL 要换」的场景都用这个口子，不用重新导入 3.8 GB。
+- 在这个通道下把 `winmm.dll`、`d3d9.dll`、`sjis_ext.bin`、`uif_config.json`、
+  `WenQuanYi_msgothic.otf` 全部挪走再跑：行为一模一样（仍然在 `system.arc` 之后退出），
+  **UIF 汉化补丁不是原因**。
+- 把 `system.arc` 也挪走再跑：一样。说明不是 `ipl._bp` 解不出来，而是更靠后的
+  「加载 `BGI.hvl` / `sysprg.arc`」这一步没发生。
+- `installer.arc`（`PackFile`，13 条）里只有 `launcher._bp` + `sys_laun_001..012`，
+  是安装器脚本，不含运行时文件。运行时文件应在 `sysprg.arc`(264 KB) / `sysgrp.arc`(19.6 MB)，
+  而这两个文件引擎从头到尾没打开过。
+- 结论方向：这份「网盘汉化整合包」很可能本身就不是完整的运行时安装结果，
+  或者 `Gackoh`（16 字节 `0123456789ABCDEF`）这个序列号占位符让引擎在加载虚拟机前放弃。
+  下一步应先换一份原始安装版资源做对照，再决定要不要在 Torii 侧兜。
+
+## 55. 2026-12-14：装好的游戏找不到 —— 自动发现 + 就地登记
+
+**问题**：GACKOH（学☆王）是パッケージ版光盘，必须跑盘里的 `Setup.exe` 安装。但 BGI 的安装器
+只认自己的默认路径，实测装进 `C:\Lump of Sugar\学☆王 - THE ROYAL SEVEN STARS` ——
+不在 `C:\Galgame` 下，而 `ToriiLibrary.list()` 只扫容器 Desktop 的 `.desktop`，所以书架里
+什么都不出现，用户看到的是「装完了却没了」。
+
+同时 `menu_item_send_to_desktop` 这个菜单项从 Winlator 继承过来一直是死入口：
+XML 里有、`setVisible(false)` 硬藏、`switch` 里没有分支。
+
+**做法**：
+1. `ToriiLibrary.registerAt(container, dir, name, exeRel, icon)` —— 新增，把容器里**任意位置**
+   的目录就地登记成游戏，`exeDos` 用 `WineUtils.unixToDOSPath` 现算，不要求目录名等于游戏名。
+   原来的 `register()` 改成算好 `exeDos` 后委托给新抽出的 `writeShortcut()`，行为不变。
+2. `ToriiLibrary.autoDiscover(container)` —— 新增。扫 C 盘**一层**：跳过系统目录
+   （`windows`/`program files`/`users`/`programdata`… 见 `ROOT_DIR_SKIP`）、跳过 `C:\Galgame`、
+   跳过已登记的，用现成的 `findExeCandidates` 挑主程序，主程序 `< 200 KB` 的不算
+   （挡掉配置工具）。安装器常套一层厂商目录且只有一个子目录，这种情况下沉一层，取名更准。
+3. `ToriiHomeFragment.reload()` 在后台 executor 里跑 `autoDiscover`，有新增才重建列表并
+   toast「发现 N 个新装好的游戏」；`discoverRunning` 防重入，避免刷新频繁时重复扫描。
+4. `ContainerFileManagerFragment`：把死入口接上，改名 `menu_item_add_to_library`（「加入游戏库」），
+   只在目录上显示，点了调 `registerAt`。手动兜底，自动发现漏了也能自己加。
+
+**影响范围**：
+- `ToriiLibrary`（新增 2 个方法 + 1 个私有 helper + 2 张常量表）
+- `ToriiHomeFragment`（reload 里加后台发现）
+- `ContainerFileManagerFragment`（菜单项 + `addToLibrary`）
+- `strings.xml`：删 `send_to_desktop`，新增 `torii_add_to_library` /
+  `torii_add_to_library_done` / `torii_add_to_library_failed` /
+  `torii_add_to_library_no_exe` / `torii_discover_added`
+- `file_manager_popup_menu.xml`：菜单项 id 换成 `menu_item_add_to_library`
+- 不改 `C:\Galgame` 的既有约定，也不动用户文件；误判最多多一个可删的快捷方式。
+
+**验证方式**：
+- 真机 GACKOH 装在 `C:\Lump of Sugar\…`，打开 Torii 首页应弹「发现 1 个新装好的游戏」，
+  书架出现该条目。
+- 容器文件管理器里长按任意含 exe 的目录 → 「加入游戏库」→ 出现 toast，书架同步。
+- 回归：`C:\Galgame` 下原有游戏列表不变（`autoDiscover` 先判 `.desktop` 是否已存在）。
+
+**补丁（同日）：「启动文件」对话框选不到 Setup.exe**
+
+用户反馈：光盘版游戏必须跑盘里的 `Setup.exe`，但 Torii 的「启动文件」选择器里没有它，
+而这是用户改启动项的唯一入口，等于光盘版装不了。
+
+原因：`findExeCandidates` 用 `EXE_BLACKLIST` 无条件过滤，把 `setup`/`install`/`uninst`
+一起挡了。这份黑名单的本意是「自动推荐主程序时别把安装器当游戏」，但手动挑选时不该生效。
+
+做法：`findExeCandidates` 加三参重载 `includeInstallers`，`collectExe` 跟着加参数；
+两参版本保持 false，所以 `autoDiscover`、`addToLibrary`、`ToriiImporter.scanDirectory`
+行为完全不变。只有 `ToriiHomeFragment.pickLaunchExe` 传 true。
+排序里新增一条 `isInstallProgram` 规则：安装/维护程序永远排最后，
+所以默认选中项仍是主程序，不会因为多了几个安装器而点错。
+
+影响范围：`ToriiLibrary`（一个重载 + 一条排序规则）、`ToriiHomeFragment.pickLaunchExe`。
+验证：`GACKOH` 条目点「启动文件」应能同时看到 `Gackoh.exe` / `Gackoh_lc.exe` /
+`BGIForInstalling.exe` / `BHVC.exe` / `Setup.exe` / `UnInstaller.exe` /
+`UpdaterForGackoh100.exe`，其中安装器在末尾。
+
+**修 BUG（同日）：自动登记出来的游戏提示「找不到游戏目录」，补丁也打不上**
+
+用户连着第三次反馈：新装好的游戏点启动弹「找不到游戏目录」，打补丁也报 no target。
+
+原因：上一节的 `registerAt` 虽然把 `.desktop` 的 `Exec` 写成了真实路径
+（`C:\Lump of Sugar\学☆王 - …\Gackoh.exe`），但 `ToriiGame.dir()` 一直硬编码
+`ToriiLibrary.gameDir(container, title)`，也就是 `C:\Galgame\<title>`。
+那个目录当然不存在 → `isAvailable()` 假 → `launchGame` 直接弹「目录没了」，
+`startPatchFromTree` / `startPatchFromZip` 也走同一个 `dir()`，于是补丁同样报 no target。
+一条 bug，三个症状。
+
+做法：
+1. `ToriiGame.dir()` 改成优先按 `.desktop` 里 `Exec` 记录的 DOS 路径反推目录
+   （新增私有 `recordedDir()`，用 `WineUtils.dosToUnixPath` 转回宿主路径）。
+   反推不出来才回退老的 `gameDir(container, title)`，所以 `C:\Galgame` 下的老条目行为不变。
+2. 四个跟着 `dir()` 走的地方一起修，否则改完启动还是错的：
+   - `setLaunchExe`：改 `registerAt(game.dir(), …)`。原来走 `register`，用户一换启动文件
+     就把 `Exec` 改回 `C:\Galgame\<title>`，等于又把条目弄坏。
+   - `setCustomCover`：同上。
+   - `remove(deleteFiles=true)`：删 `game.dir()`，原来按 title 拼会删不到东西。
+   - `rename`：目录在 `C:\Galgame` 下才搬目录；装在库外的只改显示名，
+     不动用户的安装位置，改名后按新名字重新 `registerAt` 指向原目录。
+
+影响范围：`ToriiGame`（`dir()` + import WineUtils）、`ToriiLibrary`（四个方法）。
+不需要重新登记已有条目 —— `.desktop` 里早就有正确路径，装上就生效。
+
+验证：
+- 点「学☆王 - THE R…」应能直接进游戏，不再弹「找不到游戏目录」。
+- 该条目上打补丁（zip / 文件夹）应能写进 `C:\Lump of Sugar\学☆王 - …`。
+- 回归：`C:\Galgame` 下的老游戏启动、改名、换启动文件、换封面、删除文件都照旧。

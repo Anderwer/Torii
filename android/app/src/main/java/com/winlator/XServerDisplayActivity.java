@@ -104,7 +104,12 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.io.BufferedReader;
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.concurrent.Executors;
@@ -157,6 +162,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     private boolean debugWine;
     /** 文件名追踪开关：/sdcard/torii_file_trace 存在时 WINEDEBUG=+file，用来确认引擎到底开了哪个文件 */
     private boolean fileTrace;
+    /** 自定义通道开关：/sdcard/torii_winedebug 首行内容直接当 WINEDEBUG，排「启动即退」时按需开通道而不用改代码重装 */
+    private String customWineDebug;
     /** 本次会话是否把汉化补丁的 LocaleEmulator 换成了空桩（换过就要把语言切成日文） */
     private boolean localeEmulatorPatched;
     /** 这次会话是否已经把「游戏窗口尺寸」学进容器配置（只学一次） */
@@ -220,7 +227,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         File legacyDebugFlag = new File(android.os.Environment.getExternalStorageDirectory(), "galbox_wine_debug");
         debugWine = debugFlag.exists() || legacyDebugFlag.exists();
         fileTrace = new File(android.os.Environment.getExternalStorageDirectory(), "torii_file_trace").exists();
-        boolean enableLogs = debugWine || fileTrace || preferences.getBoolean("enable_wine_debug", false) || preferences.getInt("box64_logs", 0) >= 1;
+        customWineDebug = readFirstLine(new File(android.os.Environment.getExternalStorageDirectory(), "torii_winedebug"));
+        boolean enableLogs = customWineDebug != null || debugWine || fileTrace || preferences.getBoolean("enable_wine_debug", false) || preferences.getInt("box64_logs", 0) >= 1;
         ProcessHelper.logToFile = enableLogs;
         if (enableLogs) ProcessHelper.addDebugCallback(debugDialog = new DebugDialog(this));
         Menu menu = navigationView.getMenu();
@@ -945,6 +953,20 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         if (containerDataChanged) container.saveData();
     }
 
+    /** 读诊断文件首行；文件不存在或内容为空时返回 null。 */
+    private static String readFirstLine(File file) {
+        if (!file.isFile()) return null;
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(new FileInputStream(file), StandardCharsets.UTF_8))) {
+            String line = reader.readLine();
+            if (line == null) return null;
+            line = line.trim();
+            return line.isEmpty() ? null : line;
+        }
+        catch (IOException e) {
+            return null;
+        }
+    }
+
     private void setupXEnvironment() {
         String rootPath = rootFS.getRootDir().getPath();
         envVars.put("MESA_DEBUG", "silent");
@@ -954,7 +976,13 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
         boolean enableWineDebug = preferences.getBoolean("enable_wine_debug", false);
         String wineDebugChannels = preferences.getString("wine_debug_channels", SettingsPrefs.DEFAULT_WINE_DEBUG_CHANNELS);
-        if (fileTrace) {
+        if (customWineDebug != null) {
+            // 自定义通道优先：文件首行写什么就用什么（如 "+d3d,+win,+relay"），排「启动即退」时不用改代码。
+            // 同时放行 winedbg，崩溃时日志里有带符号的回溯。
+            envVars.put("WINEDEBUG", customWineDebug);
+            envVars.put("BOX64_WINEDBG", "1");
+        }
+        else if (fileTrace) {
             // 只开文件名通道：确认引擎到底打开了哪个文件（补丁文件到底有没有被读）。
             // 单独一个开关，避免和 +module 之类混在一起把日志撑爆。
             envVars.put("WINEDEBUG", "+file");

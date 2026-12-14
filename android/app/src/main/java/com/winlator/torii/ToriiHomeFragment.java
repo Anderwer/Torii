@@ -46,6 +46,8 @@ public class ToriiHomeFragment extends Fragment {
     private ContainerManager manager;
     private final List<ToriiGame> games = new ArrayList<>();
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
+    /** 自动发现是否正在跑，防止 reload 频繁触发时排队重扫。只在工作线程读写。 */
+    private boolean discoverRunning;
     private final ToriiLibraryHost host = new ToriiLibraryHost();
 
     /** 正在进行的任务是否已被取消。 */
@@ -131,6 +133,35 @@ public class ToriiHomeFragment extends Fragment {
         games.clear();
         games.addAll(ToriiLibrary.listAll(manager.getContainers()));
         host.getGames().setValue(new ArrayList<>(games));
+
+        // パッケージ版安装器只认自己的默认路径（实测「学☆王」装进 C:\Lump of Sugar\…），
+        // 这类目录不在 C:\Galgame 下，书架按约定扫不到。后台扫一遍 C 盘一层补登记，
+        // 有新增才重建列表，避免每帧无谓重绘。
+        if (discoverRunning) return;
+        discoverRunning = true;
+        executor.execute(() -> {
+            int added = 0;
+            try {
+                for (Container c : manager.getContainers()) added += ToriiLibrary.autoDiscover(c);
+            }
+            catch (Throwable ignored) {
+            }
+            finally {
+                discoverRunning = false;
+            }
+            if (added <= 0) return;
+
+            final int found = added;
+            Activity activity = getActivity();
+            if (activity == null) return;
+            activity.runOnUiThread(() -> {
+                if (getActivity() == null || manager == null) return;
+                games.clear();
+                games.addAll(ToriiLibrary.listAll(manager.getContainers()));
+                host.getGames().setValue(new ArrayList<>(games));
+                AppUtils.showToast(requireContext(), getString(R.string.torii_discover_added, found));
+            });
+        });
     }
 
     private void launchGame(ToriiGame game) {
@@ -159,7 +190,10 @@ public class ToriiHomeFragment extends Fragment {
 
     private void pickLaunchExe(ToriiGame game) {
         executor.execute(() -> {
-            final List<ToriiLibrary.ExeCandidate> candidates = ToriiLibrary.findExeCandidates(game.dir(), game.title);
+            // 手动挑启动文件：installers 也要列出来，否则光盘版的 Setup.exe 在这里选不到，
+            // 用户就没办法把游戏装进容器。排序里安装器排在最后，默认项仍是主程序。
+            final List<ToriiLibrary.ExeCandidate> candidates =
+                ToriiLibrary.findExeCandidates(game.dir(), game.title, true);
             Activity activity = getActivity();
             if (activity == null) return;
             activity.runOnUiThread(() -> {

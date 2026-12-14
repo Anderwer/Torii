@@ -30,6 +30,7 @@ import com.winlator.core.AppUtils;
 import com.winlator.core.FileUtils;
 import com.winlator.core.StringUtils;
 import com.winlator.core.WineUtils;
+import com.winlator.torii.ToriiLibrary;
 import com.winlator.win32.MSIcon;
 import com.winlator.win32.MSLink;
 import com.winlator.win32.PEParser;
@@ -330,7 +331,10 @@ public class ContainerFileManagerFragment extends BaseFileManagerFragment<FileIn
 
             Menu menu = listItemMenu.getMenu();
             menu.findItem(R.id.menu_item_settings).setVisible(false);
-            menu.findItem(R.id.menu_item_send_to_desktop).setVisible(false);
+            // 目录才能登记成游戏：パッケージ版安装器会装到自己的默认路径，书架看不到，
+            // 需要用户就地把它加进库。文件没有这个语义。
+            menu.findItem(R.id.menu_item_add_to_library)
+                .setVisible(file.type == FileInfo.Type.DIRECTORY && !folderStack.isEmpty());
 
             if (folderStack.isEmpty()) {
                 menu.findItem(R.id.menu_item_cut).setVisible(false);
@@ -363,6 +367,9 @@ public class ContainerFileManagerFragment extends BaseFileManagerFragment<FileIn
                     case R.id.menu_item_add_favorite:
                         addFavorite(file);
                         break;
+                    case R.id.menu_item_add_to_library:
+                        addToLibrary(file);
+                        break;
                     case R.id.menu_item_info:
                         (new FileInfoDialog(context, file, container)).show();
                         break;
@@ -370,6 +377,27 @@ public class ContainerFileManagerFragment extends BaseFileManagerFragment<FileIn
                 return true;
             });
             listItemMenu.show();
+        }
+
+        /** 把当前目录就地登记成游戏，不动文件。用于安装器把游戏装到自己的默认路径时。 */
+        private void addToLibrary(FileInfo file) {
+            Context context = getContext();
+            File dir = file.toFile();
+            if (context == null || !dir.isDirectory()) return;
+
+            List<ToriiLibrary.ExeCandidate> candidates = ToriiLibrary.findExeCandidates(dir, dir.getName());
+            if (candidates.isEmpty()) {
+                AppUtils.showToast(context, R.string.torii_add_to_library_no_exe);
+                return;
+            }
+
+            String name = dir.getName();
+            if (ToriiLibrary.registerAt(container, dir, name, candidates.get(0).relativePath, null)) {
+                AppUtils.showToast(context, context.getString(R.string.torii_add_to_library_done, name));
+            }
+            else {
+                AppUtils.showToast(context, R.string.torii_add_to_library_failed);
+            }
         }
 
         private void openFile(FileInfo file) {

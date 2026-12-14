@@ -192,7 +192,11 @@
     <!-- Control element range names -->
 
     <!-- Binding display names -->
-    <string name="send_to_desktop">Add to Home Screen</string>
+    <string name="torii_add_to_library">加入游戏库</string>
+    <string name="torii_add_to_library_done">已加入游戏库：%1$s</string>
+    <string name="torii_add_to_library_failed">这个目录加不进去</string>
+    <string name="torii_add_to_library_no_exe">这个目录里没有可启动的程序</string>
+    <string name="torii_discover_added">发现 %1$d 个新装好的游戏</string>
     <string name="shortcut_not_found">Shortcut not found</string>
     <string name="fgs_notification_content_container_background">A container session is running in the background</string>
     <string name="fgs_notification_content_container_foreground">There is a container session running</string>

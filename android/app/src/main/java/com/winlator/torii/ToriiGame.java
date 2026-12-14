@@ -4,6 +4,7 @@ import android.graphics.Bitmap;
 
 import com.winlator.container.Container;
 import com.winlator.container.Shortcut;
+import com.winlator.core.WineUtils;
 
 import java.io.File;
 
@@ -81,9 +82,28 @@ public final class ToriiGame {
         return exeRel;
     }
 
-    /** 游戏在宿主文件系统上的目录。 */
+    /**
+     * 游戏在宿主文件系统上的目录。
+     *
+     * <p>优先按 `.desktop` 里记录的 DOS 路径反推。光盘版安装器会把游戏装到自己的默认路径
+     * （实测 {@code C:\Lump of Sugar\…}），{@link ToriiLibrary#registerAt} 登记的正是这种目录；
+     * 老条目记的是 {@code C:\Galgame\<title>\<exe>}，反推结果和以前完全一致。
+     * 两条路都拿不到时回退到老约定，让 {@link #isAvailable()} 能正确报「目录没了」。
+     */
     public File dir() {
-        return ToriiLibrary.gameDir(container, title);
+        File recorded = recordedDir();
+        return recorded != null ? recorded : ToriiLibrary.gameDir(container, title);
+    }
+
+    private File recordedDir() {
+        if (exeDosPath == null || exeDosPath.isEmpty()) return null;
+        String p = exeDosPath.replace('/', '\\');
+        int slash = p.lastIndexOf('\\');
+        // "C:\x" 至少要有盘符 + 一层目录，"C:" 这种残路径不算
+        if (slash < 3) return null;
+        String unix = WineUtils.dosToUnixPath(p.substring(0, slash), container);
+        if (unix == null || unix.isEmpty()) return null;
+        return new File(unix);
     }
 
     /** 是否还能找到游戏目录（用户可能手动删了）。 */

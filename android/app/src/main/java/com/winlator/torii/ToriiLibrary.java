@@ -4,6 +4,7 @@ import com.winlator.container.Container;
 import com.winlator.container.Shortcut;
 import com.winlator.core.FileUtils;
 import com.winlator.core.StringUtils;
+import com.winlator.core.WineUtils;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -38,6 +39,17 @@ public final class ToriiLibrary {
         "vcredist", "vc_redist", "dotnet", "redist", "delete", "remove",
         "register", "activator", "readme", "manual"
     };
+
+    /** C 盘根下不可能是「游戏安装目录」的名字（小写，等值或前缀匹配）。 */
+    private static final String[] ROOT_DIR_SKIP = {
+        "windows", "program files", "programdata", "users", "$recycle.bin",
+        "system volume information", "temp", "tmp", "recycler", "recovery",
+        "perflogs", "intel", "amd", "nvidia", "drivers", "msocache", "config.msi",
+        "documents and settings", "boot", "efi"
+    };
+
+    /** 自动发现时主程序至少这么大才算游戏，用来挡掉配置工具和小编号启动器。 */
+    private static final long AUTO_MIN_EXE_BYTES = 200L * 1024L;
 
     private ToriiLibrary() {}
 
@@ -100,10 +112,68 @@ public final class ToriiLibrary {
         return out;
     }
 
-    /** 某个目录里可作启动项的 exe 候选，已排序。 */
+    /**
+     * 自动发现 C 盘根下「像游戏」但还没登记的目录，并登记进游戏库。
+     *
+     * <p>动机：パッケージ版安装器只认自己的默认路径。实测「学☆王」的 {@code Setup.exe}
+     * 把游戏装进 {@code C:\Lump of Sugar\学☆王 - THE ROYAL SEVEN STARS}，不在
+     * {@link #GAMES_DIR_NAME} 下，书架按约定扫不到，用户会以为「装完了却没了」。
+     *
+     * <p>只在刷新时扫 C 盘一层：排除系统目录、要求主程序够大、已经登记过的跳过。
+     * 误判的代价也只是一个可删的快捷方式，不会动用户文件。
+     *
+     * @return 本次新登记的数量
+     */
+    public static int autoDiscover(Container container) {
+        File driveC = new File(container.getRootDir(), ".wine/drive_c");
+        File[] dirs = driveC.listFiles();
+        if (dirs == null) return 0;
+
+        int added = 0;
+        for (File dir : dirs) {
+            if (!dir.isDirectory()) continue;
+            if (isRootDirSkipped(dir.getName().toLowerCase(Locale.ROOT))) continue;
+
+            // 安装器常套一层厂商目录（Lump of Sugar\学☆王），只有唯一子目录时下沉一层，取名更准。
+            File target = dir;
+            File[] children = dir.listFiles();
+            if (children != null && children.length == 1 && children[0].isDirectory()) {
+                File only = children[0];
+                List<ExeCandidate> inner = findExeCandidates(only, only.getName());
+                if (!inner.isEmpty() && inner.get(0).size >= AUTO_MIN_EXE_BYTES) target = only;
+            }
+
+            String name = target.getName();
+            if (shortcutFile(container, name).isFile()) continue;
+
+            List<ExeCandidate> candidates = findExeCandidates(target, name);
+            if (candidates.isEmpty() || candidates.get(0).size < AUTO_MIN_EXE_BYTES) continue;
+            if (registerAt(container, target, name, candidates.get(0).relativePath, null)) added++;
+        }
+        return added;
+    }
+
+    private static boolean isRootDirSkipped(String lowerName) {
+        if (lowerName.equals(GAMES_DIR_NAME.toLowerCase(Locale.ROOT))) return true;
+        for (String skip : ROOT_DIR_SKIP) if (lowerName.equals(skip) || lowerName.startsWith(skip)) return true;
+        return false;
+    }
+
+    /** 某个目录里可作启动项的 exe 候选，已排序。安装/维护类程序会被排除。 */
     public static List<ExeCandidate> findExeCandidates(File dir, String hintName) {
+        return findExeCandidates(dir, hintName, false);
+    }
+
+    /**
+     * @param includeInstallers true 时把 {@code setup} / {@code install} / {@code uninst} 这类
+     *        安装维护程序也列进候选。自动推荐主程序必须传 false（否则会把安装器当成游戏），
+     *        而用户手动挑启动文件、或想先跑光盘自带的安装器时必须传 true —— 否则用户在
+     *        「启动文件」对话框里根本选不到 {@code Setup.exe}，光盘版的游戏就没法装。
+     *        这些程序在排序里会被压到最后，不影响默认选中项。
+     */
+    public static List<ExeCandidate> findExeCandidates(File dir, String hintName, boolean includeInstallers) {
         List<ExeCandidate> out = new ArrayList<>();
-        collectExe(dir, "", out, 0, 2);
+        collectExe(dir, "", out, 0, 2, includeInstallers);
         if (out.isEmpty()) return out;
 
         final String hint = hintName == null ? "" : normalize(hintName);
@@ -116,6 +186,10 @@ public final class ToriiLibrary {
                 boolean sa = isStartupLauncher(a);
                 boolean sb = isStartupLauncher(b);
                 if (sa != sb) return sa ? -1 : 1;
+                // 0.5) 手动挑启动文件时安装/维护程序也在候选里，永远排到最后。
+                boolean ia = isInstallProgram(a);
+                boolean ib = isInstallProgram(b);
+                if (ia != ib) return ia ? 1 : -1;
                 // 1) 名字与游戏名相关的优先
                 boolean ma = !hint.isEmpty() && normalize(a.baseName).contains(hint);
                 boolean mb = !hint.isEmpty() && normalize(b.baseName).contains(hint);
@@ -130,13 +204,18 @@ public final class ToriiLibrary {
         return out;
     }
 
+    /** 是否是安装/维护类程序。 */
+    private static boolean isInstallProgram(ExeCandidate c) {
+        return isBlacklisted(c.baseName);
+    }
+
     /** 是否是 Galgame 惯用的 startup 启动器。 */
     private static boolean isStartupLauncher(ExeCandidate c) {
         String base = stripExtension(c.baseName).toLowerCase(Locale.ROOT);
         return base.equals("startup") || base.equals("start") || base.equals("launch");
     }
 
-    private static void collectExe(File dir, String prefix, List<ExeCandidate> out, int depth, int maxDepth) {
+    private static void collectExe(File dir, String prefix, List<ExeCandidate> out, int depth, int maxDepth, boolean includeInstallers) {
         if (dir == null || !dir.isDirectory() || depth > maxDepth) return;
         File[] files = dir.listFiles();
         if (files == null) return;
@@ -146,11 +225,11 @@ public final class ToriiLibrary {
             if (file.isDirectory()) {
                 // 只递归一层子目录（游戏主程序常在 bin/ 之类下面），跳过明显的资源目录
                 if (depth + 1 > 1 || isResourceDir(name)) continue;
-                collectExe(file, prefix + name + "/", out, depth + 1, maxDepth);
+                collectExe(file, prefix + name + "/", out, depth + 1, maxDepth, includeInstallers);
                 continue;
             }
             if (!name.toLowerCase(Locale.ROOT).endsWith(".exe")) continue;
-            if (isBlacklisted(name)) continue;
+            if (!includeInstallers && isBlacklisted(name)) continue;
             out.add(new ExeCandidate(file, prefix + name, file.length(), depth));
         }
     }
@@ -184,11 +263,32 @@ public final class ToriiLibrary {
      * @param iconFile  已生成的图标 PNG，可为 null
      */
     public static boolean register(Container container, String name, String exeRel, File iconFile) {
+        String exeDos = "C:\\" + GAMES_DIR_NAME + "\\" + name + "\\" + exeRel.replace('/', '\\');
+        return writeShortcut(container, name, exeRel, exeDos, iconFile);
+    }
+
+    /**
+     * 把容器里<b>任意位置</b>的目录登记为游戏，不要求它在 {@code C:\Galgame} 下。
+     *
+     * <p>パッケージ版的 {@code Setup.exe} 会按自己的默认路径安装，实测「学☆王」装进
+     * {@code C:\Lump of Sugar\学☆王 - THE ROYAL SEVEN STARS}。这类目录不在游戏库里，
+     * 书架按 {@code C:\Galgame} 扫根本看不到，用户只能再复制一份进游戏库（3.6 GB）。
+     * 有了这个方法就能就地登记。
+     */
+    public static boolean registerAt(Container container, File dir, String name, String exeRel, File iconFile) {
+        if (dir == null || !dir.isDirectory()) return false;
+        if (exeRel == null || exeRel.isEmpty()) return false;
+        String dirDos = WineUtils.unixToDOSPath(dir.getAbsolutePath(), container);
+        if (dirDos == null || dirDos.isEmpty()) return false;
+        String exeDos = (dirDos.endsWith("\\") ? dirDos : dirDos+"\\")+exeRel.replace('/', '\\');
+        return writeShortcut(container, name, exeRel, exeDos, iconFile);
+    }
+
+    private static boolean writeShortcut(Container container, String name, String exeRel, String exeDos, File iconFile) {
         cleanupName(name);
         File desktop = desktopDir(container);
         if (!desktop.isDirectory() && !desktop.mkdirs()) return false;
 
-        String exeDos = "C:\\" + GAMES_DIR_NAME + "\\" + name + "\\" + exeRel.replace('/', '\\');
         // .desktop 的 Exec 走两层转义：规范本身转义一次，StringUtils.unescapeDOSPath 再Eating两次。
         // 实测在 Exec 里写 4 个反斜杠，Shortcut.path 才能还原成 C:\Galgame\<name>\<exe>。
         String exeDosEscaped = exeDos.replace("\\", "\\\\\\\\");
@@ -223,7 +323,9 @@ public final class ToriiLibrary {
 
     /** 切换某个游戏的启动 exe（不移动文件，只重写 .desktop）。 */
     public static boolean setLaunchExe(Container container, ToriiGame game, String exeRel) {
-        return register(container, game.title, exeRel, game.iconFile);
+        // 走 registerAt：游戏可能装在 C:\Galgame 之外（光盘版安装器），
+        // 用 register 会把 Exec 改写成 C:\Galgame\<title>\… 从而指丢。
+        return registerAt(container, game.dir(), game.title, exeRel, game.iconFile);
     }
 
     /**
@@ -238,7 +340,7 @@ public final class ToriiLibrary {
         File stamped = new File(pngFile.getParentFile(),
                 safe + "_c" + (System.currentTimeMillis() / 1000L) + ".png");
         if (!pngFile.renameTo(stamped)) return false;
-        boolean ok = register(container, game.title, game.exeRel(), stamped);
+        boolean ok = registerAt(container, game.dir(), game.title, game.exeRel(), stamped);
         // register 已把图片复制进容器 icons 目录，临时文件可以删掉
         stamped.delete();
         return ok;
@@ -252,33 +354,38 @@ public final class ToriiLibrary {
         shortcut.saveData();
     }
 
-    /** 从库中移除（可选择同时删掉 C 盘里的游戏目录）。 */
+    /** 从库中移除（可选择同时删掉游戏目录）。 */
     public static void remove(Container container, ToriiGame game, boolean deleteFiles) {
         if (game.shortcutFile.isFile()) game.shortcutFile.delete();
         if (game.iconFile != null && game.iconFile.isFile()) game.iconFile.delete();
-        if (deleteFiles) {
-            File dir = gameDir(container, game.title);
-            FileUtils.delete(dir);
-        }
+        // 用 game.dir()：游戏可能装在 C:\Galgame 之外，按 title 拼会删不到东西
+        if (deleteFiles) FileUtils.delete(game.dir());
     }
 
-    /** 改名：目录、.desktop、图标一起改。 */
+    /** 改名：库内目录跟着改；库外目录只改显示名，不动用户的安装位置。 */
     public static boolean rename(Container container, ToriiGame game, String newName) {
         newName = cleanupName(newName);
         if (newName.isEmpty() || newName.equals(game.title)) return false;
+        if (shortcutFile(container, newName).exists()) return false;
 
-        File oldDir = gameDir(container, game.title);
-        File newDir = gameDir(container, newName);
-        if (newDir.exists()) return false;
+        File dir = game.dir();
+        File parent = dir.getParentFile();
+        boolean inLibrary = parent != null && parent.equals(gamesRoot(container));
 
-        if (oldDir.isDirectory() && !oldDir.renameTo(newDir)) return false;
-        if (game.shortcutFile.isFile() && !game.shortcutFile.renameTo(shortcutFile(container, newName))) {
-            if (oldDir.isDirectory()) newDir.renameTo(oldDir);
+        File moved = null;
+        if (inLibrary) {
+            File newDir = gameDir(container, newName);
+            if (newDir.exists()) return false;
+            if (!dir.isDirectory() || !dir.renameTo(newDir)) return false;
+            moved = newDir;
+        }
+
+        if (!game.shortcutFile.renameTo(shortcutFile(container, newName))) {
+            if (moved != null) moved.renameTo(dir);
             return false;
         }
-        // 目录名变了，.desktop 里的路径要跟着改
-        register(container, newName, game.exeRel(), game.iconFile);
-        return true;
+        // 目录名变了（或没变）都要按新名字重新指向，否则 Exec 会留在旧路径
+        return registerAt(container, moved != null ? moved : dir, newName, game.exeRel(), game.iconFile);
     }
 
     private static String cleanupName(String name) {
