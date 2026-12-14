@@ -133,24 +133,54 @@ public final class ToriiLibrary {
         for (File dir : dirs) {
             if (!dir.isDirectory()) continue;
             if (isRootDirSkipped(dir.getName().toLowerCase(Locale.ROOT))) continue;
-
-            // 安装器常套一层厂商目录（Lump of Sugar\学☆王），只有唯一子目录时下沉一层，取名更准。
-            File target = dir;
-            File[] children = dir.listFiles();
-            if (children != null && children.length == 1 && children[0].isDirectory()) {
-                File only = children[0];
-                List<ExeCandidate> inner = findExeCandidates(only, only.getName());
-                if (!inner.isEmpty() && inner.get(0).size >= AUTO_MIN_EXE_BYTES) target = only;
-            }
-
-            String name = target.getName();
-            if (shortcutFile(container, name).isFile()) continue;
-
-            List<ExeCandidate> candidates = findExeCandidates(target, name);
-            if (candidates.isEmpty() || candidates.get(0).size < AUTO_MIN_EXE_BYTES) continue;
-            if (registerAt(container, target, name, candidates.get(0).relativePath, null)) added++;
+            added += discoverUnder(container, dir);
         }
         return added;
+    }
+
+    /**
+     * 登记一个「含主程序的目录」。
+     *
+     * <p>优先看直接子目录：安装器常把作品放在厂商或分类目录下面
+     * （{@code C:\Lump of Sugar\学☆王 - …}），要登记的是作品目录，不是厂商目录 ——
+     * 否则书架会多出一条指向父目录的条目，点进去也是同一部作品，纯属干扰。
+     * 只有子目录里一个合格主程序都没有时，才把 dir 自己当游戏目录。
+     *
+     * <p>判断「子目录里有没有游戏」和「要不要新登记」分开计数：子目录已经登记过
+     * 不代表父目录可以顶上，那种情况应该什么都不做。
+     */
+    private static int discoverUnder(Container container, File dir) {
+        int foundInChildren = 0;
+        int added = 0;
+
+        File[] children = dir.listFiles();
+        if (children != null) {
+            for (File child : children) {
+                if (!child.isDirectory()) continue;
+                ExeCandidate main = pickMainExe(child);
+                if (main == null) continue;
+                foundInChildren++;
+                if (registerIfNew(container, child, main)) added++;
+            }
+        }
+        if (foundInChildren > 0) return added;
+
+        ExeCandidate main = pickMainExe(dir);
+        return (main != null && registerIfNew(container, dir, main)) ? 1 : 0;
+    }
+
+    /** 目录里最大的那个合格主程序（已排除安装/维护类），没有则 null。 */
+    private static ExeCandidate pickMainExe(File dir) {
+        List<ExeCandidate> candidates = findExeCandidates(dir, dir.getName());
+        if (candidates.isEmpty()) return null;
+        ExeCandidate first = candidates.get(0);
+        return first.size >= AUTO_MIN_EXE_BYTES ? first : null;
+    }
+
+    private static boolean registerIfNew(Container container, File dir, ExeCandidate main) {
+        String name = dir.getName();
+        if (shortcutFile(container, name).isFile()) return false;
+        return registerAt(container, dir, name, main.relativePath, null);
     }
 
     private static boolean isRootDirSkipped(String lowerName) {
