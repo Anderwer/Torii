@@ -134,5 +134,24 @@
                     android:text="@string/touchpad_help_main_menu_description" />
             </LinearLayout>
         </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:layout_marginTop="8dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:textStyle="bold"
+                android:text="@string/touchpad_help_pinch_zoom_title" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:textColor="#757575"
+                android:text="@string/touchpad_help_pinch_zoom_description" />
+        </LinearLayout>
     </LinearLayout>
 </ScrollView>

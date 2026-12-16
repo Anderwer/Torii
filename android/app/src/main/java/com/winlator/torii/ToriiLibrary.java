@@ -10,8 +10,10 @@ import java.io.File;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * Torii 游戏库。
@@ -50,6 +52,9 @@ public final class ToriiLibrary {
 
     /** 自动发现时主程序至少这么大才算游戏，用来挡掉配置工具和小编号启动器。 */
     private static final long AUTO_MIN_EXE_BYTES = 200L * 1024L;
+
+    /** 「启动文件」选择器最多往下钻几层，防深层循环目录。 */
+    private static final int ALL_EXE_MAX_DEPTH = 4;
 
     private ToriiLibrary() {}
 
@@ -191,19 +196,8 @@ public final class ToriiLibrary {
 
     /** 某个目录里可作启动项的 exe 候选，已排序。安装/维护类程序会被排除。 */
     public static List<ExeCandidate> findExeCandidates(File dir, String hintName) {
-        return findExeCandidates(dir, hintName, false);
-    }
-
-    /**
-     * @param includeInstallers true 时把 {@code setup} / {@code install} / {@code uninst} 这类
-     *        安装维护程序也列进候选。自动推荐主程序必须传 false（否则会把安装器当成游戏），
-     *        而用户手动挑启动文件、或想先跑光盘自带的安装器时必须传 true —— 否则用户在
-     *        「启动文件」对话框里根本选不到 {@code Setup.exe}，光盘版的游戏就没法装。
-     *        这些程序在排序里会被压到最后，不影响默认选中项。
-     */
-    public static List<ExeCandidate> findExeCandidates(File dir, String hintName, boolean includeInstallers) {
         List<ExeCandidate> out = new ArrayList<>();
-        collectExe(dir, "", out, 0, 2, includeInstallers);
+        collectExe(dir, "", out, 0, 2);
         if (out.isEmpty()) return out;
 
         final String hint = hintName == null ? "" : normalize(hintName);
@@ -216,10 +210,6 @@ public final class ToriiLibrary {
                 boolean sa = isStartupLauncher(a);
                 boolean sb = isStartupLauncher(b);
                 if (sa != sb) return sa ? -1 : 1;
-                // 0.5) 手动挑启动文件时安装/维护程序也在候选里，永远排到最后。
-                boolean ia = isInstallProgram(a);
-                boolean ib = isInstallProgram(b);
-                if (ia != ib) return ia ? 1 : -1;
                 // 1) 名字与游戏名相关的优先
                 boolean ma = !hint.isEmpty() && normalize(a.baseName).contains(hint);
                 boolean mb = !hint.isEmpty() && normalize(b.baseName).contains(hint);
@@ -234,18 +224,13 @@ public final class ToriiLibrary {
         return out;
     }
 
-    /** 是否是安装/维护类程序。 */
-    private static boolean isInstallProgram(ExeCandidate c) {
-        return isBlacklisted(c.baseName);
-    }
-
     /** 是否是 Galgame 惯用的 startup 启动器。 */
     private static boolean isStartupLauncher(ExeCandidate c) {
         String base = stripExtension(c.baseName).toLowerCase(Locale.ROOT);
         return base.equals("startup") || base.equals("start") || base.equals("launch");
     }
 
-    private static void collectExe(File dir, String prefix, List<ExeCandidate> out, int depth, int maxDepth, boolean includeInstallers) {
+    private static void collectExe(File dir, String prefix, List<ExeCandidate> out, int depth, int maxDepth) {
         if (dir == null || !dir.isDirectory() || depth > maxDepth) return;
         File[] files = dir.listFiles();
         if (files == null) return;
@@ -255,12 +240,57 @@ public final class ToriiLibrary {
             if (file.isDirectory()) {
                 // 只递归一层子目录（游戏主程序常在 bin/ 之类下面），跳过明显的资源目录
                 if (depth + 1 > 1 || isResourceDir(name)) continue;
-                collectExe(file, prefix + name + "/", out, depth + 1, maxDepth, includeInstallers);
+                collectExe(file, prefix + name + "/", out, depth + 1, maxDepth);
                 continue;
             }
             if (!name.toLowerCase(Locale.ROOT).endsWith(".exe")) continue;
-            if (!includeInstallers && isBlacklisted(name)) continue;
+            if (isBlacklisted(name)) continue;
             out.add(new ExeCandidate(file, prefix + name, file.length(), depth));
+        }
+    }
+
+    /**
+     * 目录树里的<b>全部</b> exe，不做任何过滤 —— 只给「启动文件」选择器用。
+     *
+     * <p>{@link #findExeCandidates} 是「自动推荐主程序」的口径：跳过安装维护程序、
+     * 跳过 {@code data}/{@code system} 这类资源目录、只递归一层。用户手动挑启动文件时
+     * 这些假设都不成立 —— 光盘版要从 {@code Setup.exe} 起，工具和主程序也可能埋在深层
+     * 目录里。所以这里全列出来，只排除隐藏目录和符号链接，并限制深度防环。
+     * 安装/维护类仍然排在最后，但不再隐藏。
+     */
+    public static List<ExeCandidate> findAllExe(File root) {
+        List<ExeCandidate> out = new ArrayList<>();
+        collectAllExe(root, "", out, 0);
+        if (out.isEmpty()) return out;
+
+        Collections.sort(out, new Comparator<ExeCandidate>() {
+            @Override
+            public int compare(ExeCandidate a, ExeCandidate b) {
+                boolean ia = isBlacklisted(a.baseName);
+                boolean ib = isBlacklisted(b.baseName);
+                if (ia != ib) return ia ? 1 : -1;
+                if (a.depth != b.depth) return a.depth < b.depth ? -1 : 1;
+                return a.relativePath.compareToIgnoreCase(b.relativePath);
+            }
+        });
+        return out;
+    }
+
+    private static void collectAllExe(File dir, String prefix, List<ExeCandidate> out, int depth) {
+        if (dir == null || !dir.isDirectory() || depth > ALL_EXE_MAX_DEPTH) return;
+        File[] files = dir.listFiles();
+        if (files == null) return;
+
+        for (File file : files) {
+            String name = file.getName();
+            if (file.isDirectory()) {
+                if (name.startsWith(".") || FileUtils.isSymlink(file)) continue;
+                collectAllExe(file, prefix + name + "/", out, depth + 1);
+                continue;
+            }
+            if (name.toLowerCase(Locale.ROOT).endsWith(".exe")) {
+                out.add(new ExeCandidate(file, prefix + name, file.length(), depth));
+            }
         }
     }
 
@@ -294,7 +324,12 @@ public final class ToriiLibrary {
      */
     public static boolean register(Container container, String name, String exeRel, File iconFile) {
         String exeDos = "C:\\" + GAMES_DIR_NAME + "\\" + name + "\\" + exeRel.replace('/', '\\');
-        return writeShortcut(container, name, exeRel, exeDos, iconFile);
+        boolean ok = writeShortcut(container, name, exeRel, exeDos, iconFile);
+        if (ok) {
+            String cleaned = cleanupName(name);
+            ToriiEngineDetector.ensure(container, shortcutFile(container, cleaned), gameDir(container, cleaned));
+        }
+        return ok;
     }
 
     /**
@@ -311,7 +346,9 @@ public final class ToriiLibrary {
         String dirDos = WineUtils.unixToDOSPath(dir.getAbsolutePath(), container);
         if (dirDos == null || dirDos.isEmpty()) return false;
         String exeDos = (dirDos.endsWith("\\") ? dirDos : dirDos+"\\")+exeRel.replace('/', '\\');
-        return writeShortcut(container, name, exeRel, exeDos, iconFile);
+        boolean ok = writeShortcut(container, name, exeRel, exeDos, iconFile);
+        if (ok) ToriiEngineDetector.ensure(container, shortcutFile(container, cleanupName(name)), dir);
+        return ok;
     }
 
     private static boolean writeShortcut(Container container, String name, String exeRel, String exeDos, File iconFile) {
@@ -324,6 +361,15 @@ public final class ToriiLibrary {
         String exeDosEscaped = exeDos.replace("\\", "\\\\\\\\");
         String iconName = iconFile != null ? stripExtension(iconFile.getName()) : "";
 
+        // 重写快捷方式时保留已有扩展字段（toriiPlayed、toriiEngine、toriiWine 等），
+        // 不能因为换了启动文件 / 封面就把它们清掉。
+        File target = shortcutFile(container, name);
+        Map<String, String> extras = readExtraData(target);
+        extras.put("torii", "1");
+        extras.put("toriiExe", exeRel.replace('\\', '/'));
+        extras.put("toriiDos", exeDos);
+        extras.put("toriiAdded", String.valueOf(System.currentTimeMillis()));
+
         StringBuilder sb = new StringBuilder();
         sb.append("[Desktop Entry]\n");
         sb.append("Name=").append(name).append('\n');
@@ -333,12 +379,10 @@ public final class ToriiLibrary {
         sb.append("Type=Application\n");
         sb.append("StartupWMClass=").append(stripExtension(baseName(exeRel))).append('\n');
         sb.append("\n[Extra Data]\n");
-        sb.append("torii=1\n");
-        sb.append("toriiExe=").append(exeRel.replace('\\', '/')).append('\n');
-        sb.append("toriiDos=").append(exeDos).append('\n');
-        sb.append("toriiAdded=").append(System.currentTimeMillis()).append('\n');
+        for (Map.Entry<String, String> entry : extras.entrySet()) {
+            sb.append(entry.getKey()).append('=').append(entry.getValue()).append('\n');
+        }
 
-        File target = shortcutFile(container, name);
         boolean ok = FileUtils.writeString(target, sb.toString());
         if (ok) FileUtils.chmod(target, 0644);
 
@@ -354,6 +398,26 @@ public final class ToriiLibrary {
             }
         }
         return ok;
+    }
+
+    /** 读 .desktop 的 [Extra Data] 段。重写快捷方式时用它保留已有扩展字段。 */
+    private static Map<String, String> readExtraData(File file) {
+        Map<String, String> out = new LinkedHashMap<>();
+        if (file == null || !file.isFile()) return out;
+        String text = FileUtils.readString(file);
+        if (text == null) return out;
+        boolean inExtra = false;
+        for (String line : text.split("\n")) {
+            String trimmed = line.trim();
+            if (trimmed.startsWith("[")) {
+                inExtra = trimmed.equals("[Extra Data]");
+                continue;
+            }
+            if (!inExtra) continue;
+            int eq = trimmed.indexOf('=');
+            if (eq > 0) out.put(trimmed.substring(0, eq), trimmed.substring(eq + 1));
+        }
+        return out;
     }
 
     /** 切换某个游戏的启动 exe（不移动文件，只重写 .desktop）。 */

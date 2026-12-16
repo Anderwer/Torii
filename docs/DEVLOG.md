@@ -1938,3 +1938,211 @@ lint 长期挂着 29 条 `UnusedResources`，AGENTS.md 要求这类告警清零�
 - 封面落盘管线（`ToriiHomeFragment.applyCover` vs `GameLibraryFacade.installCover`）。
 - 四处硬写的 `aspectRatio(3f / 4f)` 改引用 `SHELF_COVER_ASPECT_RATIO` —— 纯 Compose 改动，单独做更安全。
 - `updateProgress` 的 `title` 形参未用 —— 删掉会让 4 个调用点的 `title` 变量变死，需连带清理。
+
+**改（同日）：「启动文件」选择器改为列举目录树里全部 exe**
+
+用户反馈：手动挑启动文件时应该能看到所有 exe，不要过滤。
+
+原来 `pickLaunchExe` 用的是 `findExeCandidates` 那套「自动推荐主程序」的口径，它有三层过滤：
+`EXE_BLACKLIST` 黑名单、跳过 `data` / `system` / `save` 这类资源目录、只递归一层。
+上一版只放开了黑名单那一层（`includeInstallers=true`），另外两层还在，
+所以埋在 `data\` 这类目录里的 exe 依然选不到。
+
+做法：
+- 新增 `ToriiLibrary.findAllExe(File root)`：全树递归（深度上限 4 层，跳过隐藏目录和符号链接），
+  除了 `.exe` 后缀之外**不做任何过滤**；安装/维护类仍排在最后，但不再隐藏。
+- `ToriiHomeFragment.pickLaunchExe` 改用它。
+- 三参数的 `findExeCandidates(dir, hint, includeInstallers)` 因此失去唯一调用者，
+  连同 `isInstallProgram` 和排序里那条「安装器沉底」规则一起删掉 ——
+  自动推荐那条路（`autoDiscover` / `addToLibrary` / `ToriiImporter.scanDirectory`）
+  本来就走两参版本，行为不变。
+
+影响范围：`ToriiLibrary`（新增 2 个方法，删 1 个重载 + 1 个 helper）、`ToriiHomeFragment.pickLaunchExe`。
+选择对话框本来就显示相对路径，所以 `DirectX9\dxsetup.exe` 不会和根目录的同名文件混淆。
+
+验证：对 `GACKOH` 这类安装盘点「启动文件」，应同时列出根目录的 `Gackoh.exe` / `Gackoh_lc.exe`、
+`Setup.exe` / `UnInstaller.exe` / `UpdaterForGackoh100.exe`，以及 `DirectX9\dxsetup.exe`。
+
+## 57. 2026-12-14：椎名里緒（電脳戦線）引擎的免安装登记
+
+**问题**：《魔法王牌》（ソーサリージョーカーズ，3rdEye / 電脳戦線 v2.50）整份目录拷进容器后，
+点开只弹一个日文框「エラー:インストールが正しく行われていません」然后退出。
+不是 Torii 的报错，是引擎在启动早期自己检查安装状态。
+
+**定位**
+- `RIO.INI` 第一行 `[電脳戦線 v2.50]`，第二行 `Reg=software\3rdEye\<日文标题>` ——
+  引擎按这个键去 HKCU 找安装记录。
+- 目录里只有 `SETUP.INI` 没有 `SETUP.exe`，说明这是「装好之后整份拷出来」的目录，
+  注册表项没跟着走。免DVD补丁备份里那个 `jokersReg.bat` 干的就是写这几条值。
+- `regedit /s` 和 `cmd /c` 走 `winlator://launch` 都传不进参数（`wine explorer` 不转发
+  额外参数给目标程序），所以只能由 Torii 自己写。
+
+**做法**：`XServerDisplayActivity.registerShiinaRioInstall()`
+- 在 `setupWineSystemFiles()` 里、dump 注册表之前调用。
+- 从本次启动的 exe 目录找 `RIO.INI`（`exec_path` 与快捷方式两条路都认），读出 `Reg=` 行，
+  按 **Shift-JIS** 解码 —— 这个 INI 是 SJIS 的，按 UTF-8 读会把日文键名解成乱码，
+  写进注册表等于没写（第一版就踩了这个坑）。
+- 写 `HKCU\Software\3rdEye\<标题>` 的 `InstMode`(binary 0) / `InstPath`(目录+`\`) /
+  `DataPath`(目录+`savedata\`)。已有 `InstPath` 的键原样跳过，不覆盖真实安装位置。
+- 读不到 `RIO.INI` 直接返回，对其它引擎零影响。
+
+**影响范围**：`XServerDisplayActivity`（新增 2 个私有方法 + 1 处调用）。
+
+**验证与现状**
+- 写入确认生效：开 `torii_wine_debug` 后 dump 出的 `user.reg` 里有
+  `[software\3rdEye\ソーサリージョーカーズ]`，`InstPath` / `DataPath` / `InstMode` 都对。
+- **但游戏仍然弹同一个框** —— 说明它检查的不止这三个值，或者还要求 `SETUP.exe`
+  装出来的别的痕迹。目录里没有 `SETUP.exe`，用户没法在本机补装。
+- 免DVD crack `SJS_un.EXE` 能跳过安装检查（进到「椎名里緒 v2.50」窗口），
+  但报 `Script Error,(GetVar)` —— 2015 年的 crack 与 2025 年的 1.02 修正数据不匹配。
+- **下一步**：需要原始 ISO 跑一次 `SETUP.exe`（和学☆王同一条路），
+  或者找配套 1.02 的免DVD补丁。这一步 Torii 兜不住，因为缺的是安装期才生成的东西。
+
+**追查（同日）：魔法王牌的根因 —— 加壳 exe 在 wine 的 wow64 下解包失败**
+
+用户指出「同样的目录在 PC 上双击 魔法王牌.exe 就能跑」，于是把 PC 与容器逐项对齐后继续查。
+结论：**不是注册表，也不是汉化补丁，是 `SJS.EXE` 这个加壳主程序在 wine 的 experimental wow64 下
+自解包失败。**
+
+**证据链**
+1. `warn:module:alloc_module disabling no-exec because of L"SJS.EXE"` —— wine 检测到该 exe 需要
+   在数据段执行代码（旧式加壳的典型特征），被迫关掉 NX。同一行出现两次。
+2. `SJS.EXE` 的明文字符串里搜不到 `Script Error` / `GetVar` —— 这些串被壳加密了。
+3. 运行日志里 `NtReadFile = SUCCESS (1110016)` —— 整个 exe 被一次性读进内存自解压。
+4. 之后脚本引擎报 `Script Error,(GetVar)`；经由 `魔法王牌.exe` 拉起时则报
+   「インストールが正しく行われていません」（这个文案是误导，它走的是同一段初始化失败分支）。
+
+**逐项排除（都实测过，别重复踩）**
+- 注册表：按 PC 上唯一那条 `HKCU\Software\3rdEye\【未来視汉化组】魔法王牌` 1:1 写入
+  （键名取 exe 的 PE `ProductName`、`InstMode` 1 字节、`InstPath` 不带尾斜杠、`DataPath` 带
+  `savedata_cn`），dump 验证一致 —— 写入成功，`SJS.EXE` 确实不再报安装缺失。
+- 数据文件：`RIO.INI`、`SJS.BIN`、`SJS.EXE` 的 MD5 与 PC 完全相同。
+- 系统存档：补了 `savedata_cn/sjs_save.bin`（144 KB）与 `savedata/sjs_save.bin`，无变化。
+- 数据版本：把 4 个 `.WAR` 换回 `原版备份/` 的 2015 版，无变化。
+- 汉化 DLL：`sjs.dll` 以 native 加载成功；`sjs.pk2` 被成功打开 —— Detours hook 是生效的。
+- `RIO.INI` 编码：SJIS 版读 445 次、UTF-8 版读 437 次，基本一样 —— 反复读是引擎的正常行为
+  （每查一项配置读一次），不是死循环。第一版判断这里错了。
+- `dinput.dll`：rootfs 的 `i386-windows` / `x86_64-windows` 里都在，不是缺 DLL。
+
+**为什么 PC 能跑**：Windows 的 DEP 允许旧壳在数据段执行解包后的代码，wine 的 wow64 路径
+对这类「自解压 + 运行时重定位」处理不完整，解包出来的代码初始化脚本虚拟机时出错。
+
+**下一步候选**（未做）
+- 解 `官方修正补丁备份/V1.02/SJS_UPDATE_102.exe`（90 MB）看里面有没有未加壳的 `SJS.EXE`。
+- 换 wine 版本 / 关掉 `+wow64` 用传统 32 位路径跑。
+
+**试（同日）：换 wine / box64 版本对魔法王牌无效**
+
+用户要求试换 wine 版本。先摸清现状：
+
+- Torii 只打包了 **Wine 10.10** 一套（`WineInfo.MAIN_WINE_VERSION = "10.10"`）。
+- runtime 的 `opt/wine/lib/wine/` 只有 `i386-windows` / `x86_64-unix` / `x86_64-windows`，
+  **没有 `i386-unix`** —— 即纯 new wow64，无法退回传统 32 位路径。
+- `container.wineVersion` 字段是有的（`Container` 里读写，`WineInfo` 的 pattern 也认
+  `wine-<ver>` / `proton-<ver>`），架构上支持按容器选版本，但**没有第二套 runtime 可装**，
+  本机也没有可用的下载源（GitHub 直连和代理都失败）。
+
+唯一能在不改包的前提下切换的是 box64（`overrides` 里 `box64Version` 可传，包里带
+0.3.6 / 0.3.8 / 0.4.2 / 0.4.5 四个）。逐个试 `SJS.EXE`：
+
+| box64 | 结果 |
+|---|---|
+| 0.4.5（默认） | `Script Error,(GetVar)` |
+| 0.3.8 | `Script Error,(GetVar)` |
+| 0.4.2 | X 会话直接退出（更糟） |
+| 0.3.6 | X 会话直接退出（更糟） |
+
+结论：box64 版本不是这个游戏的关键变量。要真正换 wine，得引入带 `i386-unix` 的旧版
+runtime，并且让 `RuntimePack` 支持并存 —— 不是改配置能完成的。
+
+**试（同日）：box64 强内存模型开关对加壳 exe 无效**
+
+假设：老壳解包后要执行自己刚写进去的代码，属于 self-modifying code；box64 默认
+`BOX64_DYNAREC_STRONGMEM=0` 不保证翻译缓存失效，可能跳到旧翻译上。逐个试：
+
+| envVars | 结果 |
+|---|---|
+| `BOX64_DYNAREC_STRONGMEM=1` | X 会话直接退出（连报错框都没出） |
+| `BOX64_DYNAREC_STRONGMEM=1;BOX64_DYNAREC_BIGBLOCK=0` | 同上 |
+| `BOX64_DYNAREC_STRONGMEM=2;BOX64_DYNAREC_SAFEFLAGS=2` | 同上 |
+
+比默认（`Script Error,(GetVar)`）更糟 —— 说明问题不在翻译缓存，而在更下面一层：
+**wine 的 new wow64 本身**。32 位 PE 跑在 64 位进程里，老壳那套「VirtualAlloc 拿低地址 →
+解包 → 数据段改名成可执行 → 跳过去」的路径在 64 位宿主上要走 mmap + 保护标志转换，
+这条路上出问题，box64 的开关管不着。
+
+对照：Windows 的 WoW64 是**真 32 位**（32 位进程 / 32 位地址空间），老壳在那里是家常便饭；
+Win11 还额外有 AppCompat 数据库会自动给老程序套 DEP/ASLR 的 shim。wine 两者都没有。
+
+## 58. 2026-12-15：兼容性重构 P0+P1 —— 多 wine 版本 + 引擎识别与兼容档案
+
+**背景**：前几轮发现单靠 Wine 10.10（new wow64）吃不下老 32 位 Galgame（魔法王牌的自解包
+失败），且不同引擎/游戏需要不同启动前准备。按调研（Tyranor Next 多引擎路线、Winlator
+多版运行时、社区每游戏配置）先落地 P0/P1，完整路线与参考写在 `docs/COMPATIBILITY.md`。
+
+**P1 引擎识别 + 兼容档案**
+- 新增 `ToriiEngineDetector`：按目录特征识别引擎（ShiinaRio、BGI/Ethornell、Siglus、
+  RealLive/AVG32、System35/4/SystemNNN、FVP、CMVS、UK2、Artemis、CatSystem2、YU-RIS、
+  Kirikiri、ONScripter、Tyrano、Ren'Py、RPG Maker、VN、Godot4、Ruffle，认不出回退 PC）。
+  结果缓存在 `.desktop` 的 `toriiEngine` 字段；老条目在 `ToriiHomeFragment.reload()`
+  后台 `backfill()`；登记时写一次。
+- 新增 `ToriiCompat`：引擎默认配置表。`preferLegacyWine(engine)` 让老引擎优先选择
+  `installed-wine` 里主版本 < 10 的最高版本；`needsShiinaRioRegistry` / `needsBgiMovieNames`
+  把原本无条件的启动前准备按引擎分流；`resolveWineVersion` 顺序为
+  **单游戏 toriiWine > 引擎推荐 > 容器默认**。
+- `ToriiGame` 增加 `engine` / `engineTagged` / `wineOverride`；`toScanGame` 使用真实引擎
+  （原来固定 PC），书架引擎名牌与筛选随之生效。
+- `ToriiLibrary.writeShortcut` 现在保留 `.desktop` 已有扩展字段（toriiPlayed、toriiEngine、
+  toriiWine 等）。此前换启动文件/换封面会重写文件并丢掉它们。
+
+**P0 多 wine 版本**
+- 新增 `ToriiWineManager`：扫 `/sdcard/Torii/wine/` 里的 `wine-*.tzst` / `proton-*.tzst`
+  （也认 `.tar.zst`），后台解到 `opt/installed-wine/<标识>/`。解压后递归找含 `bin/wine`
+  或 `lib/wine` 的那层作为 wine 根，兼容 `opt/wine/...` 整包与 `bin/` 直出两种布局。
+- `XServerDisplayActivity` 启动时按 `ToriiCompat.resolveWineVersion` 选 wine 并
+  `rootFS.setWinePath()`；不改容器持久 `wineVersion`，所以是每游戏覆盖、互不影响。
+- UI：游戏操作抽屉新增「启动环境」条目，显示 `引擎 · wine`；点开选择「自动」/内置 wine/
+  已导入 wine，写 `.desktop` 的 `toriiWine`。
+
+**测试材料**：Winlator 7.1 的 imagefs 里 `/opt/wine` 是 Wine 9.2 且**带 i386-unix**
+（Winlator 8/10/11 已是 new wow64，只有 i386-windows + x86_64-unix）。已把它打成
+`wine-9.2.tzst` 投放 `/sdcard/Torii/wine/` 做实测。
+
+**影响范围**：新增 `ToriiEngineDetector`、`ToriiCompat`、`ToriiWineManager`；
+修改 `ToriiLibrary`、`ToriiGame`、`ToriiScanGame.kt`、`ToriiHomeFragment`、
+`ToriiLibraryScreen.kt`、`XServerDisplayActivity`、两份 strings.xml；新增 `docs/COMPATIBILITY.md`。
+
+**验证**：`assembleRelease -PtoriiCodeOnly` 通过（APK 16,391,853 B）。
+**设备实测待完成**：adb 设备离线（10CE4K03N400193 not found），装上后需要确认：
+1. `/sdcard/Torii/wine/wine-9.2.tzst` 被后台导入，日志有 `ToriiWine: imported wine pack`；
+2. 游戏抽屉出现「启动环境」，引擎显示非 PC（如 BGI/SHIINA/PC 等）；
+3. 魔法王牌（识别为 SHIINA）自动选 wine-9.2，观察能否越过 `Script Error,(GetVar)`。
+
+## 59. 2026-12-16：双指缩放画面 + 魔法王牌能进游戏了
+
+**双指缩放（新功能，显示层）**
+- `GLRenderer`：显示缩放从「锚点」改成「焦点」——`pinchZoom` + `pinchFocusX/Y`（X 屏幕里显示在画面中心的那一点），
+  `setPinchZoom(zoom, fx, fy)` 夹在 1–4× 且焦点不越出屏幕，zoom≤1 即复位；`drawFrame` 里以焦点为轴放大。
+- `TouchpadViewV4`：两指间距变化 ≥6% 判为捏合（以两指中点为锚，缩放前后中点下的画面不动）；
+  放大后两指拖动 = 平移画面；放大期间两指上下滑不再当滚轮（缩回 1× 恢复）。
+  `updateXform` 末尾追加显示缩放的逆变换（满足 `screen→未缩放坐标→/zoom+焦点`），放大后触点仍落在正确的 X 坐标。
+- 触摸说明（`touchpad_help_dialog.xml`）加「缩放画面」一条。
+- 说明：仓库里原本的 `pinchZoom/pinchAnchor/pinchZoomEnabled` 是没人调用、没接手势的半成品，这次接通并改成焦点模型。
+
+**魔法王牌（椎名里緒 / 電脳戦線）**
+- 进不去的根因（仅在手机 ARM/box64 环境）：pk2 命中的资源正常；pk2 没命中、回原引擎从
+  `SJS_D.WAR`/`SJS_D2.WAR` 兜底读的那批资源读出来是坏的 → 保护器重定位（`0x444543`）与 OGV 解码（`0x48F438`）两个崩溃。
+  同一份数据在 x86 Wine（WSL）上完全正常 → 不是 Wine 主线、不是 WAR 版本。
+- 绕过：把 72 条缺失资源按 `sjs.pk2` 格式补齐（242 → 314 条，zstd 帧 + 索引尾），sjs.dll 的 PkPackage 直接命中、
+  不再走兜底（WSL 验证兜底加载 67 次 → 0 次，到标题）。`ToriiCompat` 启动时若 `/sdcard/Download/sjs.pk2.new` 存在则覆盖游戏目录的 `sjs.pk2`。
+- 兼容垫片：`ensureVirtualMemoryShim` 在启动 ShiinaRio 游戏前部署 dinput.dll 垫片（放行 VirtualAlloc、GlobalMemoryStatus 直通，
+  `/sdcard/torii_vmem_cfg.txt` 控制）。
+- `registerShiinaRioInstall` 顺带把引擎的全屏标记 `gbFullScreenFlag`/`gbFullWindow` 归 0、窗口尺寸写成当前屏幕：
+  本作自己的全屏（Alt+Enter / 注册表标记）在 Wine 与 Win10 上都会黑屏或画面不缩放，保持窗口模式交给双指缩放。
+- 全屏尝试按键补齐：Alt+Enter / F11 / Alt+F / Ctrl+F / Ctrl+Enter / F12 / Alt+Space→X，侧栏「全屏」按钮改成扫完整列表再兜底最大化。
+
+**影响范围**：`GLRenderer`、`TouchpadViewV4`、`XServerDisplayActivity`、`ToriiCompat`、
+`res/layout/touchpad_help_dialog.xml`、两份 strings.xml；新增 `docs/release/v0.5.49.md`。
+
+**验证**：`assembleRelease -PtoriiCodeOnly` 通过；手机上装 0.5.49：魔法王牌进到标题画面（`pk2 patched 74607960`）、
+兜底加载 0 次、`gbFullScreenFlag=0` 窗口模式正常。

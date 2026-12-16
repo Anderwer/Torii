@@ -13,6 +13,7 @@ import android.widget.FrameLayout;
 
 import com.winlator.math.Mathf;
 import com.winlator.math.XForm;
+import com.winlator.renderer.GLRenderer;
 import com.winlator.renderer.ViewTransformation;
 import com.winlator.xserver.Pointer;
 import com.winlator.xserver.XServer;
@@ -55,17 +56,22 @@ public class TouchpadViewV4 extends View implements View.OnCapturedPointerListen
     private final float[] xform = XForm.getInstance();
     private final Handler handler = new Handler();
 
-    private float displayOffsetX = 0;
-    private float displayOffsetY = 0;
-    private float displayWidth = 0;
-    private float displayHeight = 0;
+private float displayOffsetX = 0;
+private float displayOffsetY = 0;
+private float displayWidth = 0;
+private float displayHeight = 0;
+// 屏幕点 → 未缩放时的输出坐标（X 屏幕空间）：output = (screen - baseOffset) * baseScale
+private float baseOffsetX = 0;
+private float baseOffsetY = 0;
+private float baseScaleX = 1.0f;
+private float baseScaleY = 1.0f;
 
     private float sensitivity = 1.0f;
     private boolean moveCursorToTouchpoint = true;
     private boolean twoFingersRightClick = true;
     private boolean longPressRightClick = true;
-    private boolean twoFingersScroll = true;
-    private boolean pinchZoomEnabled = false;
+private boolean twoFingersScroll = true;
+private boolean pinchZoomEnabled = true;
     private boolean shortDragEnabled = false;
     private boolean dragPressEnabled = true;
     private boolean pointerButtonLeftEnabled = true;
@@ -82,8 +88,21 @@ public class TouchpadViewV4 extends View implements View.OnCapturedPointerListen
     private boolean longPressFired = false;
     private boolean twoFingerGesture = false;
     private boolean scrollConsumed = false;
-    private float lastMidY = 0;
-    private float scrollAccum = 0;
+private float lastMidY = 0;
+private float scrollAccum = 0;
+
+// ── 双指捏合缩放 / 放大后双指平移（远程桌面式显示缩放，不动游戏本身） ──
+private static final int TWO_FINGER_NONE = 0;
+private static final int TWO_FINGER_PINCH = 2;
+private static final int TWO_FINGER_PAN = 3;
+/** 两指间距变化超过 6% 才算捏合，避免和双指滑动（滚轮/平移）抢手势。 */
+private static final float PINCH_START_RATIO = 0.06f;
+/** 放大后两指中点移动超过这么多像素才算平移。 */
+private static final float PAN_START_PX = 8.0f;
+private int twoFingerMode = TWO_FINGER_NONE;
+private float gestureStartDist = 0;
+private float gesturePrevDist = 0;
+private float lastMidX = 0;
 
     // ── 按下/松开的唯一权威状态 ────────────────────────────────────────────
     // 这对字段替代了「靠全局引用计数兜底」的写法。多指、来电、下拉通知、切后台都可能让
@@ -135,27 +154,147 @@ public class TouchpadViewV4 extends View implements View.OnCapturedPointerListen
         updateXform(w, h, xServer.screenInfo.width, xServer.screenInfo.height);
     }
 
-    private void updateXform(int outerWidth, int outerHeight, int innerWidth, int innerHeight) {
-        if (outerWidth <= 0 || outerHeight <= 0 || innerWidth <= 0 || innerHeight <= 0) return;
-        ViewTransformation viewTransformation = new ViewTransformation();
-        viewTransformation.update(outerWidth, outerHeight, innerWidth, innerHeight);
-        float invAspect = 1.0f / viewTransformation.aspect;
-        if (!xServer.getRenderer().isFullscreen()) {
-            XForm.makeTranslation(xform, -viewTransformation.viewOffsetX, -viewTransformation.viewOffsetY);
-            XForm.scale(xform, invAspect, invAspect);
-            displayOffsetX = viewTransformation.viewOffsetX;
-            displayOffsetY = viewTransformation.viewOffsetY;
-            displayWidth = viewTransformation.viewWidth;
-            displayHeight = viewTransformation.viewHeight;
-        }
-        else {
-            XForm.makeScale(xform, (float)innerWidth / outerWidth, (float)innerHeight / outerHeight);
-            displayOffsetX = 0;
-            displayOffsetY = 0;
-            displayWidth = outerWidth;
-            displayHeight = outerHeight;
-        }
+private void updateXform(int outerWidth, int outerHeight, int innerWidth, int innerHeight) {
+    if (outerWidth <= 0 || outerHeight <= 0 || innerWidth <= 0 || innerHeight <= 0) return;
+    ViewTransformation viewTransformation = new ViewTransformation();
+    viewTransformation.update(outerWidth, outerHeight, innerWidth, innerHeight);
+    float invAspect = 1.0f / viewTransformation.aspect;
+    if (!xServer.getRenderer().isFullscreen()) {
+        XForm.makeTranslation(xform, -viewTransformation.viewOffsetX, -viewTransformation.viewOffsetY);
+        XForm.scale(xform, invAspect, invAspect);
+        displayOffsetX = viewTransformation.viewOffsetX;
+        displayOffsetY = viewTransformation.viewOffsetY;
+        displayWidth = viewTransformation.viewWidth;
+        displayHeight = viewTransformation.viewHeight;
+        baseOffsetX = viewTransformation.viewOffsetX;
+        baseOffsetY = viewTransformation.viewOffsetY;
+        baseScaleX = invAspect;
+        baseScaleY = invAspect;
     }
+    else {
+        XForm.makeScale(xform, (float)innerWidth / outerWidth, (float)innerHeight / outerHeight);
+        displayOffsetX = 0;
+        displayOffsetY = 0;
+        displayWidth = outerWidth;
+        displayHeight = outerHeight;
+        baseOffsetX = 0;
+        baseOffsetY = 0;
+        baseScaleX = (float)innerWidth / outerWidth;
+        baseScaleY = (float)innerHeight / outerHeight;
+    }
+    applyPinchZoomInverse(innerWidth, innerHeight);
+}
+
+/**
+ * 显示缩放（双指捏合）的逆变换：触点先换算成「未缩放时的输出坐标」，
+ * 再按 (u - 屏幕一半) / zoom + 焦点 换回 X 坐标，保证放大后点哪还是哪。
+ */
+private void applyPinchZoomInverse(int innerWidth, int innerHeight) {
+    GLRenderer renderer = xServer.getRenderer();
+    float zoom = renderer.getPinchZoom();
+    if (zoom == 1.0f) return;
+    XForm.translate(xform, -innerWidth * 0.5f, -innerHeight * 0.5f);
+    XForm.scale(xform, 1.0f / zoom, 1.0f / zoom);
+    XForm.translate(xform, renderer.getPinchFocusX(), renderer.getPinchFocusY());
+}
+
+private void refreshXform() {
+    updateXform(getWidth(), getHeight(), xServer.screenInfo.width, xServer.screenInfo.height);
+}
+
+private float toBaseX(float screenX) {
+    return (screenX - baseOffsetX) * baseScaleX;
+}
+
+private float toBaseY(float screenY) {
+    return (screenY - baseOffsetY) * baseScaleY;
+}
+
+private float pointerDistance(MotionEvent event) {
+    if (event.getPointerCount() < 2) return 0;
+    float dx = event.getX(0) - event.getX(1);
+    float dy = event.getY(0) - event.getY(1);
+    return (float)Math.hypot(dx, dy);
+}
+
+private float midX(MotionEvent event) {
+    float sum = 0;
+    int count = Math.max(1, event.getPointerCount());
+    for (int i = 0; i < count; i++) sum += event.getX(i);
+    return sum / count;
+}
+
+/**
+ * 双指捏合缩放画面；放大后双指拖动平移。返回 true 表示这次移动已经当成缩放/平移处理掉了
+ * （不再走两指滚动）。没放大时双指上下滑仍然是滚轮。
+ */
+private boolean handlePinchPan(MotionEvent event) {
+    if (!pinchZoomEnabled || event.getPointerCount() < 2) return false;
+    GLRenderer renderer = xServer.getRenderer();
+    float zoom = renderer.getPinchZoom();
+    float dist = pointerDistance(event);
+    float screenMidX = (event.getX(0) + event.getX(1)) * 0.5f;
+    float screenMidY = (event.getY(0) + event.getY(1)) * 0.5f;
+    float midOutX = toBaseX(screenMidX);
+    float midOutY = toBaseY(screenMidY);
+    float halfW = xServer.screenInfo.width * 0.5f;
+    float halfH = xServer.screenInfo.height * 0.5f;
+
+    if (twoFingerMode == TWO_FINGER_NONE) {
+        if (gestureStartDist <= 0) {
+            gestureStartDist = dist;
+            gesturePrevDist = dist;
+            lastMidX = screenMidX;
+            lastMidY = screenMidY;
+            return false;
+        }
+        if (dist > 0 && Math.abs(dist / gestureStartDist - 1.0f) >= PINCH_START_RATIO) {
+            twoFingerMode = TWO_FINGER_PINCH;
+            gesturePrevDist = dist;
+        }
+        else if (zoom > 1.001f && Math.hypot(screenMidX - lastMidX, screenMidY - lastMidY) >= PAN_START_PX) {
+            twoFingerMode = TWO_FINGER_PAN;
+            lastMidX = screenMidX;
+            lastMidY = screenMidY;
+        }
+        else return false;
+    }
+
+    if (twoFingerMode == TWO_FINGER_PINCH) {
+        float prevDist = gesturePrevDist;
+        gesturePrevDist = dist;
+        if (prevDist <= 0 || dist <= 0) return true;
+        float newZoom = Mathf.clamp(zoom * (dist / prevDist), 1.0f, GLRenderer.MAX_PINCH_ZOOM);
+        if (newZoom <= 1.001f) {
+            renderer.resetPinchZoom();
+            refreshXform();
+            return true;
+        }
+        // 捏合中心下面那一点（缩放前）在缩放后仍留在同一屏幕位置
+        float curFx = renderer.getPinchFocusX();
+        float curFy = renderer.getPinchFocusY();
+        float underX = curFx + (midOutX - halfW) / zoom;
+        float underY = curFy + (midOutY - halfH) / zoom;
+        float fx = underX - (midOutX - halfW) / newZoom;
+        float fy = underY - (midOutY - halfH) / newZoom;
+        renderer.setPinchZoom(newZoom, fx, fy);
+        refreshXform();
+        return true;
+    }
+
+    if (twoFingerMode == TWO_FINGER_PAN) {
+        float prevOutX = toBaseX(lastMidX);
+        float prevOutY = toBaseY(lastMidY);
+        lastMidX = screenMidX;
+        lastMidY = screenMidY;
+        float fx = renderer.getPinchFocusX() - (midOutX - prevOutX) / zoom;
+        float fy = renderer.getPinchFocusY() - (midOutY - prevOutY) / zoom;
+        renderer.setPinchZoom(zoom, fx, fy);
+        refreshXform();
+        return true;
+    }
+    return false;
+}
 
     private boolean isInDisplayArea(float x, float y) {
         if (displayWidth <= 0 || displayHeight <= 0) return true;
@@ -278,6 +417,12 @@ public class TouchpadViewV4 extends View implements View.OnCapturedPointerListen
                 twoFingerGesture = true;
                 handler.removeCallbacks(longPressRunnable);
                 lastMidY = midY(event);
+                lastMidX = midX(event);
+                scrollConsumed = false;
+                scrollAccum = 0;
+                gestureStartDist = pointerDistance(event);
+                gesturePrevDist = gestureStartDist;
+                twoFingerMode = TWO_FINGER_NONE;
                 break;
             }
             case MotionEvent.ACTION_POINTER_UP: {
@@ -287,6 +432,9 @@ public class TouchpadViewV4 extends View implements View.OnCapturedPointerListen
                     twoFingerGesture = false;
                     numFingers = 1;
                     scrollAccum = 0;
+                    twoFingerMode = TWO_FINGER_NONE;
+                    gestureStartDist = 0;
+                    gesturePrevDist = 0;
                 }
                 break;
             }
@@ -295,7 +443,8 @@ public class TouchpadViewV4 extends View implements View.OnCapturedPointerListen
                 if (count >= 2) {
                     numFingers = count;
                     twoFingerGesture = true;
-                    if (twoFingersScroll) {
+                    if (handlePinchPan(event)) break;
+                    if (twoFingersScroll && xServer.getRenderer().getPinchZoom() == 1.0f) {
                         float currentMidY = midY(event);
                         scrollAccum += currentMidY - lastMidY;
                         lastMidY = currentMidY;
@@ -334,7 +483,7 @@ public class TouchpadViewV4 extends View implements View.OnCapturedPointerListen
                 long duration = System.currentTimeMillis() - touchTime;
                 if (twoFingerGesture) {
                     boolean tap = !scrollConsumed && duration < TAP_MS && twoFingersRightClick
-                        && !leftHeld && !rightHeld;
+                        && !leftHeld && !rightHeld && twoFingerMode == TWO_FINGER_NONE;
                     if (tap) {
                         movePointerTo(event.getX(), event.getY());
                         // 双指轻点 = 右键（交换过按键就是左键）。同样要走「按下保持一会儿」，
@@ -346,6 +495,9 @@ public class TouchpadViewV4 extends View implements View.OnCapturedPointerListen
                     numFingers = 0;
                     dragging = false;
                     longPressFired = false;
+                    twoFingerMode = TWO_FINGER_NONE;
+                    gestureStartDist = 0;
+                    gesturePrevDist = 0;
                     break;
                 }
                 if (dragging || longPressFired || leftHeld || rightHeld) {
@@ -368,6 +520,9 @@ public class TouchpadViewV4 extends View implements View.OnCapturedPointerListen
                 longPressFired = false;
                 twoFingerGesture = false;
                 numFingers = 0;
+                twoFingerMode = TWO_FINGER_NONE;
+                gestureStartDist = 0;
+                gesturePrevDist = 0;
                 break;
             }
         }
@@ -435,7 +590,7 @@ public class TouchpadViewV4 extends View implements View.OnCapturedPointerListen
     }
 
     public void toggleFullscreen() {
-        handler.postDelayed(() -> updateXform(getWidth(), getHeight(), xServer.screenInfo.width, xServer.screenInfo.height), UPDATE_FORM_DELAYED_TIME);
+        handler.postDelayed(this::refreshXform, UPDATE_FORM_DELAYED_TIME);
     }
 
     /** 把「屏幕点」当作一次按下/移动/抬起。 */

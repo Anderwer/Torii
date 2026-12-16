@@ -5,6 +5,7 @@ import android.graphics.Bitmap;
 import com.winlator.container.Container;
 import com.winlator.container.Shortcut;
 import com.winlator.core.WineUtils;
+import com.winlator.torii.core.engine.EngineType;
 
 import java.io.File;
 
@@ -25,9 +26,16 @@ public final class ToriiGame {
     private final String exeRel;
     /** 快捷方式里记录的完整 DOS 路径，可能为空。 */
     public final String exeDosPath;
+    /** 识别出的游戏引擎，见 {@link ToriiEngineDetector}；未标记时是 PC。 */
+    public final EngineType engine;
+    /** `.desktop` 里是否已经写入过 toriiEngine 标记（用于后台补全判断）。 */
+    public final boolean engineTagged;
+    /** 单游戏指定的 wine 标识（toriiWine），空串表示按引擎/容器自动决定。 */
+    public final String wineOverride;
 
     private ToriiGame(Container container, String title, File shortcutFile, File iconFile,
-                       Bitmap icon, long lastPlayed, String exeRel, String exeDosPath) {
+                       Bitmap icon, long lastPlayed, String exeRel, String exeDosPath,
+                       EngineType engine, boolean engineTagged, String wineOverride) {
         this.container = container;
         this.title = title;
         this.shortcutFile = shortcutFile;
@@ -36,6 +44,9 @@ public final class ToriiGame {
         this.lastPlayed = lastPlayed;
         this.exeRel = exeRel;
         this.exeDosPath = exeDosPath;
+        this.engine = engine;
+        this.engineTagged = engineTagged;
+        this.wineOverride = wineOverride == null ? "" : wineOverride;
     }
 
     public static String exeRelative(String dosPath) {
@@ -70,8 +81,20 @@ public final class ToriiGame {
             String exeRel = shortcut.getExtra("toriiExe");
             if (exeRel == null || exeRel.isEmpty()) exeRel = shortcut.getExtra("galboxExe");
             if (exeRel == null || exeRel.isEmpty()) exeRel = exeRelative(shortcut.path);
+
+            String rawEngine = shortcut.getExtra("toriiEngine");
+            EngineType engine = EngineType.PC;
+            boolean tagged = false;
+            if (rawEngine != null && !rawEngine.isEmpty()) {
+                try {
+                    engine = EngineType.valueOf(rawEngine);
+                    tagged = true;
+                }
+                catch (IllegalArgumentException ignored) {}
+            }
             return new ToriiGame(container, shortcut.name, shortcutFile, iconFile,
-                    shortcut.icon, played, exeRel, shortcut.path);
+                    shortcut.icon, played, exeRel, shortcut.path, engine, tagged,
+                    shortcut.getExtra("toriiWine"));
         }
         catch (Throwable t) {
             return null;

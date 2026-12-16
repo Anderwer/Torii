@@ -446,7 +446,9 @@ public class PEParser {
             final String englishLangID = "0409";
             FileVersionInfo fileVersionInfo = new FileVersionInfo();
             for (StringTable stringTable : versionInfo.stringFileInfo.stringTables) {
-                if (stringTable.key.startsWith(englishLangID) || stringTable.key.startsWith("0000") || stringTable.key.startsWith("ffff")) {
+                // 不能只读 0409：汉化/日文 exe 的版本信息表往往是 0804（简体中文）或 0411（日文），
+                // 以前会被整个跳过，ProductName 读成空串，靠它识别汉化补丁/写注册表键名都不生效。
+                {
                     for (StringHdr stringHdr : stringTable.stringHdrs) {
                         switch (stringHdr.key) {
                             case "Comments":

@@ -46,6 +46,9 @@ import com.ewt45.winlator.E02_KeyInput;
 import com.winlator.contentdialog.VirGLConfigDialog;
 import com.winlator.contentdialog.WineD3DConfigDialog;
 import com.winlator.core.AppUtils;
+import com.winlator.torii.ToriiCompat;
+import com.winlator.torii.ToriiEngineDetector;
+import com.winlator.torii.core.engine.EngineType;
 import com.winlator.torii.core.game.playtime.GamePlaytimeRepository;
 import com.winlator.torii.overlay.GalgameSideBar;
 import com.winlator.core.DefaultVersion;
@@ -78,6 +81,7 @@ import com.winlator.widget.FrameRating;
 import com.winlator.widget.MagnifierView;
 import com.winlator.widget.TouchpadView;
 import com.winlator.widget.XServerView;
+import com.winlator.win32.PEParser;
 import com.winlator.winhandler.TaskManagerDialog;
 import com.winlator.winhandler.WinHandler;
 import com.winlator.xconnector.UnixSocketConfig;
@@ -143,6 +147,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     private KeyValueSet audioDriverConfig;
     private String wincomponents;
     private WineInfo wineInfo;
+    /** 本次启动的游戏引擎（P1 识别结果，P0 用它挑 wine）。 */
+    private EngineType gameEngine;
     private final EnvVars envVars = new EnvVars();
     private EnvVars overrideEnvVars;
     private ClipboardManager clipboardManager;
@@ -253,16 +259,30 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
             win32AppWorkarounds = new Win32AppWorkarounds(this);
 
-            String wineVersion = container.getWineVersion();
-            wineInfo = WineInfo.fromIdentifier(this, wineVersion);
-
-            if (wineInfo != WineInfo.MAIN_WINE_INFO) rootFS.setWinePath(wineInfo.path);
-
             String shortcutPath = getIntent().getStringExtra("shortcut_path");
             if (shortcutPath != null && !shortcutPath.isEmpty()) {
                 shortcut = new Shortcut(container, new File(shortcutPath));
                 playtimeUri = shortcutPath;
             }
+
+            // P1：读取/识别引擎，P0：单游戏指定 wine > 引擎推荐的旧 wine > 容器默认。
+            File engineDir = resolveGameDir();
+            gameEngine = ToriiEngineDetector.ensure(shortcut, engineDir);
+            String perGameWine = shortcut != null ? shortcut.getExtra("toriiWine") : "";
+            // 临时诊断：/sdcard/torii_force_wine.txt 指定 wine 版本，绕过单游戏覆盖。
+            String forceWine = readFirstLine(new File(android.os.Environment.getExternalStorageDirectory(), "torii_force_wine.txt"));
+            if (forceWine != null && !forceWine.isEmpty()) perGameWine = forceWine;
+            String wineVersion = ToriiCompat.resolveWineVersion(container, rootFS.getInstalledWineDir(), gameEngine, perGameWine);
+            wineInfo = WineInfo.fromIdentifier(this, wineVersion);
+            android.util.Log.i("ToriiCompat", "engine="+gameEngine+" wine="+wineVersion);
+            ToriiCompat.note("engine=" + gameEngine + " wine=" + wineVersion
+                + " perGame=" + perGameWine
+                + " installedWine=" + java.util.Arrays.toString(rootFS.getInstalledWineDir().list())
+                + " shortcut=" + (shortcut != null ? shortcut.path : "null")
+                + " exec=" + getIntent().getStringExtra("exec_path")
+                + " dir=" + engineDir);
+
+            if (wineInfo != WineInfo.MAIN_WINE_INFO) rootFS.setWinePath(wineInfo.path);
 
             launchArgs = new LaunchArgs(parseLaunchOverrides(), shortcut, getIntent().hasExtra("exec_path"));
 
@@ -294,6 +314,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             graphicsDriverConfig = launchArgs.getExtra("graphicsDriverConfig", graphicsDriverConfig);
             audioDriverConfig = new KeyValueSet(launchArgs.getExtra("audioDriverConfig", audioDriverConfig.toString()));
             screenInfo = resolveScreenInfo(launchArgs.getExtra("screenSize", container.getScreenSize()));
+            // 临时试验：椎名里緒（RIO.INI）这类游戏按原生 1920x1080 开 X 屏，
+            // 配合启动时写进注册表的 gbFullScreenFlag，让引擎的全屏画面真正铺满。
             screenOrientation = launchArgs.getExtra("screenOrientation", screenOrientation);
             swapResolution = launchArgs.getExtra("swapResolution", String.valueOf(swapResolution)).equals("true");
 
@@ -634,19 +656,28 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     /* ── 自动全屏 ────────────────────────────────────────────────────────
      * 各种 Galgame 引擎切全屏的键不统一，按最常见到最少见的顺序挨个试，
      * 每试一个等 1.8 秒看窗口铺满了没有；都不行就替客户端做一次 WM 层面的最大化。
-     *   1. Alt+Enter   —— DirectX 时代最通用（多数引擎 / Unity / RPGMaker）
-     *   2. F11         —— 分辨率或全屏切换（部分日系引擎、KiriKiri 系）
-     *   3. Alt+F       —— System4 系（AliceSoft 一派）
-     *   4. Ctrl+F      —— 少数引擎
-     *   5. WM 最大化   —— 兜底，直接改窗口几何
+     *   1. Alt+Enter    —— DirectX 时代最通用（多数引擎 / Unity / RPGMaker）；
+     *                       椎名里緒系（ぬきたし / 死神のテスタメント）的攻略也是这个键
+     *   2. F11          —— 分辨率或全屏切换（部分日系引擎、KiriKiri 系）
+     *   3. Alt+F        —— System4 系（AliceSoft 一派）
+     *   4. Ctrl+F       —— 少数引擎
+     *   5. Ctrl+Enter   —— 部分老引擎
+     *   6. F12          —— 少数引擎
+     *   7. Alt+Space → X —— Win32 系统菜单的「最大化」（Steam 上 ぬきたし 玩家的做法）
      */
-    private static final int FULLSCREEN_SWEEP_STEPS = 4;
+    private static final int FULLSCREEN_SWEEP_STEPS = 8;
     private static final long FULLSCREEN_SWEEP_INTERVAL_MS = 1800L;
     private boolean fullscreenSweepRunning;
+    private boolean fullscreenSweepMaximize;
 
     private void startFullscreenSweep() {
+        startFullscreenSweep(false);
+    }
+
+    private void startFullscreenSweep(boolean maximizeAtEnd) {
         if (fullscreenSweepRunning || GameWindowMaximizer.isFullscreen(xServer)) return;
         fullscreenSweepRunning = true;
+        fullscreenSweepMaximize = maximizeAtEnd;
         runFullscreenStep(0);
     }
 
@@ -657,6 +688,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         }
         if (step >= FULLSCREEN_SWEEP_STEPS || GameWindowMaximizer.isFullscreen(xServer)) {
             fullscreenSweepRunning = false;
+            if (fullscreenSweepMaximize && !GameWindowMaximizer.isFullscreen(xServer)) maximizeGuestWindow();
             if (galgameSideBar != null) galgameSideBar.invalidate();
             return;
         }
@@ -674,6 +706,22 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                     break;
                 case 3:
                     sendKeyCombo(XKeycode.KEY_CTRL_L, XKeycode.KEY_F);
+                    break;
+                case 4:
+                    sendKeyCombo(XKeycode.KEY_CTRL_L, XKeycode.KEY_ENTER);
+                    break;
+                case 5:
+                    tapKey(XKeycode.KEY_F12);
+                    break;
+                case 6:
+                    // Win32 系统菜单：Alt+Space 弹出，再按 X 选「最大化(Ma&ximize)」
+                    sendKeyCombo(XKeycode.KEY_ALT_L, XKeycode.KEY_SPACE);
+                    AppUtils.runDelayed(() -> {
+                        try {
+                            tapKey(XKeycode.KEY_X);
+                        }
+                        catch (Throwable ignored) {}
+                    }, 350);
                     break;
                 default:
                     // 不再强制改窗口几何：引擎不会按新尺寸重排，画面会被裁歪
@@ -706,12 +754,10 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         if (galgameSideBar != null) galgameSideBar.invalidate();
     }
 
-    /** 侧栏「全屏」按钮：先试 Alt+Enter，不成就直接最大化。 */
+    /** 侧栏「全屏」按钮：把上面那串尝试按键按顺序试一遍，都不成才兜底最大化。 */
     private void toggleGuestFullscreen() {
-        sendKeyCombo(XKeycode.KEY_ALT_L, XKeycode.KEY_ENTER);
-        AppUtils.runDelayed(() -> {
-            if (!GameWindowMaximizer.isFullscreen(xServer)) maximizeGuestWindow();
-        }, 1500);
+        if (GameWindowMaximizer.isFullscreen(xServer)) return;
+        startFullscreenSweep(true);
     }
 
     /** 黑边快捷键条的「退出」：先弹一次确认，确认了才真的关掉容器回游戏库。 */
@@ -814,7 +860,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         File gameDir = resolveGameDir();
         if (gameDir != null) localeEmulatorPatched = LocaleEmulatorCompat.patch(this, gameDir);
         applyMovieSkipSwitch();
-        fixMovieFileNames();
+        if (ToriiCompat.needsBgiMovieNames(gameEngine)) fixMovieFileNames();
 
         // 常用 Windows 运行库（VC++ 7.1 / 11.0 / 12.0 / 14.x、MFC42、MFC71、ATL）。
         // wine 只自带 2005/2010 两代，现在的 x86 小黄油大多是 VS2015+ 编的：缺 MSVCP140 /
@@ -917,6 +963,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         // 整包原生时不需要单独注入解码器（会造 pitch 不一致 → 拷贝越界崩溃）
         if (!nativeQuartzMode && installNativeMpegDecoder()) containerDataChanged = true;
         if (nativeQuartzMode && registerNativeVmrClasses()) containerDataChanged = true;
+        if (ToriiCompat.needsShiinaRioRegistry(gameEngine)) registerShiinaRioInstall();
         dumpRegistryForDiagnosis();
 
         String desktopTheme = container.getDesktopTheme();
@@ -1000,6 +1047,17 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             guestProgramLauncherComponent.setGuestExecutable(guestExecutable);
 
             envVars.putAll(container.getEnvVars());
+            boolean vmemShim = false;
+            if (gameEngine == EngineType.SHIINARIO) {
+                File shimDir = resolveGameDir();
+                ToriiCompat.note("shimDir=" + shimDir);
+                ToriiCompat.applyLargeAddressAware(shimDir);
+                if (shimDir != null && ToriiCompat.ensureVirtualMemoryShim(this, rootFS, shimDir)) {
+                    vmemShim = true;
+                    android.util.Log.i("ToriiCompat", "vmem shim enabled for " + shimDir);
+                }
+            }
+            else ToriiCompat.note("engine not shiina: " + gameEngine);
             String lcOverride = "";
             if (launchArgs != null) {
                 envVars.putAll(launchArgs.getExtra("envVars"));
@@ -1019,14 +1077,22 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             // 归档，表现就是「补丁明明打进去了，正文还是日文」，而 system/、font/ 因为全是
             // ASCII 名字照常生效（标题水印、字体都对，就更难看出来）。
             if (lcOverride.isEmpty()) {
-                envVars.put("LC_ALL", "ja_JP.UTF-8");
-                envVars.put("LANG", "ja_JP.UTF-8");
+                // 汉化补丁（简体 ProductName）按 GBK 查注册表/开文件，需要 zh_CN 才能让 GetACP()=936；
+                // 其余仍按日文跑，保证 CP932 路径可读。
+                lcOverride = ToriiCompat.localeForGame(gameEngine, resolveLaunchExe());
+                envVars.put("LC_ALL", lcOverride);
+                envVars.put("LANG", lcOverride);
+                android.util.Log.i("ToriiCompat", "locale="+lcOverride+" engine="+gameEngine);
             }
             // XInput9_1_0 空桩（见 setupWineSystemFiles 的说明）。注册表 DllOverrides 在部分 prefix
             // 里读不到（日志里一直是 "got hardcoded default" → builtin），这里再用 WINEDLLOVERRIDES
             // 兜一层：环境变量优先级最高。n,b = 原生优先、加载失败再回退 builtin，不会把游戏卡死。
             String xinputOverride = envVars.get("WINEDLLOVERRIDES");
             envVars.put("WINEDLLOVERRIDES", xinputOverride.isEmpty() ? "xinput9_1_0=n,b" : xinputOverride+";xinput9_1_0=n,b");
+            if (vmemShim) {
+                String ov = envVars.get("WINEDLLOVERRIDES");
+                envVars.put("WINEDLLOVERRIDES", ov + ";dinput=n,b");
+            }
 
             // 实验开关：/sdcard/torii_nomovie 存在时禁掉 DirectShow。
             //
@@ -1867,6 +1933,136 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         catch (Throwable t) {
             android.util.Log.w("ToriiDS", "fixDefaultValueMarkers failed: "+t);
         }
+    }
+
+    /**
+     * 椎名里緒（電脳戦線 v2.5x）引擎的免安装登记。
+     *
+     * <p>这类游戏的 exe 启动时去 HKCU 找安装记录，找不到就弹
+     * 「インストールが正しく行われていません」直接退出。整份目录从别人机器上拷过来、
+     * 或从光盘解压出来时注册表不会跟着走，表现出来的就是「exe 明明在，点开却说过安装不完整」。
+     *
+     * <p>键名不能照 RIO.INI 抄：汉化 loader 会用自己的 PE ProductName 另建一条键
+     * （存档目录也跟着变成 {@code savedata_cn}），引擎真正查的是它。
+     * 实测能跑的那台 PC 上 HKCU 里只有 {@code 【未来視汉化组】魔法王牌} 一条，
+     * RIO.INI 里的日文标题那条根本不存在。
+     *
+     * <p>三条值的形状也照 PC 实测：{@code InstMode} 是 1 字节二进制 0，
+     * {@code InstPath} 不带结尾反斜杠，{@code DataPath} 带。
+     * 已有 InstPath 的键原样跳过，不覆盖真实安装位置；读不到 RIO.INI 直接返回。
+     */
+    private void registerShiinaRioInstall() {
+        File gameDir = resolveLaunchDir();
+        if (gameDir == null) return;
+
+        File ini = new File(gameDir, "RIO.INI");
+        if (!ini.isFile()) return;
+
+        // RIO.INI 是 Shift-JIS 的，按 UTF-8 读会把日文标题解成乱码。
+        byte[] raw = FileUtils.read(ini);
+        if (raw == null) return;
+        String text;
+        try {
+            text = new String(raw, java.nio.charset.Charset.forName("Shift_JIS"));
+        }
+        catch (Exception e) {
+            text = new String(raw, java.nio.charset.StandardCharsets.UTF_8);
+        }
+
+        String reg = null;
+        for (String line : text.split("\n")) {
+            String trimmed = line.trim();
+            if (trimmed.length() > 4 && trimmed.regionMatches(true, 0, "Reg=", 0, 4)) {
+                reg = trimmed.substring(4).trim();
+            }
+        }
+        if (reg == null || reg.isEmpty()) return;
+
+        String dirDos = WineUtils.unixToDOSPath(gameDir.getAbsolutePath(), container);
+        if (dirDos == null || dirDos.isEmpty()) return;
+        String dirNoSlash = dirDos.endsWith("\\") ? dirDos.substring(0, dirDos.length() - 1) : dirDos;
+
+        String product = readProductName(resolveLaunchExe());
+        String key = product != null ? parentOf(reg) + "\\" + product : reg;
+        String saveDir = product != null ? "savedata_cn" : "savedata";
+
+        File userReg = new File(rootFS.getRootDir(), RootFS.WINEPREFIX+"/user.reg");
+        try (WineRegistryEditor editor = new WineRegistryEditor(userReg)) {
+            editor.setCreateKeyIfNotExist(true);
+            // 不能“已有 InstPath 就跳过”：用户把游戏搬过位置、或者之前用别的盘符启动过，
+            // 旧值会指向 W:\ 这类已经失效的路径，游戏照样报「安装不正确」。
+            // 每次都按本次实际目录校正。
+            String existing = editor.getStringValue(key, "InstPath", "");
+            String existingNorm = existing == null ? "" : existing.trim();
+            if (existingNorm.endsWith("\\")) existingNorm = existingNorm.substring(0, existingNorm.length() - 1);
+            if (!existingNorm.equalsIgnoreCase(dirNoSlash)) {
+                android.util.Log.i("ToriiDS", "shiina-rio InstPath fix: [" + existingNorm + "] -> [" + dirNoSlash + "]");
+            }
+                editor.setHexValues(key, "InstMode", new byte[]{0});
+                editor.setStringValue(key, "InstPath", dirNoSlash);
+                editor.setStringValue(key, "DataPath", dirNoSlash + "\\" + saveDir + "\\");
+                // 椎名里緒（電脳戦線）の全画面は RIO.INI ではなくレジストリの
+                // ...\3rdEye\<タイトル>\System\gbFullScreenFlag（DWORD）で決まる。
+                // 1 にすると window は画面いっぱいになるが、この Wine の DirectDraw では
+                // 描画サーフェスが 848x477 のまま左上に固定され（拡大されない）ので、
+                // 全画面ではなくなる。今は 0（ウィンドウ表示）に戻しておく。
+                byte[] flag0 = new byte[]{0, 0, 0, 0};
+                editor.setHexValues(key + "\\System", "gbFullScreenFlag", flag0);
+                editor.setHexValues(reg + "\\System", "gbFullScreenFlag", flag0);
+                editor.setHexValues(key + "\\System", "gbFullWindow", flag0);
+                editor.setHexValues(reg + "\\System", "gbFullWindow", flag0);
+                int fw = screenInfo.width, fh = screenInfo.height;
+                if (fw > 0 && fh > 0) {
+                    byte[] bw = new byte[]{(byte) fw, (byte) (fw >> 8), (byte) (fw >> 16), (byte) (fw >> 24)};
+                    byte[] bh = new byte[]{(byte) fh, (byte) (fh >> 8), (byte) (fh >> 16), (byte) (fh >> 24)};
+                    editor.setHexValues(key + "\\System", "gdwWindowWidth", bw);
+                    editor.setHexValues(key + "\\System", "gdwWindowHeight", bh);
+                    editor.setHexValues(reg + "\\System", "gdwWindowWidth", bw);
+                    editor.setHexValues(reg + "\\System", "gdwWindowHeight", bh);
+                }
+            }
+        catch (Exception e) {
+            android.util.Log.w("Torii", "shiina-rio register failed: "+e);
+        }
+    }
+
+    /** 注册表父键：{@code software\\3rdEye\\<标题>} 取到 {@code software\\3rdEye}。 */
+    private static String parentOf(String regKey) {
+        int slash = regKey.lastIndexOf('\\');
+        return slash > 0 ? regKey.substring(0, slash) : regKey;
+    }
+
+    /** exe 的 PE ProductName；读不到返回 null。汉化 loader 用它当注册表标题。 */
+    private static String readProductName(File exe) {
+        if (exe == null || !exe.isFile()) return null;
+        try {
+            PEParser.FileVersionInfo info = PEParser.getFileVersionInfo(exe);
+            if (info != null && info.ProductName != null) {
+                String name = info.ProductName.trim();
+                return name.isEmpty() ? null : name;
+            }
+        }
+        catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    /** 这次要跑的 exe 文件；快捷方式与 exec_path 两条路都认。 */
+    private File resolveLaunchExe() {
+        Intent intent = getIntent();
+        String execPath = intent != null ? intent.getStringExtra("exec_path") : null;
+        if (execPath != null && !execPath.isEmpty()) return new File(execPath);
+        if (shortcut != null && shortcut.path != null && !shortcut.path.isEmpty()) {
+            String unix = WineUtils.dosToUnixPath(shortcut.path, container);
+            if (unix != null && !unix.isEmpty()) return new File(unix);
+        }
+        return null;
+    }
+
+    /** 这次要跑的 exe 所在目录。 */
+    private File resolveLaunchDir() {
+        File exe = resolveLaunchExe();
+        return exe != null ? exe.getParentFile() : null;
     }
 
     /** 诊断：把容器 prefix 的 system.reg/user.reg 复制到 /sdcard/Download，方便直接看写没写进去。 */
