@@ -58,18 +58,18 @@ Torii 是「Android 上的 Galgame 启动器」：上层是 Compose 游戏库，
 
 | 项目 | 数值 |
 |---|---:|
-| Java/Kotlin 文件 | 430 |
-| 源码行 | 78,356 |
-| `res/` 文件 | 204 |
-| release APK（code-only） | 16,387,426 B |
+| Java/Kotlin 文件 | 453 |
+| 源码行 | 85,294 |
+| `res/` 文件 | 191 |
+| release APK（code-only） | 16,409,230 B |
 
-最大的六个文件仍是书架视觉实现：`ShelfBook`、`ShelfCatalogMotion`、`GameShelf`、
-`GameShelfMotion`、`ShelfBookMotion`、`ShelfCatalog`。下一步按「几何 / 动效 / 绘制 / 交互」
-拆成 `shelf` 子包，并把重复的弹簧、插值、尺寸常量收敛到共享文件。
+未接入的 Tyranor 书本 UI 已删除；live 书架视觉已按「几何 / 动效 / 绘制 / 交互」拆入
+`ui/game/shelf/` 子包（`ShelfCatalogMotion` 1.2k、`ShelfSpineDraw` 1.0k 等），
+重复的 `smoothstep` / `lerp` / `fract` 已收敛到 `ui/common/motion/MotionMath.kt`。
 
 ## 下一步
 
-1. 把六个书架文件按职责拆包，优先提取纯几何与动效参数，加单元测试。
+1. 继续把 `ui/game/shelf/` 中超过 800 行的文件（尤其 `ShelfCatalogMotion` 状态类）拆小并补纯函数单测。
 2. 把 `XServerDisplayActivity` 的触摸、窗口监听、运行时启动拆成三个 handler。
 3. 将 `core`、`torii` 抽成独立 Gradle module，用编译期依赖阻止反向引用。
 4. 接入 CI：构建、Lint 基线、单元测试、APK 体积阈值。

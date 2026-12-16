@@ -35,7 +35,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.winlator.torii.core.settings.AppSettingsStore
-import com.winlator.torii.ui.common.collectSettingAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -166,7 +166,7 @@ internal object BackgroundImageCache {
                                 val saved = withContext(Dispatchers.IO) {
                                     AppSettingsStore.persistBackgroundImages(context, remaining)
                                 }
-                                if (saved) AppSettingsStore.backgroundImageState.value = remaining
+                                if (saved) AppSettingsStore.updateBackgroundImageSelection(remaining)
                                 unavailableUris.value += uri
                             }
                         }
@@ -405,11 +405,11 @@ internal fun backgroundSampleSize(
 @Composable
 fun CustomBackgroundImageLayer(modifier: Modifier = Modifier) {
     val context = LocalContext.current
-    val selection by AppSettingsStore.backgroundImageState.collectSettingAsState()
+    val selection by AppSettingsStore.backgroundImageState.collectAsStateWithLifecycle()
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val uri = selection.preferredUri(landscape)
-    val alphaPercent by AppSettingsStore.backgroundImageAlphaState.collectSettingAsState()
-    val blurPercent by AppSettingsStore.backgroundImageBlurState.collectSettingAsState()
+    val alphaPercent by AppSettingsStore.backgroundImageAlphaState.collectAsStateWithLifecycle()
+    val blurPercent by AppSettingsStore.backgroundImageBlurState.collectAsStateWithLifecycle()
 
     if (uri.isBlank()) return
 
@@ -469,7 +469,7 @@ fun CustomBackgroundImageLayer(modifier: Modifier = Modifier) {
  */
 @Composable
 fun rememberBackgroundImageReady(timeoutMillis: Long = 400L): Boolean {
-    val selection by AppSettingsStore.backgroundImageState.collectSettingAsState()
+    val selection by AppSettingsStore.backgroundImageState.collectAsStateWithLifecycle()
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val uri = selection.preferredUri(landscape)
     if (uri.isBlank()) return true

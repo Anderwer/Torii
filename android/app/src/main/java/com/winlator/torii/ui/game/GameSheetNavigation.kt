@@ -5,6 +5,16 @@ import androidx.lifecycle.LifecycleOwner
 import com.winlator.torii.core.game.model.ScanGame
 import com.winlator.torii.ui.common.motion.MotionSheetController
 
+/** 游戏操作宿主口径（游戏操作抽屉实现）。 */
+internal interface GameActionsHost {
+    fun interact(): Boolean
+    val leaving: Boolean
+    val presentsDetailsInLeaf: Boolean
+    fun openDetail(destination: GameDetailDestination)
+    fun onGameLaunched()
+    fun close()
+}
+
 /**
  * 底部操作抽屉作为「游戏操作宿主」的口径（移植自 Tyranor `ui/game/GameSheetNavigation.kt`）。
  *

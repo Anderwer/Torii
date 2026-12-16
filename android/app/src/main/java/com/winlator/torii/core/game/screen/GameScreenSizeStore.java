@@ -1,9 +1,8 @@
-package com.winlator.core;
+package com.winlator.torii.core.game.screen;
 
 import android.content.Context;
 import android.content.SharedPreferences;
-
-import java.util.Map;
+import com.winlator.torii.core.settings.LegacyPrefsMigrator;
 
 
 /**
@@ -22,15 +21,7 @@ public final class GameScreenSizeStore {
     private static SharedPreferences prefs(Context context) {
         SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         SharedPreferences legacy = context.getSharedPreferences(LEGACY_PREFS_NAME, Context.MODE_PRIVATE);
-        SharedPreferences.Editor editor = prefs.edit();
-        boolean changed = false;
-        for (Map.Entry<String, ?> entry : legacy.getAll().entrySet()) {
-            if (!prefs.contains(entry.getKey()) && entry.getValue() instanceof String) {
-                editor.putString(entry.getKey(), (String) entry.getValue());
-                changed = true;
-            }
-        }
-        if (changed) editor.apply();
+        LegacyPrefsMigrator.mergeStringPreferences(prefs, legacy);
         return prefs;
     }
 

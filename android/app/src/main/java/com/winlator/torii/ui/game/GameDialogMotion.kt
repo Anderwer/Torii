@@ -1,14 +1,8 @@
 package com.winlator.torii.ui.game
 
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.winlator.torii.ui.common.motion.bounceOnChange
-import com.winlator.torii.ui.common.motion.breathing
-import com.winlator.torii.ui.common.motion.shakeOnTrigger
 import com.winlator.torii.ui.common.motion.staggeredEntrance
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -56,57 +50,3 @@ internal enum class GamePanelPart(val order: Int, val cropDistance: Int) {
 
 internal fun Modifier.enterGamePanel(overlay: GameOverlay, part: GamePanelPart): Modifier =
     staggeredEntrance(part.order, distance = (if (overlay == GameOverlay.ShortcutCrop) part.cropDistance else 14).dp, stepMillis = 45L)
-
-/** Keep the old toggle label throughout exit, and route repeated refusals to the affected row. */
-internal class QuickActionFeedback {
-    private var exiting by mutableStateOf(false)
-    private var lastQuickLaunch = false
-    private var toggleRejects by mutableIntStateOf(0)
-    private var shortcutRejects by mutableIntStateOf(0)
-    private var coverRejects by mutableIntStateOf(0)
-
-    fun shownQuickLaunch(current: Boolean): Boolean {
-        if (!exiting) lastQuickLaunch = current
-        return lastQuickLaunch
-    }
-
-    fun toggle(change: () -> Boolean, close: () -> Unit, rejected: () -> Unit) {
-        exiting = true
-        if (change()) close() else {
-            exiting = false
-            toggleRejects++
-            rejected()
-        }
-    }
-
-    /** 书页内就地切换状态（不关闭宿主）：成功回调 [confirmed]，失败仍播放拒绝抖动并走 [rejected]。 */
-    fun toggleInPlace(change: () -> Boolean, confirmed: () -> Unit, rejected: () -> Unit) {
-        if (change()) {
-            confirmed()
-        } else {
-            toggleRejects++
-            rejected()
-        }
-    }
-
-    fun rejectShortcut() { shortcutRejects++ }
-    fun rejectCover() { coverRejects++ }
-
-    fun toggleRow(): Modifier = Modifier.staggeredEntrance(0).shakeOnTrigger(toggleRejects)
-
-    /** 书页内开关行的拒绝抖动（不叠入场，由书页自身控制）。 */
-    fun toggleShake(): Modifier = Modifier.shakeOnTrigger(toggleRejects)
-
-    @Composable
-    fun shortcutRow(requestInFlight: Boolean): Modifier = Modifier.staggeredEntrance(1)
-        .shakeOnTrigger(shortcutRejects)
-        .breathing(active = requestInFlight, minAlpha = 0.6f)
-
-    /** 书页内桌面快捷方式行的拒绝抖动与等待呼吸态。 */
-    @Composable
-    fun shortcutStatus(requestInFlight: Boolean): Modifier = Modifier
-        .shakeOnTrigger(shortcutRejects)
-        .breathing(active = requestInFlight, minAlpha = 0.6f)
-
-    fun coverEntry(): Modifier = Modifier.shakeOnTrigger(coverRejects)
-}

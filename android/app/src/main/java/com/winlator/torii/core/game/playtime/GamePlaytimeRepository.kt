@@ -2,6 +2,7 @@ package com.winlator.torii.core.game.playtime
 
 import android.content.Context
 import com.winlator.torii.core.engine.EngineType
+import com.winlator.torii.core.settings.LegacyPrefsMigrator
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -38,15 +39,7 @@ object GamePlaytimeRepository {
     private fun prefs(context: Context): android.content.SharedPreferences {
         val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val legacy = context.applicationContext.getSharedPreferences(LEGACY_PREFS, Context.MODE_PRIVATE)
-        val editor = prefs.edit()
-        var changed = false
-        legacy.all.forEach { (key, value) ->
-            if (!prefs.contains(key) && value is Long) {
-                editor.putLong(key, value)
-                changed = true
-            }
-        }
-        if (changed) editor.apply()
+        LegacyPrefsMigrator.mergeLongPreferences(prefs, legacy)
         return prefs
     }
 
@@ -61,6 +54,7 @@ object GamePlaytimeRepository {
 
     /** 记录一次游玩；[sessionMillis] 由调用方用计时器算好。 */
     @JvmStatic
+    @Synchronized
     fun record(context: Context, gameUri: String, sessionMillis: Long) {
         if (gameUri.isBlank() || sessionMillis <= 0L) return
         val flow = flowFor(context, gameUri)

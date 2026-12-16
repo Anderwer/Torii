@@ -1,4 +1,4 @@
-package com.winlator.torii.ui
+package com.winlator.torii.core.game.storage
 
 import android.content.Context
 import com.winlator.torii.ToriiGame

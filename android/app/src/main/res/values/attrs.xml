@@ -11,13 +11,6 @@
     <attr name="toolboxBackground" format="reference" />
     <attr name="preloaderBackground" format="reference" />
     <attr name="progressBarIndeterminateImage" format="reference" />
-    <declare-styleable name="NumberPicker">
-        <attr name="value" />
-        <attr name="minValue" />
-        <attr name="maxValue" />
-        <attr name="step" />
-        <attr name="textSize" />
-    </declare-styleable>
     <declare-styleable name="SeekBar">
         <attr name="value" />
         <attr name="minValue" />

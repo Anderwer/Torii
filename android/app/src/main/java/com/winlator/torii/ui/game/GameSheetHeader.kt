@@ -34,7 +34,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.winlator.R
-import com.winlator.torii.core.engine.runtime.RuntimeModuleBindings
 import com.winlator.torii.core.game.model.ScanGame
 import com.winlator.torii.core.game.playtime.GamePlaytimeRepository
 import com.winlator.torii.core.game.playtime.GamePlaytimeStats
@@ -69,14 +68,13 @@ internal fun ShelfStatsStrip(
     /** 书页内用于分栏切页错峰显隐的三格修饰符（默认无修饰）。 */
     cellModifier: (Int) -> Modifier = { Modifier },
 ) {
-    val displayGame = remember(game) { RuntimeModuleBindings.builtInSystemNnn(game) }
     val none = stringResource(R.string.game_shelf_stat_none)
-    val tracked = GamePlaytimeRepository.supports(displayGame.engine)
+    val tracked = GamePlaytimeRepository.supports(game.engine)
     val totalMillis = stats?.totalMillis?.takeIf { tracked && it > 0L }
     val sessionMillis = stats?.lastSessionMillis?.takeIf { tracked && it > 0L }
     val total = if (totalMillis != null) formatShelfDuration(totalMillis) else none
     val session = if (sessionMillis != null) formatShelfDuration(sessionMillis) else none
-    val last = if (displayGame.openTime > 0L) formatShelfLastPlayed(displayGame.openTime) else stringResource(R.string.game_shelf_not_started)
+    val last = if (game.openTime > 0L) formatShelfLastPlayed(game.openTime) else stringResource(R.string.game_shelf_not_started)
     val untracked = stringResource(R.string.game_shelf_stat_untracked)
     val dividerColor = SecondaryTextColor.copy(alpha = 0.28f)
     Box(
@@ -160,14 +158,13 @@ private fun ShelfStatCell(
  */
 @Composable
 internal fun GameSheetHeader(game: ScanGame, coverShape: Shape, modifier: Modifier = Modifier) {
-    val displayGame = remember(game) { RuntimeModuleBindings.builtInSystemNnn(game) }
-    val tracked = GamePlaytimeRepository.supports(displayGame.engine)
-    val cover by rememberCoverBitmap(displayGame.coverUri)
+    val tracked = GamePlaytimeRepository.supports(game.engine)
+    val cover by rememberCoverBitmap(game.coverUri)
     val bitmap = cover
     val reveal = rememberCoverReveal(bitmap != null, CoverSurface.Grid)
     val context = LocalContext.current.applicationContext
-    val statsFlow = remember(context, displayGame.uri, tracked) {
-        if (tracked) GamePlaytimeRepository.observe(context, displayGame.uri) else null
+    val statsFlow = remember(context, game.uri, tracked) {
+        if (tracked) GamePlaytimeRepository.observe(context, game.uri) else null
     }
     val stats: GamePlaytimeStats? = if (statsFlow != null) {
         statsFlow.collectAsStateWithLifecycle(initialValue = null).value
@@ -182,13 +179,13 @@ internal fun GameSheetHeader(game: ScanGame, coverShape: Shape, modifier: Modifi
                 .width(SHEET_COVER_WIDTH)
                 .aspectRatio(3f / 4f)
                 .clip(coverShape)
-                .background(displayGame.engine.coverColor())
+                .background(game.engine.coverColor())
                 .glassBorder(shape = coverShape)
                 .clearAndSetSemantics { },
             contentAlignment = Alignment.Center,
         ) {
             // 与列表一致：已知封面存在、只是还没解码好时先留底色，不闪占位文字
-            if (bitmap == null && !isCoverKnown(displayGame.coverUri)) GameCoverPlaceholder()
+            if (bitmap == null && !isCoverKnown(game.coverUri)) GameCoverPlaceholder()
             if (bitmap != null) {
                 Image(
                     bitmap = bitmap,
@@ -200,14 +197,14 @@ internal fun GameSheetHeader(game: ScanGame, coverShape: Shape, modifier: Modifi
         }
         Column(Modifier.weight(1f).padding(start = 16.dp)) {
             Text(
-                displayGame.title,
+                game.title,
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                 color = TextColor,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(top = 6.dp),
             )
-            ShelfStatsStrip(displayGame, stats, Modifier.padding(top = 8.dp))
+            ShelfStatsStrip(game, stats, Modifier.padding(top = 8.dp))
         }
     }
 }

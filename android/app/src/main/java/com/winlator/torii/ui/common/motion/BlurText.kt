@@ -208,10 +208,10 @@ private fun carryOverProgress(inFlight: Float): Float {
 // 新旧两层共用同一个进度 s（0..1，已带丝滑的缓动）：旧的一边变淡一边变糊，新的同时一边出现一边变清晰；
 // 两层的透明度合成起来始终接近 1（中段 s≈0.5 时旧 0.5 / 新 0.72，合成约 0.86，且此时两层都已模糊），
 // 不会出现「旧字先消失、过一会新字才冒出来」的空档，也不会有两个清晰的字叠在一起。
-private fun oldAlpha(s: Float): Float = 1f - smooth(s, 0f, 1f)
-private fun newAlpha(s: Float): Float = smooth(s, 0f, NEW_IN_END)
-private fun oldBlur(s: Float): Float = smooth(s, 0f, OLD_BLUR_END)
-private fun newBlur(s: Float): Float = 1f - smooth(s, NEW_BLUR_START, 1f)
+private fun oldAlpha(s: Float): Float = 1f - smoothStepRange(s, 0f, 1f)
+private fun newAlpha(s: Float): Float = smoothStepRange(s, 0f, NEW_IN_END)
+private fun oldBlur(s: Float): Float = smoothStepRange(s, 0f, OLD_BLUR_END)
+private fun newBlur(s: Float): Float = 1f - smoothStepRange(s, NEW_BLUR_START, 1f)
 
 /** 被替换的那一小段：新旧两层叠在原位，宽度随进度过渡（后面不变的文字被平滑推开 / 收拢）。 */
 @Composable
@@ -233,7 +233,7 @@ private fun SwapSegment(
         val loose = Constraints(maxWidth = Constraints.Infinity, maxHeight = constraints.maxHeight)
         val a = measurables[0].measure(loose)
         val b = measurables[1].measure(loose)
-        val t = smooth(progress.value, 0.05f, 0.95f)
+        val t = smoothStepRange(progress.value, 0.05f, 0.95f)
         val w = (a.width + (b.width - a.width) * t).roundToInt()
         val h = max(a.height, b.height)
         layout(w, h) {
@@ -250,11 +250,6 @@ private fun GraphicsLayerScope.applyPhase(alphaValue: Float, blurFraction: Float
     scaleY = s
     val r = blurPx * blurFraction
     renderEffect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && r >= 0.5f) BlurEffect(r, r, TileMode.Decal) else null
-}
-
-private fun smooth(x: Float, a: Float, b: Float): Float {
-    val t = ((x - a) / (b - a)).coerceIn(0f, 1f)
-    return t * t * (3f - 2f * t)
 }
 
 private const val SWAP_MILLIS = 360

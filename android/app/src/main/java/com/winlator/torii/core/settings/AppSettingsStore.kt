@@ -392,7 +392,13 @@ object AppSettingsStore {
     val engineCardIconState: MutableStateFlow<Boolean> = MutableStateFlow(DEFAULT_ENGINE_CARD_ICON)
 
     /** 自定义背景图 URI 内存态（空 = 不启用）；切换后所有页面背景即时重组。 */
-    internal val backgroundImageState = MutableStateFlow(BackgroundImageSelection())
+    private val mutableBackgroundImageState = MutableStateFlow(BackgroundImageSelection())
+    internal val backgroundImageState: kotlinx.coroutines.flow.StateFlow<BackgroundImageSelection> = mutableBackgroundImageState.asStateFlow()
+
+    /** 仅由本 store 与后台图片缓存（主题层）更新当前背景选择，外部只读 [backgroundImageState]。 */
+    internal fun updateBackgroundImageSelection(selection: BackgroundImageSelection) {
+        mutableBackgroundImageState.value = selection
+    }
 
     /** 背景图透明度内存态（0..100）。 */
     val backgroundImageAlphaState: MutableStateFlow<Int> =
@@ -541,7 +547,7 @@ object AppSettingsStore {
 
     /** 首次组合时从持久化加载自定义背景图设置到内存态（幂等）。 */
     fun initBackgroundImage(c: Context) {
-        backgroundImageState.value = getBackgroundImages(c)
+        mutableBackgroundImageState.value = getBackgroundImages(c)
         backgroundImageAlphaState.value = getBackgroundImageAlpha(c)
         backgroundImageBlurState.value = getBackgroundImageBlur(c)
     }
@@ -562,7 +568,7 @@ object AppSettingsStore {
             .putString(KEY_BACKGROUND_IMAGE_URI, selection.primaryUri)
             .putString(KEY_BACKGROUND_IMAGE_LANDSCAPE_URI, selection.landscapeUri)
 
-        val previous = backgroundImageState.value
+        val previous = mutableBackgroundImageState.value
         val committed = runCatching { edit(images).commit() }.getOrDefault(false)
         if (!committed) {
             // SharedPreferences 的 commit 即使写盘失败也可能已更新内存副本。

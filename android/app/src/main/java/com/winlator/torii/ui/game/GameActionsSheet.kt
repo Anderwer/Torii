@@ -38,10 +38,8 @@ internal fun GameActionsSheet(
     ui: GameActionsUi,
 ) {
     // 「增强」动效档由控制器接管抽屉的展开 / 收起 / 跟手下拉（见 ui/common/motion/SheetMotion.kt）
-    val systemNnnRequest = rememberSystemNnnSheetRequest(game)
     val sheetMotion = rememberMotionSheetController()
     fun dismissSheet() {
-        systemNnnRequest.leave()
         onDismiss()
     }
     val context = LocalContext.current

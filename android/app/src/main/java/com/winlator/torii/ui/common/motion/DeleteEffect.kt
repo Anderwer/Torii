@@ -144,8 +144,6 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawDust(t: Float, 
     }
 }
 
-private fun fract(x: Float): Float = x - kotlin.math.floor(x)
-
 private const val DISSOLVE_MILLIS = 260
 private const val REMOVE_AT = 0.55f
 private const val RELEASE_MILLIS = 240

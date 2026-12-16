@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.sp
 import com.winlator.R
 import com.winlator.torii.ToriiGame
 import com.winlator.torii.ToriiWineManager
+import com.winlator.torii.core.game.storage.toScanGame
 import com.winlator.torii.core.game.model.ScanGame
 import com.winlator.torii.theme.DangerFill
 import com.winlator.torii.theme.GlassBackground
@@ -54,7 +55,6 @@ import com.winlator.torii.ui.game.GameQuickActionsDialog
 import com.winlator.torii.ui.game.RenameGameDialog
 import com.winlator.torii.ui.main.ToriiMainScreen
 import com.winlator.torii.ui.game.GameLibraryContent
-import com.winlator.torii.ui.game.ShelfBookStage
 
 /**
  * 游戏库页面的界面状态。Java 侧的 [com.winlator.torii.ToriiHomeFragment] 负责导入 / 导出 /
@@ -124,7 +124,6 @@ fun ToriiLibraryScreen(host: ToriiLibraryHost, actions: ToriiLibraryActions) {
     LaunchedEffect(scrapeState.running, scrapeState.eventId) {
         if (!scrapeState.running && scrapeState.eventId != 0L) actions.reloadLibrary()
     }
-    val shelfBook = remember { ShelfBookStage() }
 
     GlassBackground {
         Column(
@@ -156,7 +155,6 @@ fun ToriiLibraryScreen(host: ToriiLibraryHost, actions: ToriiLibraryActions) {
                     onAddManualGame = { false },
                     onCoachAnchorChanged = { _, _ -> },
                     isActive = true,
-                    shelfBook = shelfBook,
                 )
             }
 

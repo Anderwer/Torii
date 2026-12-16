@@ -42,7 +42,6 @@ import androidx.compose.ui.unit.dp
 import java.lang.ref.WeakReference
 import kotlin.math.PI
 import kotlin.math.cos
-import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
@@ -252,7 +251,7 @@ internal fun ThemeRevealHost(content: @Composable () -> Unit) {
                         dstOffset = IntOffset((o.x * (1f - zoom)).roundToInt(), (o.y * (1f - zoom)).roundToInt()),
                         dstSize = IntSize((size.width * zoom).roundToInt(), (size.height * zoom).roundToInt()),
                         // 结束前整体淡出：羽化前沿变窄后远角会残留一点旧画面，收尾时一并淡掉
-                        alpha = 1f - smoothStep((p - OLD_FADE_START) / (1f - OLD_FADE_START)),
+                        alpha = 1f - smoothStep01((p - OLD_FADE_START) / (1f - OLD_FADE_START)),
                     )
                     // 羽化擦除：内核全擦，向外按平滑曲线渐隐回旧画面，没有清晰的边界线
                     // （离屏图层 + 混合擦除；实测用 clipPath 差集画旧画面每帧更贵，掉帧率 0.6% → 5.7%）
@@ -319,21 +318,13 @@ internal fun ThemeRevealHost(content: @Composable () -> Unit) {
     }
 }
 
-private fun fract(x: Float): Float = x - floor(x)
-
-/** 平滑步进（3x² − 2x³）。 */
-private fun smoothStep(x: Float): Float {
-    val c = x.coerceIn(0f, 1f)
-    return c * c * (3f - 2f * c)
-}
-
 /**
  * 擦除用的羽化曲线：从内核边缘（[ERASE_CORE]）到外沿，擦除力度按 smoothstep 由 1 渐变到 0，
  * 采样 12 段近似，肉眼看不出分段。
  */
 private val ERASE_STOPS: Array<Pair<Float, Color>> = Array(13) { k ->
     val x = k / 12f
-    (ERASE_CORE + (1f - ERASE_CORE) * x) to Color(0f, 0f, 0f, 1f - smoothStep(x))
+    (ERASE_CORE + (1f - ERASE_CORE) * x) to Color(0f, 0f, 0f, 1f - smoothStep01(x))
 }.let { arr ->
     arrayOf<Pair<Float, Color>>(0f to Color.Black) + arr
 }

@@ -55,7 +55,7 @@ import com.winlator.core.DefaultVersion;
 import com.winlator.core.EnvVars;
 import com.winlator.core.FileUtils;
 import com.winlator.core.GeneralComponents;
-import com.winlator.core.GameScreenSizeStore;
+import com.winlator.torii.core.game.screen.GameScreenSizeStore;
 import com.winlator.core.GameWindowMaximizer;
 import com.winlator.core.KeyValueSet;
 import com.winlator.core.LocaleEmulatorCompat;

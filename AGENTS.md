@@ -138,14 +138,15 @@ cd android
 
 | 文件 | 约行数 |
 |---|---:|
-| `Torii/.../ShelfBook.kt` | 4.2k |
-| `ShelfCatalogMotion.kt` | 3.4k |
-| `GameShelf.kt` | 3.4k |
-| `GameShelfMotion.kt` | 2.7k |
-| `ShelfBookMotion.kt` | 2.6k |
-| `ShelfCatalog.kt` | 2.6k |
+| `XServerDisplayActivity.java` | 2.2k |
+| `AppSettingsStore.kt` | 1.3k |
+| `ui/game/shelf/ShelfCatalogMotion.kt` | 1.2k |
+| `ui/game/shelf/ShelfSpineDraw.kt` | 1.0k |
+| `ui/game/shelf/ShelfCatalogVertical.kt` | 0.96k |
+| `ui/game/shelf/ShelfInfoScrubber.kt` | 0.9k |
 
-下一步应按「几何 / 动效 / 绘制 / 交互」拆 `shelf` 子包；不要在这些文件里继续加无关逻辑。
+书架视觉已按「几何 / 动效 / 绘制 / 交互」拆入 `ui/game/shelf/` 子包；不要在单个 shelf 文件里继续堆无关逻辑，
+后续优先把 `ShelfCatalogMotion` 状态类与 `ShelfCatalogStage` 继续拆到 800 行以内。
 
 ## 8. 构建、Lint、测试
 

@@ -5,7 +5,6 @@ import com.winlator.container.ContainerManager
 import com.winlator.torii.ToriiGame
 import com.winlator.torii.ToriiLibrary
 import com.winlator.torii.core.game.model.ScanGame
-import com.winlator.torii.ui.toScanGame
 import java.io.File
 
 /**

@@ -1,5 +1,7 @@
 package com.winlator.torii.ui.game
 
+import com.winlator.torii.ui.game.shelf.*
+
 import com.winlator.torii.ui.common.motion.BlurCrossfade
 import com.winlator.torii.ui.common.motion.ExpandVisibility
 import com.winlator.torii.ui.common.motion.ProvideEntrance
@@ -84,7 +86,6 @@ internal fun GameLibraryContent(
     onAddManualGame: (ScanGame) -> Boolean,
     onCoachAnchorChanged: (Int, Rect) -> Unit,
     isActive: Boolean,
-    shelfBook: ShelfBookStage,
 ) {
     // 「添加游戏」分支流程：null=关闭；CHOICE=分支弹窗，PC/ANDROID=对应二级添加弹窗
     var query by rememberSaveable { mutableStateOf("") }
@@ -356,7 +357,6 @@ internal fun GameLibraryContent(
                                             }
                                         }
                                     },
-                                    book = shelfBook,
                                     catalog = shelfCatalog,
                                     initialUri = { shelfCurrentUri.value },
                                     onCurrentGameChanged = { shelfCurrentUri.value = it.uri },

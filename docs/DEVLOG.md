@@ -2196,3 +2196,63 @@ arm64）`adb install -r` 覆盖安装、不清数据：启动魔法王牌进标�
 `.local-device/final_nocfg.png`、`play_nocfg.png`），确认零配置可用。随后把 `X87DOUBLE=1`
 从 ShiinaRio 分支提升为所有游戏全局启动配置，重装 APK 复测魔法王牌仍正常点 START 进开场
 （截图 `.local-device/final_global.png`）。
+
+## 61. 2026-12-16：轻量化第一批：清理未接入书本 UI、死代码与反向依赖（前端不变、调试保留）
+
+**问题**：审查发现约 7 千多行未接入的 Tyranor 书本 UI / 过渡兼容死代码，`core` 反向依赖 `ui`、
+`theme` 反向依赖 `ui.common`，还有多处重复的 `smoothstep` / `lerp` / `fract`、恒等空壳和死控件 / 死资源 / 死依赖。
+
+**做法**：
+- 删除未接入的 `ShelfBook.kt`、`ShelfBookMotion.kt`、`ShelfBookCompat.kt`、`GameQuickActions.kt` 及
+  `GameDialogMotion.kt` 中只服务它的 `QuickActionFeedback`；活代码需要的 `shelfCatalogGroundAlpha` /
+  `HERO_YAW_DEGREES` 迁到 `GameShelfMotion.kt`，`GameActionsHost` 移到 `GameSheetNavigation.kt`，
+  去掉 `GameShelf` / `ToriiLibraryScreen` / `ToriiGameLibrary` 的 `book` 管线与空 `SystemNnnSheetRequest`，
+  保留书架宋体后台预热。`BookSerif` / `BookSerifBold` 改从 `theme` 直接 import。
+- 修依赖方向：`ToriiGame.toScanGame` 从 `ui` 移到 `core/game/storage/ToriiGameMapper.kt`；
+  `CustomBackgroundImage` 直接使用 `collectAsStateWithLifecycle`，不再 import `ui.common`。
+- 抽 `ui/common/motion/MotionMath.kt`（`smoothStep01` / `smoothStepRange` / `lerpF` / `fract`），
+  替换书架、藏书阁、主题揭幕、通知、模糊文字、删除消散中的重复实现。
+- 删除恒等 `RuntimeModuleBindings`、从未提供的 `MainOverlayHost` 分支及 `GameSheetHeader` 调用；
+  删除无引用控件 `ColorPickerView` / `NumberPicker` / `GamepadPlayerConfig` / `CubicBezierInterpolator`
+  及连带布局/drawable/attrs/strings；删除未引用依赖 `ui-tooling-preview`、`material-icons-extended`、
+  `lifecycle-viewmodel-compose`。
+- **调试保留**：`ToriiCompat` 的 `/sdcard` 诊断开关、日志写入、`sjs.pk2.new` 覆盖、`torii_*` 实验开关
+  全部原样保留，未改任何调试入口。前端布局、交互、动画参数不变。
+
+**影响范围**：`ui/game/**`、`ui/common/**`、`core/game/storage/**`、`theme/CustomBackgroundImage.kt`、
+`GameSheetHeader.kt`、`widget/`、`winhandler/`、`core/`、`res/`、`app/build.gradle`、`AGENTS.md`。
+
+**验证方式**：`assembleRelease -PtoriiCodeOnly` 构建通过；真机覆盖安装后首页 UI 节点与清理前一致，
+切换到书架布局、长按打开藏书阁均正常，随后恢复原网格布局；lint 基线仍为历史 275 errors（未新增错误），
+清理了报告指出的 12 个未使用字符串与 2 张 `color_frame` 图片。
+
+## 62. 2026-12-16：轻量化第二批：书架拆 `shelf` 子包、兼容层拆分与偏好迁移统一
+
+**问题**：第一批清理后 live 书架仍有 4 个 2.6k–3.7k 行文件；`ToriiCompat` 混着引擎策略、Wine 选择、
+垫片部署和调试日志；三份 `galbox_*` 偏好迁移复制粘贴；`AppSettingsStore` 的背景选择状态可被外部直接写。
+
+**做法**：
+- 书架按职责拆分并移入 `ui/game/shelf/` 子包（**前端/动效参数不变**）：
+  - `GameShelfMotion.kt` 拆为几何姿态 + `ShelfSurfaceDraw` / `ShelfCaseDraw` / `ShelfTrackScrubber` /
+    `ShelfGestureMotion` / `ShelfMotionConstants`；
+  - `GameShelf.kt` 拆为 `ShelfStageView` / `ShelfCoverCache` / `ShelfSpineDraw` / `ShelfBackdropDraw` /
+    `ShelfInfoScrubber` / `ShelfUiConstants`；
+  - `ShelfCatalogMotion.kt` 拆为 `ShelfCatalogLayoutData` / `ShelfCatalogStage` / `ShelfCatalogMotion`（状态类）/
+    `ShelfCatalogModifiers` / `ShelfCatalogModeUi` / `ShelfCatalogPeek`；
+  - `ShelfCatalog.kt` 拆为覆盖层 / 墙 / 竖排 / 封面 / 群像 / 常量；`ShelfCatalogSession.kt` 一并迁入。
+  - 原同文件 `private` 顶层声明改为模块内 `internal`；跨包引用统一用 `ui/game/shelf` 导入。
+- `ToriiCompat` 拆成薄外观 + `ToriiEnginePolicy`（纯引擎策略）+ `ToriiWineResolver`（Wine 选择）+
+  `ToriiVmemShim`（垫片部署/LAA/诊断日志）；**调试日志与 `/sdcard` 开关逐字保留**。
+- 抽 `LegacyPrefsMigrator`（字符串/长整型逐 key 合并、新表优先、旧表补缺、幂等），
+  显示名 / 游玩时长 / 分辨率记忆三处迁移共用；`record` 加同步；`GameScreenSizeStore` 从
+  `com.winlator.core` 移到 `torii/core/game/screen`；背景图选择改为只读 `StateFlow` + store 内更新方法。
+- 清理 `GameSheetHeader` 删除 identity 映射后的 `displayGame` 重复变量；同步更新
+  `AGENTS.md` 大头表与 `docs/ARCHITECTURE.md` 当前体量。
+
+**影响范围**：`ui/game/shelf/**`、`ui/game/GameSheetHeader.kt`、`ToriiCompat.java` 及新增
+`ToriiEnginePolicy`/`ToriiWineResolver`/`ToriiVmemShim`、`core/settings/LegacyPrefsMigrator.kt`、
+`core/game/screen/GameScreenSizeStore.java`、`core/game/storage/ToriiGameMapper.kt`、`theme/CustomBackgroundImage.kt`。
+
+**验证方式**：`assembleRelease -PtoriiCodeOnly` 通过；真机覆盖安装后首页 UI 节点与清理前一致，
+书架布局与藏书阁长按打开正常并恢复网格布局；魔法王牌启动点 START 仍进入开场场景（`.local-device/final_split.png`）；
+`/sdcard/Download/torii_vmem_diag.txt` 仍正常写入（调试保留）。

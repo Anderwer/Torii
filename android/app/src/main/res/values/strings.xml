@@ -236,12 +236,6 @@
 <string name="game_filter_reset">重置筛选与排序</string>
 <string name="game_filter_reset_keeps_search">重置不会清除搜索词</string>
 <string name="game_launch_action">启动游戏</string>
-<string name="game_remove_quick_launch">移除首页</string>
-<string name="game_add_quick_launch">添加首页</string>
-<string name="game_add_desktop_shortcut">添加桌面</string>
-<string name="game_edit_cover">修改封面</string>
-<string name="game_rename">名称修改</string>
-<string name="game_delete_title">删除游戏</string>
 <string name="game_select_cover_source">选择封面来源</string>
 <string name="game_cover_no_match">未找到匹配结果</string>
 <string name="game_cover_search_title">搜索 %1$s 封面</string>
@@ -315,12 +309,6 @@
 <string name="game_shelf_catalog_current_badge">当前浏览</string>
 <string name="game_shelf_catalog_layout_spines">书脊</string>
 <string name="game_shelf_catalog_layout_covers">封面</string>
-<string name="game_book_contents">目录</string>
-<string name="game_book_tab_manage">管理</string>
-<string name="game_book_cover_hint">轻点更换自定义封面</string>
-<string name="game_book_tab_about">卷首</string>
-<string name="game_book_tab_guide">攻略</string>
-<string name="game_book_tab_notes">书笺</string>
 <string name="privacy_gate_title">应用锁</string>
 <string name="privacy_gate_hint_draw">绘制图案以解锁</string>
 <string name="privacy_gate_hint_wrong">图案不匹配，请重试</string>

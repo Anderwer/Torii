@@ -1,5 +1,6 @@
-package com.winlator.torii.ui.game
+package com.winlator.torii.ui.game.shelf
 
+import com.winlator.torii.ui.game.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -13,7 +14,7 @@ import androidx.compose.runtime.setValue
  * 藏书阁开合会话的纯逻辑状态机（含单调递增的打开序号 [openSequence]）。
  *
  * 点选 / 合上藏书阁后要演一段退场动画，覆盖层在动画放完、交付收尾（[dismiss]）之前一直都在。退场期间触摸已经递给下面的书架
- * （见 `MainOverlayShareTouches`），用户可能这时立刻再长按书架想重新进藏书阁——长按成立（约 0.4 秒）时恰好踩在退场收尾前后：
+ * ，用户可能这时立刻再长按书架想重新进藏书阁——长按成立（约 0.4 秒）时恰好踩在退场收尾前后：
  * 此刻 [isOpen] 还是 true，若当成「已经开着」丢掉，或让随后到来的收尾把它关掉，这次长按就被吞了（用户感觉是「没反应，松手再长按才行」）。所以：
  * - [requestOpen]：没开着就直接开；旧覆盖层还没收尾时只登记要重开的锚点；
  * - [dismiss]：旧覆盖层交付收尾时，有登记就立刻接着开新一轮（[openSequence] +1，宿主拿序号当 `key`，旧实例整个销毁换新实例），

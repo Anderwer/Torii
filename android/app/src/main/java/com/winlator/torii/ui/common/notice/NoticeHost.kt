@@ -1,5 +1,7 @@
 package com.winlator.torii.ui.common.notice
 
+import com.winlator.torii.ui.common.motion.lerpF
+import com.winlator.torii.ui.common.motion.smoothStepRange
 import android.graphics.BlurMaskFilter
 import android.graphics.Paint
 import android.os.Build
@@ -224,7 +226,7 @@ private fun NoticeSurface(modifier: Modifier, draw: NoticeDrawing, last: Notice)
                 Row(
                     Modifier
                         .padding(start = 12.dp, end = 20.dp, top = 10.dp, bottom = 10.dp)
-                        .graphicsLayer { alpha = smoothstep(0.12f, 0.6f, NoticeCenter.appear) },
+                        .graphicsLayer { alpha = smoothStepRange(NoticeCenter.appear, 0.12f, 0.6f) },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     // 内容替换独立于整条提示的进出场：图标 + 文字模糊交叉替换，尺寸过渡由 AnimatedContent 自带
@@ -250,7 +252,7 @@ private fun NoticeSurface(modifier: Modifier, draw: NoticeDrawing, last: Notice)
                     translationX = fx.coerceIn(-1f, 1f) * followPx
                     translationY = drag.offset + fy.coerceIn(-1f, 1f) * followPx -
                         ENTER_RISE_DP.dp.toPx() * (1f - p) - EXIT_RISE_DP.dp.toPx() * exit
-                    alpha = smoothstep(0f, 0.2f, p) * (1f - exit)
+                    alpha = smoothStepRange(p, 0f, 0.2f) * (1f - exit)
                     // 透明度逐元素调制、不走离屏缓冲：离屏缓冲只有胶囊外框那么大，画在外框外面的阴影会被切成一个灰方框
                     // （淡出 / 淡入时可见）
                     compositingStrategy = CompositingStrategy.ModulateAlpha
@@ -422,13 +424,6 @@ private suspend fun animateCenter(
     if (start == target) return
     val anim = Animatable(start)
     anim.animateTo(target, spec) { set(value) }
-}
-
-private fun lerpF(a: Float, b: Float, t: Float): Float = a + (b - a) * t
-
-private fun smoothstep(a: Float, b: Float, x: Float): Float {
-    val t = ((x - a) / (b - a)).coerceIn(0f, 1f)
-    return t * t * (3f - 2f * t)
 }
 
 /** 从当前显示位置接手：到达 edge 后，只对剩下的下拉空间施加橡皮筋。 */
