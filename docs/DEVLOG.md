@@ -2139,7 +2139,7 @@ Win11 还额外有 AppCompat 数据库会自动给老程序套 DEP/ASLR 的 shim
   `/sdcard/torii_vmem_cfg.txt` 控制）。
 - `registerShiinaRioInstall` 顺带把引擎的全屏标记 `gbFullScreenFlag`/`gbFullWindow` 归 0、窗口尺寸写成当前屏幕：
   本作自己的全屏（Alt+Enter / 注册表标记）在 Wine 与 Win10 上都会黑屏或画面不缩放，保持窗口模式交给双指缩放。
-- 全屏尝试按键补齐：Alt+Enter / F11 / Alt+F / Ctrl+F / Ctrl+Enter / F12 / Alt+Space→X，侧栏「全屏」按钮改成扫完整列表再兜底最大化。
+- 全屏尝试按键补齐：Alt+Enter / F11 / Alt+F / Ctrl+F / Ctrl+Enter / F12 / Alt+Space→X，侧栏「全屏」按钮改成扫完整列表再兜底最大化。启动时不再自动发这串键（``auto_fullscreen`` 默认改 ``false``）：本作收到 Alt+Enter 会切进引擎自己的全屏并卡住/黑屏，要全屏用侧栏按钮或双指缩放。
 
 **影响范围**：`GLRenderer`、`TouchpadViewV4`、`XServerDisplayActivity`、`ToriiCompat`、
 `res/layout/touchpad_help_dialog.xml`、两份 strings.xml；新增 `docs/release/v0.5.49.md`。

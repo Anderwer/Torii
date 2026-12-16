@@ -355,10 +355,11 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                     preloaderDialog.closeOnUiThread();
                     flags[0] = true;
                     learnGameScreenSize(window);
-                    // 游戏窗口出现了：等它把第一帧画完，自动发一次 Alt+Enter 切全屏。
-                    // 绝大多数 Galgame 引擎（包括这套 TamoSys）都把 Alt+Enter 当「切换全屏」，
-                    // 不切的话窗口只有 1960×1102 这种尺寸，桌面里会空出一大圈黑。
-                    if (preferences.getBoolean("auto_fullscreen", true)) {
+                    // 启动时不再自动发全屏快捷键：有些引擎（椎名里緒 / 電脳戦線）收到 Alt+Enter
+                    // 会切进自己的全屏模式，那套老 DirectDraw 全屏在 Wine 上会黑屏/卡住。
+                    // 想要全屏就点侧栏「全屏」按钮（走同一串尝试按键），或用双指缩放。
+                    // 开关保留：auto_fullscreen=true 时才在启动时自动试。
+                    if (preferences.getBoolean("auto_fullscreen", false)) {
                         // 先按常见快捷键挨个试（Alt+Enter / F11 / Alt+F / Ctrl+F），都不行就替它做
                         // 一次 WM 层面的最大化。三次机会覆盖「刚开始加载」「进标题画面」「进游戏」三个阶段。
                         AppUtils.runDelayed(XServerDisplayActivity.this::startFullscreenSweep, 2500);
