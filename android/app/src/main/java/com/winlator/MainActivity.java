@@ -4,6 +4,7 @@ import android.Manifest;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.net.Uri;
@@ -42,6 +43,7 @@ public class MainActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         AppUtils.setActivityTheme(this);
         super.onCreate(savedInstanceState);
+        applyHomeOrientation();
         setContentView(R.layout.main_activity);
         setSupportActionBar(findViewById(R.id.Toolbar));
 
@@ -116,6 +118,23 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void attachBaseContext(Context newBase) {
         super.attachBaseContext(LocaleHelper.setSystemLocale(newBase));
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        applyHomeOrientation();
+    }
+
+    /**
+     * 手机上主界面固定竖屏：游戏容器是横屏，退出重启回主界面时显示方向可能停留在
+     * ROTATION_90 / 用户旋转锁被系统改写成横屏；平板保持原有 sensor 行为。
+     */
+    private void applyHomeOrientation() {
+        if (getResources().getConfiguration().smallestScreenWidthDp < 600
+            && getRequestedOrientation() != ActivityInfo.SCREEN_ORIENTATION_PORTRAIT) {
+            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+        }
     }
 
     @Override

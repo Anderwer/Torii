@@ -2256,3 +2256,18 @@ arm64）`adb install -r` 覆盖安装、不清数据：启动魔法王牌进标�
 **验证方式**：`assembleRelease -PtoriiCodeOnly` 通过；真机覆盖安装后首页 UI 节点与清理前一致，
 书架布局与藏书阁长按打开正常并恢复网格布局；魔法王牌启动点 START 仍进入开场场景（`.local-device/final_split.png`）；
 `/sdcard/Download/torii_vmem_diag.txt` 仍正常写入（调试保留）。
+
+## 63. 2026-12-16：修复横屏容器退出后主界面停在横屏
+
+**问题**：从强制横屏的游戏容器退出时，应用通过 `AppUtils.restartApplication` 重启回
+`MainActivity`；手机系统旋转锁/`user_rotation` 已被游戏横屏状态影响，`MainActivity` 的
+`sensor` 声明无法保证回到竖屏，主界面停留在横屏。
+
+**做法**：在 `MainActivity.onCreate` / `onResume` 调用 `applyHomeOrientation()`：当
+`smallestScreenWidthDp < 600`（手机形态）时显式请求 `SCREEN_ORIENTATION_PORTRAIT`；
+平板保持原来的 `sensor` 行为。横屏游戏容器本身不受影响。
+
+**影响范围**：`MainActivity.java`。
+
+**验证方式**：真机设置旋转锁为横向后再启动游戏并退出容器，返回主界面
+`mCurrentRotation=ROTATION_0`（竖屏）；`assembleRelease -PtoriiCodeOnly` 通过。
