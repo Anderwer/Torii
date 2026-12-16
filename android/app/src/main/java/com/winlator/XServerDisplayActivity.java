@@ -1048,6 +1048,11 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             guestProgramLauncherComponent.setGuestExecutable(guestExecutable);
 
             envVars.putAll(container.getEnvVars());
+            // box64 默认 PERFORMANCE 预设关掉 BOX64_DYNAREC_X87DOUBLE，x87 寄存器缓存会按
+            // float32 精度保存，老 32 位游戏把指针/整数经 x87 转换（>2^24）会丢低位，表现为
+            // 脚本算错、随机/密钥错位或崩溃（椎名里緒实测）。这里对所有引擎统一强制 x87
+            // double 缓存；代价仅 x87 密集代码略慢，兼容性收益远大于开销。
+            envVars.put("BOX64_DYNAREC_X87DOUBLE", "1");
             boolean vmemShim = false;
             if (gameEngine == EngineType.SHIINARIO) {
                 File shimDir = resolveGameDir();

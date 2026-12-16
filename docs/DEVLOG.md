@@ -1675,7 +1675,8 @@ err:wgl:egl_init Failed to load libEGL.so.1: Cannot dlopen("libEGL.so.1"/..., 10
 - XServerDisplayActivity.fixDefaultValueMarkers()：把刚写出的
   "@"= 修正成裸 @=（wine 默认值格式），否则注册等于没写。
 - 注册目标改成 container.getRootDir()+"/.wine"（容器真实 prefix），
-  不是 ootFS.getRootDir()+"/home/xuser/.wine"。
+  不是 
+ootFS.getRootDir()+"/home/xuser/.wine"。
 - ToriiContainerProfile：directshow 默认置 1（原生 quartz），
   /sdcard/torii_dshow_builtin 可回退。
 - orceWined3dSoftwareRenderer()：wined3d 后端默认 ulkan
@@ -2146,3 +2147,52 @@ Win11 还额外有 AppCompat 数据库会自动给老程序套 DEP/ASLR 的 shim
 
 **验证**：`assembleRelease -PtoriiCodeOnly` 通过；手机上装 0.5.49：魔法王牌进到标题画面（`pk2 patched 74607960`）、
 兜底加载 0 次、`gbFullScreenFlag=0` 窗口模式正常。
+
+## 60. 2026-12-16：魔法王牌点 START 报 @SPStart / 脚本 VM 崩溃（box64 x87 单精度缓存）
+
+**问题**：魔法王牌能进标题，但点 START 先报 `Task No.1 ... Command : @SPStart`，修掉解码后又
+在脚本 VM 的 `0x42219c`（表达式 `_S222-4`）处崩溃。同一份游戏在 x86 Wine（WSL）正常，只在
+手机 ARM / box64 上出问题。
+
+**根因（x86 仿真验证）**：Torii 默认容器配置 `box64Preset=PERFORMANCE`，其中
+`BOX64_DYNAREC_X87DOUBLE=0`。此时 box64 dynarec 的 x87 寄存器缓存会在基本块边界/合流点把仍
+活跃的 ST0 做 `FCVT S8, D8` 转成 float32，导致表达式求值器里所有经 x87 转换的 32 位指针/整数
+（>2^24）丢低位：
+- `_S222=0x7f850004` → `0x7f850000`，`_S222-4` 变成 `0x7f84fffc` 越界；
+- 变量读取既走 `fild qword`（`0x401ac8`/`0x401af8`、`0x408173`）也走 `fild dword`
+  （`0x401b09` 的 `i` 后缀），两条路径都会被舍入；
+- WAR 解码脚本的 seed 同样被舍入，算出的密钥错误，触发 `@SPStart`。
+
+不是 `fild` 指令宽度专属 bug，单纯 `X87DOUBLE=0` 下的 x87 缓存精度问题；设
+`BOX64_DYNAREC_X87DOUBLE=1` 后 qword/dword 路径均与原生 x86 一致。
+
+**做法**：
+- 在 `XServerDisplayActivity` 启动所有游戏时统一强制
+  `envVars.put("BOX64_DYNAREC_X87DOUBLE", "1")`（最初只写在 `EngineType.SHIINARIO` 分支，
+  后按用户要求全局化：各老引擎的 x87 指针/整数精度问题同源，box64 的 CONSERVATIVE/
+  INTERMEDIATE/STABILITY 预设本来就设 1，只有 PERFORMANCE 为性能设 0；全局化代价只是
+  x87 密集代码略慢，无兼容性副作用）。`GuestProgramLauncherComponent` 会先写入 box64
+  预设环境，再 `putAll` Activity 的 envVars，因此能稳定覆盖 PERFORMANCE 预设；
+  不改容器配置/用户数据，所有游戏生效。
+- `vmem_dinput.c` 保持内存探测兼容垫片，不加入针对求值器的临时跳板补丁；顺带把
+  `load_cfg()` 默认 `cfg_mode` 从 0（拦截大部分 VirtualAlloc）改为 1（放行），与文档里
+  「放行 VirtualAlloc + GlobalMemoryStatus 直通」一致，避免没有 `/sdcard/torii_vmem_cfg.txt`
+  时游戏弹 `Memory allocate error(1) : 検=580`；补回 i686 clang-cl 需要的
+  `fixup_log_c`/`g_fx_tramp` 汇编符号别名以便从源码重编 `dinput.dll`（210KB → 17.5KB）。
+- 新增 `.local-device/emu/` x86 仿真脚本（WSL `qemu-aarch64` 运行仓库自带 ARM64 box64 +
+  SJS 镜像/真实求值器机器码，说明见 `.local-device/ARM_EMU_NOTES.md`），用于在没有真机时
+  复现/验证 box64 精度问题。
+
+**影响范围**：`XServerDisplayActivity.java`、`assets/torii_vmem/vmem_dinput.c`、
+`assets/torii_vmem/dinput.dll`。
+
+**验证方式**：仿真环境确认 `PERFORMANCE`/`X87DOUBLE=0` 下 `_S222-4` 复现 `0x7f84fffc`，
+`PERFORMANCE + X87DOUBLE=1`（即使保留 `FASTROUND=1`）下 qword/dword 表达式都得到精确
+`0x7f850000`；`assembleRelease -PtoriiCodeOnly` 构建通过。真机（vivo PD2338，Android 16，
+arm64）`adb install -r` 覆盖安装、不清数据：启动魔法王牌进标题，点 START 不再报 `@SPStart`，
+进入开场场景并连续点击台词正常推进，无崩溃（截图 `.local-device/final_start3.png`、
+`play1..4.png`）。重编垫片并改为默认放行后，删除 `/sdcard/torii_vmem_cfg.txt` 复测：
+不再出现 `Memory allocate error(1)`，直接点 START 进入开场并继续点击推进（截图
+`.local-device/final_nocfg.png`、`play_nocfg.png`），确认零配置可用。随后把 `X87DOUBLE=1`
+从 ShiinaRio 分支提升为所有游戏全局启动配置，重装 APK 复测魔法王牌仍正常点 START 进开场
+（截图 `.local-device/final_global.png`）。

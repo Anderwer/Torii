@@ -1,5 +1,7 @@
 #include <windows.h>
 
+__asm__(".globl fixup_log_c\n.set fixup_log_c, _fixup_log_c\n.globl g_fx_tramp\n.set g_fx_tramp, _g_fx_tramp\n");
+
 /*
  * Torii compatibility shim for SORCERY JOKERS ("ShiinaRio" engine memory
  * probing, WineHQ bug 43119).
@@ -281,7 +283,7 @@ static void load_cfg(void)
     HANDLE h;
     char buf[512];
     DWORD n = 0;
-    cfg_mode = 0;
+    cfg_mode = 1;
     cfg_gms = 0;
     cfg_gms_val = 0;
     cfg_lo = 0x24000000;
