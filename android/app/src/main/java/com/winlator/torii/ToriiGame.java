@@ -30,12 +30,10 @@ public final class ToriiGame {
     public final EngineType engine;
     /** `.desktop` 里是否已经写入过 toriiEngine 标记（用于后台补全判断）。 */
     public final boolean engineTagged;
-    /** 单游戏指定的 wine 标识（toriiWine），空串表示按引擎/容器自动决定。 */
-    public final String wineOverride;
 
     private ToriiGame(Container container, String title, File shortcutFile, File iconFile,
                        Bitmap icon, long lastPlayed, String exeRel, String exeDosPath,
-                       EngineType engine, boolean engineTagged, String wineOverride) {
+                       EngineType engine, boolean engineTagged) {
         this.container = container;
         this.title = title;
         this.shortcutFile = shortcutFile;
@@ -46,7 +44,6 @@ public final class ToriiGame {
         this.exeDosPath = exeDosPath;
         this.engine = engine;
         this.engineTagged = engineTagged;
-        this.wineOverride = wineOverride == null ? "" : wineOverride;
     }
 
     public static String exeRelative(String dosPath) {
@@ -93,8 +90,7 @@ public final class ToriiGame {
                 catch (IllegalArgumentException ignored) {}
             }
             return new ToriiGame(container, shortcut.name, shortcutFile, iconFile,
-                    shortcut.icon, played, exeRel, shortcut.path, engine, tagged,
-                    shortcut.getExtra("toriiWine"));
+                    shortcut.icon, played, exeRel, shortcut.path, engine, tagged);
         }
         catch (Throwable t) {
             return null;
@@ -121,6 +117,18 @@ public final class ToriiGame {
     private File recordedDir() {
         if (exeDosPath == null || exeDosPath.isEmpty()) return null;
         String p = exeDosPath.replace('/', '\\');
+        String galgamePrefix = "C:\\" + ToriiLibrary.GAMES_DIR_NAME + "\\";
+        // Torii 导入的游戏可能把 exe 放在 launch/ 等子目录：游戏根目录应是
+        // C:\Galgame\<title>，而不是取 exe 所在子目录，否则启动文件选择器只看到子目录里的 exe。
+        if (p.length() > galgamePrefix.length() && p.regionMatches(true, 0, galgamePrefix, 0, galgamePrefix.length())) {
+            String rest = p.substring(galgamePrefix.length());
+            int slash = rest.indexOf('\\');
+            if (slash > 0) {
+                String gameRootDos = galgamePrefix + rest.substring(0, slash);
+                String unix = WineUtils.dosToUnixPath(gameRootDos, container);
+                if (unix != null && !unix.isEmpty()) return new File(unix);
+            }
+        }
         int slash = p.lastIndexOf('\\');
         // "C:\x" 至少要有盘符 + 一层目录，"C:" 这种残路径不算
         if (slash < 3) return null;

@@ -50,6 +50,8 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
     private final Drawable rootCursorDrawable;
     private final ArrayList<RenderableWindow> renderableWindows = new ArrayList<>();
     private volatile boolean forceWindowsFullscreen;
+    /** 默认自动去掉窗口边框（只在验证过的引擎上开启，避免影响还在窗口里弹子窗的引擎）。 */
+    private volatile boolean autoBorderless = false;
     private volatile boolean fullscreen = false;
     private boolean toggleFullscreen = false;
     protected volatile boolean viewportNeedsUpdate = true;
@@ -353,6 +355,7 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
         if (best[0] == null) return false;
         Window target = best[0];
         if (!forceWindowsFullscreen) {
+            if (!autoBorderless) return false;
             int sw = xServer.screenInfo.width;
             int sh = xServer.screenInfo.height;
             if (target.getWidth() * 10 < sw * 9 || target.getHeight() * 10 < sh * 9) return false;
@@ -484,6 +487,13 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
     public void setForceWindowsFullscreen(boolean forceWindowsFullscreen) {
         if (this.forceWindowsFullscreen == forceWindowsFullscreen) return;
         this.forceWindowsFullscreen = forceWindowsFullscreen;
+        xServerView.queueEvent(this::updateScene);
+        xServerView.requestRender();
+    }
+
+    public void setAutoBorderless(boolean autoBorderless) {
+        if (this.autoBorderless == autoBorderless) return;
+        this.autoBorderless = autoBorderless;
         xServerView.queueEvent(this::updateScene);
         xServerView.requestRender();
     }

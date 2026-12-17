@@ -103,7 +103,6 @@ public class ToriiHomeFragment extends Fragment {
         @Override public void launch(ToriiGame game) { launchGame(game); }
         @Override public void importGame() { askImportSource(); }
         @Override public void pickLaunchExe(ToriiGame game) { ToriiHomeFragment.this.pickLaunchExe(game); }
-        @Override public void pickWineVersion(ToriiGame game) { ToriiHomeFragment.this.pickWineVersion(game); }
         @Override public void exportGame(ToriiGame game) { pickExportDirectory(game); }
         @Override public void removeGame(ToriiGame game) { confirmRemove(game); }
         @Override public void reloadLibrary() { reload(); }
@@ -137,14 +136,11 @@ public class ToriiHomeFragment extends Fragment {
         // 有新增才重建列表，避免每次刷新都重绘。
         if (discoverRunning) return;
         discoverRunning = true;
-        final Context appContext = requireContext().getApplicationContext();
         executor.execute(() -> {
             int added = 0;
-            int wineAdded = 0;
             boolean engines = false;
             try {
                 for (Container c : manager.getContainers()) added += ToriiLibrary.autoDiscover(c);
-                wineAdded = ToriiWineManager.importDroppedPacks(appContext);
                 engines = ToriiEngineDetector.backfill(manager.getContainers());
             }
             catch (Throwable ignored) {
@@ -152,17 +148,15 @@ public class ToriiHomeFragment extends Fragment {
             finally {
                 discoverRunning = false;
             }
-            if (added <= 0 && wineAdded <= 0 && !engines) return;
+            if (added <= 0 && !engines) return;
 
             final int found = added;
-            final int wines = wineAdded;
             Activity activity = getActivity();
             if (activity == null) return;
             activity.runOnUiThread(() -> {
                 if (getActivity() == null || manager == null) return;
                 applyGames();
                 if (found > 0) AppUtils.showToast(requireContext(), getString(R.string.torii_discover_added, found));
-                if (wines > 0) AppUtils.showToast(requireContext(), getString(R.string.torii_wine_imported, wines));
             });
         });
     }
@@ -222,43 +216,6 @@ public class ToriiHomeFragment extends Fragment {
 
     /** 弹出 exe 单选列表。 */
     interface ExeChosen { void onChosen(String relativePath); }
-
-    /** P0：给单个游戏选 wine；空串表示自动（引擎推荐 > 容器默认）。 */
-    private void pickWineVersion(ToriiGame game) {
-        Context context = requireContext();
-        List<String> values = new ArrayList<>();
-        List<String> labels = new ArrayList<>();
-        values.add("");
-        labels.add(getString(R.string.torii_wine_auto));
-        for (String id : ToriiWineManager.listInstalledWines(context)) {
-            values.add(id);
-            labels.add(ToriiWineManager.displayName(id));
-        }
-        int checked = 0;
-        if (game.wineOverride != null && !game.wineOverride.isEmpty()) {
-            int idx = values.indexOf(game.wineOverride);
-            if (idx >= 0) checked = idx;
-        }
-        final int[] selected = {checked};
-        new AlertDialog.Builder(context)
-            .setTitle(getString(R.string.torii_wine_title))
-            .setSingleChoiceItems(labels.toArray(new CharSequence[0]), checked, (dialog, which) -> selected[0] = which)
-            .setPositiveButton(R.string.torii_ok, (dialog, which) -> {
-                String chosen = values.get(selected[0]);
-                try {
-                    Shortcut shortcut = new Shortcut(game.container, game.shortcutFile);
-                    shortcut.putExtra("toriiWine", chosen.isEmpty() ? null : chosen);
-                    shortcut.saveData();
-                }
-                catch (Throwable e) {
-                    android.util.Log.w("Torii", "write toriiWine failed: " + e);
-                }
-                AppUtils.showToast(context, getString(R.string.torii_wine_done));
-                reload();
-            })
-            .setNegativeButton(R.string.torii_cancel, null)
-            .show();
-    }
 
     private void showExePicker(CharSequence title, List<ToriiLibrary.ExeCandidate> candidates,
                                String currentRel, ExeChosen callback) {

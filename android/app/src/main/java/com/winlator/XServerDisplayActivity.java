@@ -48,6 +48,7 @@ import com.winlator.contentdialog.WineD3DConfigDialog;
 import com.winlator.core.AppUtils;
 import com.winlator.torii.ToriiCompat;
 import com.winlator.torii.ToriiEngineDetector;
+import com.winlator.torii.ToriiLaunchAlias;
 import com.winlator.torii.core.engine.EngineType;
 import com.winlator.torii.core.game.playtime.GamePlaytimeRepository;
 import com.winlator.torii.overlay.GalgameSideBar;
@@ -146,7 +147,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     private KeyValueSet[] graphicsDriverConfig = {new KeyValueSet(), new KeyValueSet()};
     private KeyValueSet audioDriverConfig;
     private String wincomponents;
-    private WineInfo wineInfo;
+    private WineInfo wineInfo = WineInfo.MAIN_WINE_INFO;
     /** 本次启动的游戏引擎（P1 识别结果，P0 用它挑 wine）。 */
     private EngineType gameEngine;
     private final EnvVars envVars = new EnvVars();
@@ -265,24 +266,15 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 playtimeUri = shortcutPath;
             }
 
-            // P1：读取/识别引擎，P0：单游戏指定 wine > 引擎推荐的旧 wine > 容器默认。
+            // 统一使用内置 Wine 10；不再区分 Wine 9/10 或读取单游戏 wine 覆盖。
             File engineDir = resolveGameDir();
             gameEngine = ToriiEngineDetector.ensure(shortcut, engineDir);
-            String perGameWine = shortcut != null ? shortcut.getExtra("toriiWine") : "";
-            // 临时诊断：/sdcard/torii_force_wine.txt 指定 wine 版本，绕过单游戏覆盖。
-            String forceWine = readFirstLine(new File(android.os.Environment.getExternalStorageDirectory(), "torii_force_wine.txt"));
-            if (forceWine != null && !forceWine.isEmpty()) perGameWine = forceWine;
-            String wineVersion = ToriiCompat.resolveWineVersion(container, rootFS.getInstalledWineDir(), gameEngine, perGameWine);
-            wineInfo = WineInfo.fromIdentifier(this, wineVersion);
-            android.util.Log.i("ToriiCompat", "engine="+gameEngine+" wine="+wineVersion);
-            ToriiCompat.note("engine=" + gameEngine + " wine=" + wineVersion
-                + " perGame=" + perGameWine
-                + " installedWine=" + java.util.Arrays.toString(rootFS.getInstalledWineDir().list())
+            wineInfo = WineInfo.MAIN_WINE_INFO;
+            android.util.Log.i("ToriiCompat", "engine=" + gameEngine + " wine=" + wineInfo.identifier());
+            ToriiCompat.note("engine=" + gameEngine + " wine=" + wineInfo.identifier()
                 + " shortcut=" + (shortcut != null ? shortcut.path : "null")
                 + " exec=" + getIntent().getStringExtra("exec_path")
                 + " dir=" + engineDir);
-
-            if (wineInfo != WineInfo.MAIN_WINE_INFO) rootFS.setWinePath(wineInfo.path);
 
             launchArgs = new LaunchArgs(parseLaunchOverrides(), shortcut, getIntent().hasExtra("exec_path"));
 
@@ -1082,7 +1074,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             if (lcOverride.isEmpty()) {
                 // 汉化补丁（简体 ProductName）按 GBK 查注册表/开文件，需要 zh_CN 才能让 GetACP()=936；
                 // 其余仍按日文跑，保证 CP932 路径可读。
-                lcOverride = ToriiCompat.localeForGame(gameEngine, resolveLaunchExe());
+                String forcedLocale = readDebugLocale();
+                lcOverride = forcedLocale != null ? forcedLocale : ToriiCompat.localeForGame(gameEngine, resolveLaunchExe());
                 envVars.put("LC_ALL", lcOverride);
                 envVars.put("LANG", lcOverride);
                 android.util.Log.i("ToriiCompat", "locale="+lcOverride+" engine="+gameEngine);
@@ -1160,8 +1153,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         environment.addComponent(guestProgramLauncherComponent);
 
         if (isGenerateWineprefix()) {
-            wineInfo = getIntent().getParcelableExtra("wine_info");
-            if (wineInfo != null) WineInstaller.generateWineprefix(wineInfo, environment);
+            wineInfo = WineInfo.MAIN_WINE_INFO;
+            WineInstaller.generateWineprefix(wineInfo, environment);
         }
         if (overrideEnvVars != null) {
             envVars.putAll(overrideEnvVars);
@@ -1240,6 +1233,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         renderer.setCursorColor(preferences.getInt("cursor_color", 0xffffff));
         renderer.setCursorScale(preferences.getFloat("cursor_scale", 1.0f));
         renderer.setForceWindowsFullscreen(launchArgs != null && launchArgs.getExtra("forceFullscreen", "0").equals("1"));
+        renderer.setAutoBorderless(gameEngine == EngineType.SHIINARIO);
         final boolean startFullscreen = launchArgs != null && launchArgs.getExtra("toggleFullscreen", "0").equals("1");
 
         xServer.setRenderer(renderer);
@@ -1522,6 +1516,25 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         }
     }
 
+    /** 调试用的 locale 强制开关：/sdcard/torii_locale.txt 首行（如 ja_JP.UTF-8 / zh_CN.UTF-8）。 */
+    private String readDebugLocale() {
+        File file = new File(android.os.Environment.getExternalStorageDirectory(), "torii_locale.txt");
+        return file.isFile() ? readFirstLine(file) : null;
+    }
+
+    /** 本次启动实际使用的 locale（显式覆盖 > 调试开关 > 引擎/补丁检测；LocaleEmulator 空桩强制日文）。 */
+    private String resolveLaunchLocale() {
+        String lc = launchArgs != null ? launchArgs.getOverride("lcAll", "") : "";
+        if (lc == null) lc = "";
+        if (lc.isEmpty()) {
+            String debugLocale = readDebugLocale();
+            if (debugLocale != null) lc = debugLocale;
+        }
+        if (lc.isEmpty() || localeEmulatorPatched) lc = ToriiCompat.localeForGame(gameEngine, resolveLaunchExe());
+        if (localeEmulatorPatched) lc = "ja_JP.UTF-8";
+        return lc == null ? "" : lc;
+    }
+
     private String getWineStartCommand() {
         String cmdArgs = "";
         String execPath = null;
@@ -1560,6 +1573,15 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             if ((dotIndex = filename.lastIndexOf(".")) != -1 && (spaceIndex = filename.indexOf(" ", dotIndex)) != -1) {
                 execArgs = filename.substring(spaceIndex+1)+execArgs;
                 filename = filename.substring(0, spaceIndex);
+            }
+            // 路径/exe 名超出当前 locale 代码页时，用 ASCII 符号链接兜底，避免 WinHandler 把
+            // 简体字等转成 '?' 导致 ShellExecute 找不到 exe。
+            if (container != null) {
+                String[] alias = ToriiLaunchAlias.prepare(container, execPath, resolveLaunchLocale());
+                if (alias != null) {
+                    execDir = alias[0];
+                    filename = alias[1];
+                }
             }
             cmdArgs = "/dir "+StringUtils.escapeDOSPath(execDir)+" \""+filename+"\""+execArgs;
         }

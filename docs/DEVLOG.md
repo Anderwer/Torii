@@ -2356,3 +2356,48 @@ arm64）`adb install -r` 覆盖安装、不清数据：启动魔法王牌进标�
 **影响范围**：`renderer/GLRenderer.java`、`xserver/XServer.java`。
 
 **验证方式**：`assembleRelease -PtoriiCodeOnly` 通过；真机默认启动（不点全屏）魔法王牌：标题/开场画面立即为 16:9 无边框铺满高度，四角无白线、顶部无标题栏和右上角白色按钮，两侧黑边与快捷键条保留（`.local-device/auto_title_now.png`、`auto_scene.png`）；点击 START 进入开场正常。小窗口（`resize=off`）默认不受影响，点侧栏「全屏」才铺满。
+
+
+## 69. 2026-12-17：修复新游戏只识别 launch/launch.exe 且无法启动（海与雪的青蓝色）
+
+**问题**：导入 `sdcard/Galgame/海与雪的青蓝色(V1.1)` 后，Torii 只识别到 `launch/launch.exe`，点启动游戏弹「ファイルが見つかりません。」无法进入游戏。
+
+**根因**：
+- `ToriiLibrary` 的启动项排序把任意层级的 `launch.exe` 当 startup 启动器优先，且 `ToriiGame.dir()` 按 exe 的上级目录反推游戏根目录，导致 exe 在 `launch/` 子目录时游戏目录被算成 `...\海与雪的青蓝色(V1.1)\launch`，启动文件选择器里只剩 `launch.exe`。
+- 汉化版 exe 实际是根目录 `海と雪のシアンブルー-chs.exe`，但它的 PE 版本信息仍是 `TVP(KIRIKIRI) ...` 英文（没有简体字标记），被误判成日文 locale（CP932）；Wine ANSI 路径转换时目录名里的简体字「蓝」变成 `?`，ShellExecute 报找不到目录/文件（Wine 日志 `SHELL_ExecuteW cannot set directory ...青?色(V1.1)`）。
+- 自动去窗口边框的叶子窗口填充对 KiriKiri 窗口树会影响菜单输入（点击无响应），不能对所有引擎默认开启。
+
+**做法**：
+- `ToriiGame.recordedDir()`：对 `C:\Galgame\<title>\<exeRel>` 统一取第一层 `<title>` 作为游戏根目录（即使 exe 在 `launch/` 等子目录）；外部安装路径仍沿用原反推逻辑。
+- `ToriiLibrary.findExeCandidates`：`isStartupLauncher` 只认根目录的 startup/start/launch（避免 `launch/launch.exe` 抢主程序）；新增 `isChinesePatchedExe` 让带 `-chs/_chs/汉化/中文/zhcn` 的汉化版 exe 排在原版前。
+- `ToriiEnginePolicy.looksChinesePatched`：除 PE 简体字标记外，再识别 exe 名 `-chs/_chs/chs/汉化/中文`、目录名「汉化/中文」及目录下 `patch.chs`，确保汉化 KiriKiri 使用 `LC_ALL=zh_CN.UTF-8`（GBK），中文路径不再被转成 `?`。
+- `GLRenderer.autoBorderless` 改为按引擎开启：仅 SHIINARIO 默认自动去标题栏/白边框，KiriKiri 等仍按普通窗口渲染（用户点侧栏「全屏」才走合成层铺满），分辨率选择对话框原样保留给用户自己选。
+- 真机用卡片「启动文件」把已导入条目的启动 exe 改为 `海と雪のシアンブルー-chs.exe` 并验证启动；以后重新导入会自动选它。
+
+**影响范围**：`torii/ToriiGame.java`、`torii/ToriiLibrary.java`、`torii/ToriiEnginePolicy.java`、`renderer/GLRenderer.java`、`XServerDisplayActivity.java`。
+
+**验证方式**：`assembleRelease -PtoriiCodeOnly` 通过；真机（vivo V2338A）：
+- 启动文件选择器现在列出根目录及子目录全部 exe（`海と雪のシアンブルー-chs.exe`、`海と雪のシアンブルー.exe`、`launch/launch.exe`、备份目录 exe 等）。
+- 选 `海と雪のシアンブルー-chs.exe` 启动后出现分辨率选择窗口（1920×1080 等，保留给用户选）；选 1920×1080 进入中文标题/开场，点击画面台词正常推进，进程稳定（`.local-device/hy_chs3.png`、`hy_noborderless.png`、`hy_nb_adv.png`）。
+- 验证后已清理 `/sdcard/torii_winedebug` 等临时调试开关。
+
+
+## 70. 2026-12-17：启动路径 ASCII 别名兜底 + locale 检测加固（避免 locale 导致进不去）
+
+**问题**：不少旧游戏因为 locale（代码页）原因启动失败：路径/启动 exe 名里含当前 locale 代码页表示不了的字（如 ja_JP/CP932 下的简体「蓝」）会被 WinHandler 的 ANSI 命令行转成 `?`，报「ファイルが見つかりません」；另外汉化补丁 exe 的 PE 版本信息可能是英文 TVP，单靠 PE 简体字标记识别不到中文 locale。
+
+**做法**：
+- `ToriiLaunchAlias`：启动前检查工作目录/exe 名能否被当前 locale 代码页（ja→CP932，zh→GBK，en→1252）编码；不能时在 `C:\Galgame\.torii_run\<hash>` 建指向真实游戏目录的 ASCII 符号链接，并在游戏目录建 ASCII 文件名的 exe 符号链接；WinHandler 拿到的 `/dir` 与 exe 名全是 ASCII，彻底不依赖 locale 编码。普通可编码路径完全不走别名。
+- `ToriiEnginePolicy.looksChinesePatched`：加入 exe 名 `-chs/_chs/chs/汉化/中文`、`patch.chs`、目录名「汉化/中文」等中文补丁特征，避免汉化 KiriKiri 被误判成日文。
+- 新增调试开关 `/sdcard/torii_locale.txt` 首行强制 locale（默认不生效），`resolveLaunchLocale()` 统一显式覆盖、调试开关、引擎/补丁检测与 LocaleEmulator 空桩（强制 ja）的优先级。
+- 真机验证：用 `ja_JP.UTF-8` 强制新游戏（路径含「蓝」）反而触发别名，`launch alias C:\Galgame\.torii_run\...` 后游戏正常出现分辨率选择窗口/进程运行；正常自动 zh_CN 不触发别名也正常。验证后删除临时 locale 文件。
+
+**影响范围**：`torii/ToriiLaunchAlias.java`（新增）、`XServerDisplayActivity.java`、`torii/ToriiEnginePolicy.java`。
+
+## 71. 2026-12-17：移除 Wine 9/10 多版本选择，统一内置 Wine 10
+
+**问题**：之前按引擎优先 Wine 9、可投包安装多 Wine 并在游戏卡片「启动环境」里切换，但实际上没有必须靠 Wine 9 才能跑的游戏，增加复杂度与 UI。
+
+**做法**：删除 `ToriiWineResolver`、`ToriiWineManager`、`ToriiEnginePolicy.preferLegacyWine`、`ToriiCompat.resolveWineVersion`、`ToriiGame.wineOverride`；`XServerDisplayActivity` 启动始终使用 `WineInfo.MAIN_WINE_INFO`（内置 Wine 10.10）；移除「启动环境」入口、`pickWineVersion` 及 `torii_wine_*`/`torii_launch_env` 字符串。旧快捷方式里的 `toriiWine` 字段保留但忽略，不要求用户迁移数据。
+
+**验证方式**：`assembleRelease -PtoriiCodeOnly` 通过；真机日志 `engine=KIRIKIRI wine=wine-10.10-custom`，选择分辨率后进入开场、点击推进台词正常（`.local-device/hy_wine10_b.png`、`hy_wine10_c.png`）；Wine 10 + 强制 ja 触发 ASCII 别名路径也正常启动（进程 `__torii_launch_*.exe`）。

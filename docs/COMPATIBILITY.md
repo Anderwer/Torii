@@ -22,34 +22,23 @@
     `backfill()` 给老条目补检测；登记新游戏时同步写入。
   - UI：`ToriiScanGame.toScanGame` 使用真实引擎（原来固定 PC），书架引擎名牌与筛选随之生效。
 - `ToriiCompat`
-  - `preferLegacyWine(engine)`：老式 32 位引擎（ShiinaRio/BGI/RealLive/AVG32/Artemis/FVP/
-    UK2/System*/ONS/Kirikiri/YU-RIS/CatSystem2）优先用已安装的旧版 wine（版本主号 < 10）。
   - `needsShiinaRioRegistry(engine)`、`needsBgiMovieNames(engine)`：启动前准备按引擎分流。
-  - `resolveWineVersion(container, installedWineDir, engine, perGameWine)`：
-    **单游戏指定 > 引擎推荐 > 容器默认**。
-- 扩展字段：`toriiEngine`（识别缓存）、`toriiWine`（单游戏 wine 指定，空 = 自动）。
-  `writeShortcut` 重写 `.desktop` 时会保留已有扩展字段（此前换启动文件/封面会丢字段）。
+- 扩展字段：`toriiEngine`（识别缓存）。`writeShortcut` 重写 `.desktop` 时会保留已有扩展字段
+  （此前换启动文件/封面会丢字段；旧的 `toriiWine` 字段仅保留不再读取）。
+- 运行时统一使用内置 Wine 10（`WineInfo.MAIN_WINE_INFO`），不再区分 Wine 9/10、不再导入
+  或选择额外 wine 包；容器里的旧 `wineVersion` 数据不影响启动。
 
-### P0 多 wine 版本
+### 区域设置与启动路径（locale 兼容）
 
-- `ToriiWineManager`
-  - 投放目录：`/sdcard/Torii/wine/`，文件名 `wine-<x.y>.tzst` / `proton-<x.y>.tzst`
-    （也接受 `.tar.zst`）。
-  - 后台导入到容器的 `opt/installed-wine/<标识>/`；兼容包内布局：`bin/wine` 在根、
-    `opt/wine/...` 整包、或套一层目录（递归找 `bin/wine` 或 `lib/wine` 的那一层）。
-  - `listInstalledWines` / `displayName` 供「启动环境」选择器使用。
-- 启动时 `XServerDisplayActivity` 按 `ToriiCompat.resolveWineVersion` 选 wine 并
-  `rootFS.setWinePath()`；不改容器的持久 `wineVersion`，所以是**每游戏覆盖**，
-  不会互相影响。
-- UI：「启动环境」条目（游戏操作抽屉）显示 `引擎 · wine`，点开列「自动（按引擎推荐）」+ 内置
-  wine + 已导入 wine。
-
-## 测试材料
-
-- `Winlator 7.1` APK 里的 `assets/imagefs.txz` → `/opt/wine` 是 **Wine 9.2，含 i386-unix**
-  （传统 32 位路径）。Winlator 8/10/11 的 wine 已经是 new wow64（只有 i386-windows +
-  x86_64-unix），所以拿 7.1 的 wine 打包成 `wine-9.2.tzst` 当「旧 wine」用。
-- 投放 `/sdcard/Torii/wine/wine-9.2.tzst` 后回到 Torii 首页，后台会自动导入。
+- 旧 Windows 游戏用 ANSI 代码页（ACP）访问路径/脚本：日文原版需要 CP932（`ja_JP.UTF-8`），
+  汉化补丁需要 GBK（`zh_CN.UTF-8`）。`ToriiEnginePolicy.localeForGame` 按 exe 名
+  （`-chs/_chs/chs/汉化/中文/zhcn`）、`patch.chs`、目录名和 PE 简体字标记判断是否汉化版，
+  否则按日文；也可用 `/sdcard/torii_locale.txt` 首行临时强制指定 locale（调试开关）。
+- 仅改 locale 无法覆盖所有情况：中文路径里的简体字（如「蓝」）在 CP932 下会被 Wine 的 ANSI
+  命令线转换成 `?`（WinHandler 报「ファイルが見つかりません」）。`ToriiLaunchAlias` 在
+  路径或 exe 名超出当前 locale 代码页时，在 `C:\Galgame\.torii_run\<hash>` 建指向真实
+  目录的 ASCII 符号链接，并用 ASCII 文件名的 exe 符号链接启动；WinHandler 看到的整条命令行
+  都是 ASCII，与 locale 无关。能正常编码路径的普通游戏不创建别名，行为不变。
 
 ## 后续路线
 
@@ -73,5 +62,3 @@
 
 ## 已知边界
 - 内核级 DRM（StarForce/SecuROM）、反作弊、硬依赖特定硬件的游戏不在覆盖范围。
-- 旧版 wine 不是所有包都带 i386-unix：选包时要看 `lib/wine/` 下是否有 `i386-unix`。
-- 切 wine 只影响本次会话启动；不会迁移容器 prefix，也不改容器保存的 wineVersion。

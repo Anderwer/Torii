@@ -204,19 +204,22 @@ public final class ToriiLibrary {
         Collections.sort(out, new Comparator<ExeCandidate>() {
             @Override
             public int compare(ExeCandidate a, ExeCandidate b) {
-                // 0) startup.exe：大量日系 Galgame 的标准启动器，优先于一切。
-                //    这类游戏的主程序（如 tenmao.exe）直接跑会走 DRM 校验并退出，
-                //    必须由 startup.exe 拉起才正常，所以这条规则很关键。
+                // 0) 根目录的 startup.exe / start.exe / launch.exe：部分日系 Galgame 的标准启动器。
+                //    注意 KiriKiri 等游戏的 launch/launch.exe 只是子目录里的配置工具，不能抢主程序。
                 boolean sa = isStartupLauncher(a);
                 boolean sb = isStartupLauncher(b);
                 if (sa != sb) return sa ? -1 : 1;
-                // 1) 名字与游戏名相关的优先
+                // 1) 汉化版主程序（-chs/_chs/中文 等后缀）优先于同目录的日文原版
+                boolean ca = isChinesePatchedExe(a);
+                boolean cb = isChinesePatchedExe(b);
+                if (ca != cb) return ca ? -1 : 1;
+                // 2) 名字与游戏名相关的优先
                 boolean ma = !hint.isEmpty() && normalize(a.baseName).contains(hint);
                 boolean mb = !hint.isEmpty() && normalize(b.baseName).contains(hint);
                 if (ma != mb) return ma ? -1 : 1;
-                // 2) 体积大的优先（主程序通常比配置工具大）
+                // 3) 体积大的优先（主程序通常比配置工具大）
                 if (a.size != b.size) return a.size > b.size ? -1 : 1;
-                // 3) 浅层优先
+                // 4) 浅层优先
                 if (a.depth != b.depth) return a.depth < b.depth ? -1 : 1;
                 return a.relativePath.compareToIgnoreCase(b.relativePath);
             }
@@ -224,10 +227,19 @@ public final class ToriiLibrary {
         return out;
     }
 
-    /** 是否是 Galgame 惯用的 startup 启动器。 */
+    /** 是否是 Galgame 惯用的 startup 启动器（只认根目录的，避免 launch/launch.exe 这类配置工具）。 */
     private static boolean isStartupLauncher(ExeCandidate c) {
+        if (c.depth != 0) return false;
         String base = stripExtension(c.baseName).toLowerCase(Locale.ROOT);
         return base.equals("startup") || base.equals("start") || base.equals("launch");
+    }
+
+    /** 汉化版可执行文件优先（如 game-chs.exe / game_chs.exe / 带“汉化/中文”字样）。 */
+    private static boolean isChinesePatchedExe(ExeCandidate c) {
+        String base = stripExtension(c.baseName).toLowerCase(Locale.ROOT);
+        if (base.contains("汉化") || base.contains("中文")) return true;
+        String compact = base.replaceAll("[-_.\\s]", "");
+        return compact.endsWith("chs") || compact.endsWith("zhcn");
     }
 
     private static void collectExe(File dir, String prefix, List<ExeCandidate> out, int depth, int maxDepth) {
@@ -361,7 +373,7 @@ public final class ToriiLibrary {
         String exeDosEscaped = exeDos.replace("\\", "\\\\\\\\");
         String iconName = iconFile != null ? stripExtension(iconFile.getName()) : "";
 
-        // 重写快捷方式时保留已有扩展字段（toriiPlayed、toriiEngine、toriiWine 等），
+        // 重写快捷方式时保留已有扩展字段（toriiPlayed、toriiEngine 等），
         // 不能因为换了启动文件 / 封面就把它们清掉。
         File target = shortcutFile(container, name);
         Map<String, String> extras = readExtraData(target);

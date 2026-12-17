@@ -4,6 +4,7 @@ import com.winlator.torii.core.engine.EngineType;
 import com.winlator.win32.PEParser;
 
 import java.io.File;
+import java.util.Locale;
 
 /** 按引擎决定的纯兼容策略（不读写文件系统/运行时容器）。 */
 public final class ToriiEnginePolicy {
@@ -26,40 +27,36 @@ public final class ToriiEnginePolicy {
     private static boolean looksChinesePatched(File exe) {
         if (exe == null || !exe.isFile()) return false;
         try {
+            // 汉化版文件名常带 -chs/_chs，目录常带 patch.chs；这种 exe 的 PE 版本信息可能还是
+            // TVP(KIRIKIRI) 英文，单靠 PE 文本识别不到。若误判成 ja_JP(CP932)，路径里的简体字
+            // （如“蓝”）会被 Wine ANSI 转换弄成 '?'，直接「ファイルが見つかりません」启动失败。
+            String lower = exe.getName().toLowerCase(Locale.ROOT);
+            int dot = lower.lastIndexOf('.');
+            String base = dot > 0 ? lower.substring(0, dot) : lower;
+            if (base.endsWith("chs") || base.contains("-chs") || base.contains("_chs")
+                || base.contains("汉化") || base.contains("中文")) {
+                return true;
+            }
+            File dir = exe.getParentFile();
+            if (dir != null) {
+                if (new File(dir, "patch.chs").isFile()) return true;
+                String dirName = dir.getName();
+                if (dirName.contains("汉化") || dirName.contains("中文")) return true;
+            }
+        }
+        catch (Throwable ignored) {}
+        try {
             PEParser.FileVersionInfo info = PEParser.getFileVersionInfo(exe);
-            if (info == null) return false;
-            String text = (info.ProductName == null ? "" : info.ProductName)
-                + (info.FileDescription == null ? "" : info.FileDescription);
-            for (int i = 0; i < SIMPLIFIED_MARKERS.length(); i++) {
-                if (text.indexOf(SIMPLIFIED_MARKERS.charAt(i)) >= 0) return true;
+            if (info != null) {
+                String text = (info.ProductName == null ? "" : info.ProductName)
+                    + (info.FileDescription == null ? "" : info.FileDescription);
+                for (int i = 0; i < SIMPLIFIED_MARKERS.length(); i++) {
+                    if (text.indexOf(SIMPLIFIED_MARKERS.charAt(i)) >= 0) return true;
+                }
             }
         }
         catch (Throwable ignored) {}
         return false;
-    }
-
-    /** 这个引擎是不是老式 32 位、容易在 new wow64 上出问题的类型。 */
-    public static boolean preferLegacyWine(EngineType engine) {
-        if (engine == null) return false;
-        switch (engine) {
-            case SHIINARIO:
-            case ETHORNELL:
-            case REALLIVE:
-            case AVG32:
-            case ARTEMIS:
-            case FVP:
-            case UK2:
-            case SYSTEMNNN:
-            case XSYS35:
-            case XSYS4:
-            case ONS:
-            case KIRIKIRI:
-            case YURIS:
-            case CATSYSTEM2:
-                return true;
-            default:
-                return false;
-        }
     }
 
     /** 需要按 RIO.INI 自动补安装登记的引擎（椎名里緒）。 */

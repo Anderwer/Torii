@@ -193,12 +193,6 @@
 
     <string name="torii_launch">启动</string>
     <string name="torii_pick_exe">启动文件</string>
-    <string name="torii_launch_env">启动环境</string>
-    <string name="torii_wine_title">Wine 版本</string>
-    <string name="torii_wine_auto">自动（按引擎推荐）</string>
-    <string name="torii_wine_auto_short">自动</string>
-    <string name="torii_wine_done">已保存</string>
-    <string name="torii_wine_imported">已导入 %1$d 个新 wine 版本</string>
 
     <string name="torii_cover">更换封面</string>
     <string name="torii_cover_applying">正在应用封面…</string>

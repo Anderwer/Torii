@@ -32,7 +32,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.winlator.R
 import com.winlator.torii.ToriiGame
-import com.winlator.torii.ToriiWineManager
 import com.winlator.torii.core.game.storage.toScanGame
 import com.winlator.torii.core.game.model.ScanGame
 import com.winlator.torii.theme.DangerFill
@@ -72,7 +71,6 @@ interface ToriiLibraryActions {
     fun launch(game: ToriiGame)
     fun importGame()
     fun pickLaunchExe(game: ToriiGame)
-    fun pickWineVersion(game: ToriiGame)
     fun exportGame(game: ToriiGame)
     fun removeGame(game: ToriiGame)
     fun reloadLibrary()
@@ -182,9 +180,7 @@ fun ToriiLibraryScreen(host: ToriiLibraryHost, actions: ToriiLibraryActions) {
         val labelRemove = stringResource(R.string.torii_remove)
         val labelCover = stringResource(R.string.torii_cover)
         val labelPatch = stringResource(R.string.torii_patch)
-        val labelCompat = stringResource(R.string.torii_launch_env)
-        val labelAuto = stringResource(R.string.torii_wine_auto_short)
-        val ui = remember(game, labelPickExe, labelExport, labelRename, labelRemove, labelCover, labelPatch, labelCompat, labelAuto) {
+        val ui = remember(game, labelPickExe, labelExport, labelRename, labelRemove, labelCover, labelPatch) {
             GameActionsUi(
                 launchFile = GameActionItem(
                     key = "launchFile",
@@ -194,14 +190,6 @@ fun ToriiLibraryScreen(host: ToriiLibraryHost, actions: ToriiLibraryActions) {
                     onClick = { sheetPath = null; actions.pickLaunchExe(game) },
                 ),
                 items = listOf(
-                    GameActionItem(
-                        key = "compat",
-                        title = labelCompat,
-                        summary = game.engine.displayName + " · " +
-                            (if (game.wineOverride.isEmpty()) labelAuto else ToriiWineManager.displayName(game.wineOverride)),
-                        icon = R.drawable.ic_engine_item,
-                        onClick = { sheetPath = null; actions.pickWineVersion(game) },
-                    ),
                     GameActionItem(
                         key = "patch",
                         title = labelPatch,
