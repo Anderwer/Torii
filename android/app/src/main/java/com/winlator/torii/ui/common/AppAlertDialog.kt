@@ -69,10 +69,6 @@ import com.winlator.torii.theme.LocalAppDialogContent
 import com.winlator.torii.theme.WithoutPressIndication
 import com.winlator.torii.theme.glassBorder
 import com.winlator.torii.theme.AppComponentShape
-import com.winlator.torii.core.privacy.AppLockController
-import com.winlator.torii.ui.common.motion.Bind
-import com.winlator.torii.ui.common.motion.DialogSinkStrength
-import com.winlator.torii.ui.common.motion.LocalSheetBackdrop
 import com.winlator.torii.ui.common.motion.MotionMode
 import com.winlator.torii.ui.common.motion.MotionSprings
 import com.winlator.torii.ui.common.motion.ExitTapReplay
@@ -85,7 +81,6 @@ import com.winlator.torii.ui.common.motion.restoreInteraction
 import com.winlator.torii.ui.common.motion.DialogWindowScrim
 import com.winlator.torii.ui.common.motion.nestedPanelDim
 import com.winlator.torii.ui.common.motion.MotionTokens
-import com.winlator.torii.ui.common.notice.NoticeHost
 import com.winlator.torii.ui.common.motion.ProvideEntrance
 import com.winlator.torii.ui.common.motion.rememberEntranceState
 import com.winlator.torii.ui.common.motion.staggeredEntrance
@@ -111,51 +106,13 @@ internal val AppDialogContentHorizontalPadding = 18.dp
 /** 弹窗正文的垂直内边距：弹窗标题与正文共用。 */
 internal val AppDialogContentVerticalPadding = 16.dp
 
-/**
- * [AppAlertDialog] 的一次调用（标题 / 正文 / 按钮与关闭语义），交给 [AppDialogHost] 摆放时使用。
- * 宿主按与弹窗相同的约定提供 [LocalDialogExit] / [LocalDialogBodyExit]，并在自己的关闭动画结束后交付 [onDismissRequest]。
- */
-internal class AppDialogSpec(
-    val onDismissRequest: () -> Unit,
-    val title: @Composable () -> Unit,
-    val text: @Composable () -> Unit,
-    val confirmButton: @Composable () -> Unit,
-    val dismissButton: (@Composable () -> Unit)?,
-    val buttonArrangement: Arrangement.Horizontal,
-    val textScrollEnabled: Boolean,
-    dismissEnabled: Boolean,
-    val showButtonRow: Boolean,
-    private val dismissEnabledNow: (() -> Boolean)? = null,
-    val topOverhang: (@Composable () -> Unit)? = null,
-    val topOverhangHeight: Dp = 0.dp,
-) {
-    private val fallbackDismissEnabled = dismissEnabled
-    val dismissEnabled: Boolean get() = dismissEnabledNow?.invoke() ?: fallbackDismissEnabled
-}
-
-/**
- * 弹窗的替代宿主：组合树里提供了它时，[AppAlertDialog] 不另开窗口，把同一份标题 / 正文 / 按钮交给宿主摆放。
- * 目前只有「游戏盒」风格翻开的书（`ui/game/ShelfBook.kt`）提供：书里的选项弹出的二级弹窗翻到书的下一页上。
- */
-internal interface AppDialogHost {
-    @Composable
-    fun Present(dialog: AppDialogSpec)
-}
-
-internal val LocalAppDialogHost = staticCompositionLocalOf<AppDialogHost?> { null }
-
-/**
- * 弹窗正文里列表的高度：窗口版按 [windowMax] 封顶（窗口高度有限）；翻开的书里书页大得多，列表不设上限，
- * 有多高占多高（受页上剩下的高度约束），不留一大块空白。
- */
+/** 弹窗正文里列表的高度：按 [windowMax] 封顶（窗口高度有限）。 */
 @Composable
-internal fun Modifier.dialogListHeight(windowMax: Dp): Modifier =
-    if (LocalAppDialogHost.current != null) this else heightIn(max = windowMax)
+internal fun Modifier.dialogListHeight(windowMax: Dp): Modifier = heightIn(max = windowMax)
 
-/** 同上，窗口版是固定高度 [windowHeight]；书里占满页上剩下的高度。 */
+/** 弹窗正文里列表的固定高度。 */
 @Composable
-internal fun Modifier.dialogListFixedHeight(windowHeight: Dp): Modifier =
-    if (LocalAppDialogHost.current != null) fillMaxSize() else height(windowHeight)
+internal fun Modifier.dialogListFixedHeight(windowHeight: Dp): Modifier = height(windowHeight)
 
 /**
  * Miuix 风格弹窗：小屏底部弹入 + 窗口变暗 + 标题居中。
@@ -183,12 +140,6 @@ internal fun AppAlertDialog(
     topOverhangHeight: Dp = 0.dp,
     /** 是否展示底部按钮行；纯条目式弹窗可从遮罩/返回键关闭，不显示额外按钮。 */
     showButtonRow: Boolean = true,
-    /**
-     * 应用锁生效时的强制关闭路径：必须真正把弹窗从组合里移除。
-     * 默认直接走 [onDismissRequest]；若业务回调里有「运行中只能重建 / 不允许关闭」之类的守卫
-     * （如归档进度弹窗），必须传入不经过该守卫的收尾动作，否则独立窗口会留在锁门之上。
-     */
-    onLockDismiss: (() -> Unit)? = null,
     dismissEnabledNow: (() -> Boolean)? = null,
     /**
      * 退场一开始即让窗口放行触摸与焦点，遮罩改由窗口自绘（不启系统 `FLAG_DIM_BEHIND`），也不走 [ExitTapReplay] 补发点击。
@@ -196,35 +147,6 @@ internal fun AppAlertDialog(
      */
     passTouchesDuringExit: Boolean = false,
 ) {
-    // 应用锁生效时**退出组合**而不是只请求关闭：弹窗是独立窗口，层级在锁门之上；
-    // 调用方若在 onDismissRequest 里有「运行中只能重建」等守卫，只发回调会让窗口留在门上方。
-    // 这里直接移除 Dialog 窗口，并用 onLockDismiss（或默认回调）清理业务状态。
-    val locked by AppLockController.lockedState.collectSettingAsState()
-    if (locked) {
-        val currentClose by rememberUpdatedState(onLockDismiss ?: onDismissRequest)
-        LaunchedEffect(Unit) { currentClose() }
-        return
-    }
-    // 有替代宿主（游戏盒里翻开的书）时交给它摆放，不另开窗口
-    LocalAppDialogHost.current?.let { host ->
-        host.Present(
-            AppDialogSpec(
-                onDismissRequest = onDismissRequest,
-                title = title,
-                text = text,
-                confirmButton = confirmButton,
-                dismissButton = dismissButton,
-                buttonArrangement = buttonArrangement,
-                textScrollEnabled = textScrollEnabled,
-                dismissEnabled = dismissEnabled,
-                showButtonRow = showButtonRow,
-                dismissEnabledNow = dismissEnabledNow,
-                topOverhang = topOverhang,
-                topOverhangHeight = topOverhangHeight,
-            ),
-        )
-        return
-    }
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val configuration = LocalConfiguration.current
@@ -243,8 +165,6 @@ internal fun AppAlertDialog(
     val textScrollState = rememberScrollState()
     val dimAlpha = remember { Animatable(0f) }
     val slideFraction = remember { Animatable(1f) }
-    // 弹窗升起时背后的页面随遮罩进度下沉 / 褪色（见 LocalSheetBackdrop）
-    LocalSheetBackdrop.current?.Bind(strength = { DialogSinkStrength }) { dimAlpha.value.coerceIn(0f, 1f) }
     val dismissing = remember { mutableStateOf(false) }
     val pendingExitAction = remember { mutableStateOf<(() -> Unit)?>(null) }
     val pendingExitIsDismiss = remember { mutableStateOf(true) }
@@ -672,8 +592,6 @@ internal fun AppAlertDialog(
             if (dismissing.value && !passTouchesDuringExit) {
                 Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { } })
             }
-            // 提示条槽位：弹窗打开时提示条画在弹窗窗口里（遮罩之上），不会被遮罩盖住
-            NoticeHost(Modifier.matchParentSize())
         }
     }
 

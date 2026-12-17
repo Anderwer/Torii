@@ -132,7 +132,7 @@ public class ToriiHomeFragment extends Fragment {
         applyGames();
 
         // パッケージ版安装器只认自己的默认路径（实测「学☆王」装进 C:\Lump of Sugar\…），
-        // 这类目录不在 C:\Galgame 下，书架按约定扫不到。后台扫一遍 C 盘补登记，
+        // 这类目录不在 C:\Galgame 下，游戏库按约定扫不到。后台扫一遍 C 盘补登记，
         // 有新增才重建列表，避免每次刷新都重绘。
         if (discoverRunning) return;
         discoverRunning = true;

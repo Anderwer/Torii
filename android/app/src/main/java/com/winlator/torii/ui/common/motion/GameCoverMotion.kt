@@ -10,8 +10,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 
 internal enum class CoverSurface(val label: String, val immediateInOrdinaryMode: Boolean = false) {
-    Waterfall("coverFadeIn"), Grid("coverFadeIn"), Recent("recentCoverFadeIn"),
-    Flow("coverFlowFadeIn", true), QuickLaunchBackdrop("quickLaunchBgFadeIn", true),
+    Grid("coverFadeIn"), Recent("recentCoverFadeIn"),
+    QuickLaunchBackdrop("quickLaunchBgFadeIn", true),
 }
 
 /** One readiness clock also supplies the engine badge or the background scrim. */
@@ -19,24 +19,13 @@ internal class CoverReveal(private val surface: CoverSurface, private val progre
     val alpha: Float
         get() = if (surface.immediateInOrdinaryMode && !MotionMode.enhanced) 1f else progress.value
 
-    fun image(modifier: Modifier): Modifier {
-        if (surface == CoverSurface.Flow) {
-            return modifier.graphicsLayer { this.alpha = this@CoverReveal.alpha }
-                .motionBlur { (1f - this@CoverReveal.alpha).coerceIn(0f, 1f) * 8.dp.toPx() }
-        }
-        val sized = if (surface == CoverSurface.Waterfall && MotionMode.enhanced) modifier.graphicsLayer {
-            val scale = 1f - 0.06f * (1f - progress.value).coerceIn(0f, 1f)
-            scaleX = scale
-            scaleY = scale
-        } else modifier
-        return sized.motionBlurAlpha(
-            alpha = { alpha },
-            radius = {
-                val missing = 1f - progress.value
-                (if (surface == CoverSurface.Recent) missing else missing.coerceIn(0f, 1f)) * 8.dp.toPx()
-            },
-        )
-    }
+    fun image(modifier: Modifier): Modifier = modifier.motionBlurAlpha(
+        alpha = { alpha },
+        radius = {
+            val missing = 1f - progress.value
+            (if (surface == CoverSurface.Recent) missing else missing.coerceIn(0f, 1f)) * 8.dp.toPx()
+        },
+    )
 }
 
 /** Observe readiness before the image's conditional composition; cache hits start opaque. */

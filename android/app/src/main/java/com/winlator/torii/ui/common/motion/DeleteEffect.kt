@@ -65,9 +65,6 @@ class DissolveState {
 /** 游戏库里正在播放删除消散的游戏（uri → 状态）；卡片按自己的 uri 查找，不必逐层传参。 */
 val dissolvingGames: SnapshotStateMap<String, DissolveState> = mutableStateMapOf()
 
-@Composable
-fun rememberDissolveState(): DissolveState = remember { DissolveState() }
-
 /**
  * 消散的整体形变与碎屑。放在卡片修饰符链的最外层（早于 `clip` / `background`）：
  * 碎屑画在卡片图层之外，卡片淡出后仍继续飘散。[state] 为 null 或「普通」档时不加任何节点。

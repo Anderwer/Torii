@@ -34,7 +34,6 @@ import androidx.compose.ui.unit.sp
 import com.winlator.R
 import com.winlator.torii.core.settings.AppSettingsStore
 import com.winlator.torii.core.settings.AppearanceStyle
-import com.winlator.torii.core.settings.GameCardColumnSettings
 import com.winlator.torii.theme.AppComponentShape
 import com.winlator.torii.theme.AppThemeColors
 import com.winlator.torii.theme.PageTextColor
@@ -46,7 +45,7 @@ import com.winlator.torii.ui.common.collectSettingAsState
 import com.winlator.torii.ui.cover.coverSourceTitleRaw
 
 /**
- * 设置页：外观（深浅色 / 外观风格 / 主题色 / 圆角）、游戏布局、语言、关于。
+ * 设置页：外观（深浅色 / 外观风格 / 主题色 / 圆角）、封面来源、关于。
  *
  * 全部读写 [AppSettingsStore]；改完立刻调用 [AppThemeColors.refresh]，
  * 主题相关的是 snapshot state，刷新后整个界面即时换装。
@@ -58,15 +57,10 @@ internal fun ToriiSettingsScreen(modifier: Modifier = Modifier) {
     var style by remember { mutableStateOf(AppSettingsStore.getAppearanceStyle(context)) }
     var colorHex by remember { mutableStateOf(AppSettingsStore.getThemeColorHex(context)) }
     var corner by remember { mutableStateOf(AppSettingsStore.getAppCornerRadius(context)) }
-    var cardStyle by remember { mutableStateOf(AppSettingsStore.getGameCardStyle(context)) }
-    val defaultPrefs = remember { androidx.preference.PreferenceManager.getDefaultSharedPreferences(context) }
-    var absoluteTouch by remember { mutableStateOf(defaultPrefs.getBoolean(KEY_ABSOLUTE_TOUCH, true)) }
     val scraperVersion by AppSettingsStore.coverScraperSettingsVersion.collectSettingAsState()
     var onlyMissing by remember(scraperVersion) { mutableStateOf(AppSettingsStore.isCoverScraperOnlyMissing(context)) }
     var vndbLarge by remember(scraperVersion) { mutableStateOf(AppSettingsStore.isVndbLargeCover(context)) }
     var sourceOrder by remember(scraperVersion) { mutableStateOf(AppSettingsStore.getCoverScraperSourceOrder(context)) }
-    val columnSettings by AppSettingsStore.gameCardColumns.collectSettingAsState()
-    var columns by remember(columnSettings) { mutableStateOf(columnSettings.forScreen(false)) }
 
     fun apply(block: () -> Unit) {
         block()
@@ -153,56 +147,6 @@ internal fun ToriiSettingsScreen(modifier: Modifier = Modifier) {
             )
         }
 
-        Section(stringResource(R.string.torii_settings_layout)) {
-            ChipRow(
-                label = "",
-                options = listOf(
-                    AppSettingsStore.GAME_CARD_STYLE_WATERFALL to "瀑布",
-                    AppSettingsStore.GAME_CARD_STYLE_GRID to "网格",
-                    AppSettingsStore.GAME_CARD_STYLE_COVER_FLOW to "列表",
-                    AppSettingsStore.GAME_CARD_STYLE_SHELF to "书架",
-                ),
-                selected = cardStyle,
-                onSelect = { value ->
-                    cardStyle = value
-                    AppSettingsStore.setGameCardStyle(context, value)
-                },
-            )
-            Spacer(Modifier.height(12.dp))
-            Text(
-                text = "${stringResource(R.string.torii_settings_columns)}  $columns",
-                color = SecondaryTextColor,
-                fontSize = 12.sp,
-            )
-            Slider(
-                value = columns.toFloat(),
-                onValueChange = { columns = it.toInt() },
-                onValueChangeFinished = {
-                    AppSettingsStore.setGameCardColumns(context, false, columns)
-                },
-                valueRange = GameCardColumnSettings.range(false).first.toFloat()..
-                    GameCardColumnSettings.range(false).last.toFloat(),
-                steps = (GameCardColumnSettings.range(false).last - GameCardColumnSettings.range(false).first - 1)
-                    .coerceAtLeast(0),
-            )
-        }
-
-        Section(stringResource(R.string.torii_settings_input)) {
-            ChipRow(
-                label = stringResource(R.string.torii_settings_touch_mode),
-                options = listOf(
-                    "absolute" to stringResource(R.string.torii_settings_touch_absolute),
-                    "touchpad" to stringResource(R.string.torii_settings_touch_touchpad),
-                ),
-                selected = if (absoluteTouch) "absolute" else "touchpad",
-                onSelect = { value ->
-                    absoluteTouch = value == "absolute"
-                    // 容器那边（XServerDisplayActivity）读的是默认 SharedPreferences，这里必须写同一份。
-                    defaultPrefs.edit().putBoolean(KEY_ABSOLUTE_TOUCH, absoluteTouch).apply()
-                },
-            )
-        }
-
         Section(stringResource(R.string.torii_settings_cover)) {
             SwitchRow(
                 label = stringResource(R.string.torii_settings_cover_only_missing),
@@ -281,9 +225,6 @@ internal fun ToriiSettingsScreen(modifier: Modifier = Modifier) {
 private val ThemeSwatches = listOf(
     "#307DEF", "#2E7D78", "#9A6C1A", "#C6443C", "#7E57C2", "#43A047",
 )
-
-/** 触控方式：true = 直接触控（绝对坐标），false = 触控板（相对位移）。XServerDisplayActivity 读同一个 key。 */
-private const val KEY_ABSOLUTE_TOUCH = "absolute_touch"
 
 @Composable
 private fun Section(title: String, content: @Composable () -> Unit) {

@@ -5,56 +5,34 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import com.winlator.R
 import com.winlator.torii.core.game.model.ScanGame
-import com.winlator.torii.core.settings.AppSettingsStore
 import com.winlator.torii.theme.AppThemeColors
 import com.winlator.torii.theme.DialogItemSurface
 import com.winlator.torii.theme.NavWhite
-import com.winlator.torii.theme.gameCardShape
+import com.winlator.torii.theme.AppComponentShape
 import com.winlator.torii.ui.common.AppBottomSheet
 import com.winlator.torii.ui.common.AppNavItem
-import kotlinx.coroutines.launch
 import com.winlator.torii.ui.common.motion.bounceOnChange
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.winlator.torii.ui.common.collectSettingAsState
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun GameActionsSheet(
     game: ScanGame,
     onDismiss: () -> Unit,
-    onGameUpdated: (ScanGame) -> Unit,
-    onGameCoverUpdated: (String?, ScanGame) -> Unit = { _, updated -> onGameUpdated(updated) },
-    onGameLaunchFileUpdated: ((String, String?) -> Unit)? = null,
-    onGameBindingUpdated: (String, ScanGame) -> Unit = { _, updated -> onGameUpdated(updated) },
-    onEngineSettings: () -> Unit,
     ui: GameActionsUi,
 ) {
     // 「增强」动效档由控制器接管抽屉的展开 / 收起 / 跟手下拉（见 ui/common/motion/SheetMotion.kt）
     val sheetMotion = rememberMotionSheetController()
-    fun dismissSheet() {
-        onDismiss()
-    }
-    val context = LocalContext.current
-    val navigation = GameSheetNavigation(sheetMotion, LocalLifecycleOwner.current, context, game, ::dismissSheet, onEngineSettings)
     // 抽屉条目遵循页面灰底取色；白雾玻璃面板内改用与页面条目同亮度的面板条目色。
     val drawerItemSurface = when {
         AppThemeColors.isMilkGlass -> DialogItemSurface
         else -> NavWhite
     }
-    // 档案卡里的封面与游戏列表用同一个圆角（游戏卡片单独圆角；关闭时跟随应用圆角）
-    val cardCorners by AppSettingsStore.gameCardCorners.collectSettingAsState()
-    val cardShape = gameCardShape(cardCorners.radiusDp.takeIf { cardCorners.enabled })
-    run {
-        AppBottomSheet(
-            onDismissRequest = ::dismissSheet,
+    val cardShape = AppComponentShape
+    AppBottomSheet(
+            onDismissRequest = onDismiss,
             controller = sheetMotion,
         ) {
             GameSheetContent(
@@ -90,11 +68,10 @@ internal fun GameActionsSheet(
                             title = action.title,
                             summary = action.summary,
                             modifier = Modifier.gameSheetEntrance(3 + index),
-                            trailingText = action.trailingText,
                             leadingIcon = action.icon,
                             containerColor = drawerItemSurface,
                             verticalPadding = 17.dp,
-                            showArrow = action.showArrow(ui.presentsDetailsInLeaf),
+                            showArrow = false,
                             leadingIconTint = action.iconTint,
                             indication = null,
                             onClick = { ui.perform(action) },
@@ -103,5 +80,4 @@ internal fun GameActionsSheet(
                 }
             }
         }
-    }
 }

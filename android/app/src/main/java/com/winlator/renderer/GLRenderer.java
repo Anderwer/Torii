@@ -61,12 +61,6 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
     private int cursorForeColor = 0x000000;
     private boolean screenOffsetYRelativeToCursor = false;
     private float magnifierZoom = 1.0f;
-    /** 显示缩放上限（双指捏合只能放大，不缩小到 1 以下）。 */
-    public static final float MAX_PINCH_ZOOM = 4.0f;
-    /** 显示缩放（双指捏合）：1=不缩放；(pinchFocusX, pinchFocusY) 是 X 屏幕里显示在画面中心的那一点。 */
-    private float pinchZoom = 1.0f;
-    private float pinchFocusX = 0;
-    private float pinchFocusY = 0;
     protected short surfaceWidth;
     protected short surfaceHeight;
     public final EffectComposer effectComposer = new EffectComposer(this);
@@ -174,17 +168,6 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
         }
 
         XForm.makeTransform(tmpXForm2, -pointerX, -pointerY, magnifierZoom, magnifierZoom, 0);
-
-        if (pinchZoom != 1.0f) {
-            // 显示缩放：把 X 屏幕里以焦点为中心的一块放大铺到整个视口。
-            // 输出坐标 = (x - 焦点) * zoom + 屏幕一半 —— 焦点落在画面正中。
-            // 在放大镜变换之上再叠加（multiply 语义为 result = tb∘ta）。
-            XForm.makeTransform(tmpXForm1,
-                xServer.screenInfo.width * 0.5f - pinchFocusX * pinchZoom,
-                xServer.screenInfo.height * 0.5f - pinchFocusY * pinchZoom,
-                pinchZoom, pinchZoom, 0);
-            XForm.multiply(tmpXForm2, tmpXForm2, tmpXForm1);
-        }
 
         renderWindows();
         if (cursorVisible) renderCursor();
@@ -508,43 +491,6 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
 
     public void setMagnifierZoom(float magnifierZoom) {
         this.magnifierZoom = magnifierZoom;
-        xServerView.requestRender();
-    }
-
-    public float getPinchZoom() {
-        return pinchZoom;
-    }
-
-    public float getPinchFocusX() {
-        return pinchZoom == 1.0f ? xServer.screenInfo.width * 0.5f : pinchFocusX;
-    }
-
-    public float getPinchFocusY() {
-        return pinchZoom == 1.0f ? xServer.screenInfo.height * 0.5f : pinchFocusY;
-    }
-
-    /**
-     * 设置显示缩放。焦点保持「画面中心对应的 X 坐标」语义，夹在屏幕内（不露出屏幕外的空白）。
-     * zoom <= 1 等价于复位。
-     */
-    public void setPinchZoom(float zoom, float focusX, float focusY) {
-        if (zoom <= 1.001f) {
-            resetPinchZoom();
-            return;
-        }
-        float z = Mathf.clamp(zoom, 1.0f, MAX_PINCH_ZOOM);
-        float halfW = xServer.screenInfo.width / (2.0f * z);
-        float halfH = xServer.screenInfo.height / (2.0f * z);
-        this.pinchZoom = z;
-        this.pinchFocusX = Mathf.clamp(focusX, halfW, xServer.screenInfo.width - halfW);
-        this.pinchFocusY = Mathf.clamp(focusY, halfH, xServer.screenInfo.height - halfH);
-        xServerView.requestRender();
-    }
-
-    public void resetPinchZoom() {
-        this.pinchZoom = 1.0f;
-        this.pinchFocusX = 0;
-        this.pinchFocusY = 0;
         xServerView.requestRender();
     }
 

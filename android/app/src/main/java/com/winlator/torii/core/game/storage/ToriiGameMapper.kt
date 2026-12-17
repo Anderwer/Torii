@@ -6,7 +6,7 @@ import com.winlator.torii.core.game.GameDisplayNameStore
 import com.winlator.torii.core.game.model.ScanGame
 
 /**
- * Torii 的游戏条目 → 书架认的 [ScanGame]。
+ * Torii 的游戏条目 → 游戏库认的 [ScanGame]。
  *
  * Tyranor 的 ScanGame 带着引擎、封面 URI、在线绑定等字段；Torii 的游戏是 Winlator 容器里的
  * PC exe，引擎由 ToriiEngineDetector 按目录特征识别并缓存在 `.desktop` 的 toriiEngine 里

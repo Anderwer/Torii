@@ -33,12 +33,9 @@ import androidx.compose.ui.unit.dp
 import com.winlator.R
 import com.winlator.torii.theme.AppComponentShape
 import com.winlator.torii.theme.AppThemeColors
-import com.winlator.torii.theme.BookSerif
-import com.winlator.torii.theme.CurrentBookPaperPalette
 import com.winlator.torii.theme.DialogItemSurface
 import com.winlator.torii.theme.ItemChevronColor
 import com.winlator.torii.theme.LocalAppDialogContent
-import com.winlator.torii.theme.LocalShelfBookLeaf
 import com.winlator.torii.theme.NavWhite
 import com.winlator.torii.theme.TextColor
 import com.winlator.torii.theme.glassBorder
@@ -51,7 +48,6 @@ import com.winlator.torii.ui.common.motion.ExpandVisibility
 import com.winlator.torii.ui.common.motion.MotionMode
 import com.winlator.torii.ui.common.motion.MotionTokens
 import com.winlator.torii.ui.common.motion.rememberLastNonNull
-import com.winlator.torii.ui.common.motion.shelfBookMarker
 
 /**
  * 功能跳转条目统一组件：左侧图标 + 标题/摘要 + 右侧指示箭头。
@@ -104,8 +100,6 @@ fun AppNavItem(
     drawSurface: Boolean = true,
     onClick: (() -> Unit)? = null,
 ) {
-    val inBook = LocalShelfBookLeaf.current
-    val bookPalette = CurrentBookPaperPalette
     val enabled = onClick != null
     val targetContentAlpha = if (enabled) 1f else 0.4f
     // 可用 ↔ 不可用：「增强」档内容透明度弹簧过渡（标题 / 图标 / 箭头一起淡入淡出），「普通」档直接切换
@@ -118,69 +112,39 @@ fun AppNavItem(
     val shownSummary = rememberLastNonNull(summary?.takeIf { it.isNotBlank() })
     val shownTrailing = rememberLastNonNull(trailingText?.takeIf { it.isNotBlank() })
     val interactionSource = remember { MutableInteractionSource() }
-    val resolvedTitleColor = (titleColor ?: if (inBook) bookPalette.ink else TextColor).copy(alpha = contentAlpha)
-    val resolvedSecondaryColor = if (inBook) {
-        bookPalette.inkSecondary.copy(alpha = contentAlpha)
-    } else {
-        TextColor.copy(alpha = 0.55f * contentAlpha)
-    }
-    val rowSurfaceModifier = when {
-        inBook -> Modifier
-            .pressSquish(enabled = enabled, scale = PressSquishDefaults.RowScale, refuse = true)
-            .shelfBookMarker(interactionSource, bookPalette.marker)
-            .then(
-                if (drawSurface) {
-                    Modifier.drawBehind {
-                        drawLine(
-                            color = bookPalette.ruleSubtle,
-                            start = Offset(0f, size.height),
-                            end = Offset(size.width, size.height),
-                            strokeWidth = 0.6.dp.toPx(),
-                        )
-                    }
-                } else {
-                    Modifier
-                },
-            )
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                enabled = enabled,
-                onClick = { onClick?.invoke() },
-            )
-        else -> Modifier
-            .pressSquish(
-                enabled = enabled,
-                scale = if (drawSurface) PressSquishDefaults.CardScale else PressSquishDefaults.RowScale,
-                refuse = true,
-            )
-            .clip(AppComponentShape)
-            .clickable(
-                interactionSource = interactionSource,
-                indication = indication,
-                enabled = enabled,
-                onClick = { onClick?.invoke() },
-            )
-            .let { rowModifier ->
-                if (drawSurface) rowModifier.background(containerColor).glassBorder() else rowModifier
-            }
-    }
+    val resolvedTitleColor = (titleColor ?: TextColor).copy(alpha = contentAlpha)
+    val resolvedSecondaryColor = TextColor.copy(alpha = 0.55f * contentAlpha)
+    val rowSurfaceModifier = Modifier
+        .pressSquish(
+            enabled = enabled,
+            scale = if (drawSurface) PressSquishDefaults.CardScale else PressSquishDefaults.RowScale,
+            refuse = true,
+        )
+        .clip(AppComponentShape)
+        .clickable(
+            interactionSource = interactionSource,
+            indication = indication,
+            enabled = enabled,
+            onClick = { onClick?.invoke() },
+        )
+        .let { rowModifier ->
+            if (drawSurface) rowModifier.background(containerColor).glassBorder() else rowModifier
+        }
     Row(
         modifier = modifier
             .fillMaxWidth()
             .then(rowSurfaceModifier)
-            .padding(horizontal = if (inBook) 4.dp else 16.dp, vertical = verticalPadding),
+            .padding(horizontal = 16.dp, vertical = verticalPadding),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (showLeadingIcon) {
             Image(
                 painter = painterResource(leadingIcon ?: DEFAULT_LEADING_ICON),
                 contentDescription = null,
-                modifier = Modifier.size(if (inBook) 20.dp else 24.dp),
-                // 显式 tint 优先；书页内默认改染次墨色，书外深色模式下染白
+                modifier = Modifier.size(24.dp),
+                // 显式 tint 优先；深色模式下默认染白
                 colorFilter = when {
                     leadingIconTint != null -> ColorFilter.tint(leadingIconTint.copy(alpha = contentAlpha))
-                    inBook -> ColorFilter.tint(bookPalette.inkSecondary.copy(alpha = contentAlpha))
                     AppThemeColors.isDark -> ColorFilter.tint(Color.White.copy(alpha = contentAlpha))
                     else -> null
                 },
@@ -192,11 +156,7 @@ fun AppNavItem(
         ) {
             Text(
                 title,
-                style = if (inBook) {
-                    MaterialTheme.typography.bodyMedium.copy(fontFamily = BookSerif, fontWeight = FontWeight.Medium)
-                } else {
-                    MaterialTheme.typography.bodyMedium
-                },
+                style = MaterialTheme.typography.bodyMedium,
                 color = resolvedTitleColor,
                 maxLines = titleMaxLines,
                 overflow = TextOverflow.Ellipsis,
@@ -206,11 +166,7 @@ fun AppNavItem(
                 BlurCrossfade(targetState = shownSummary.orEmpty(), label = "navItemSummaryText") { text ->
                     Text(
                         text,
-                        style = if (inBook) {
-                            MaterialTheme.typography.bodySmall.copy(fontFamily = BookSerif)
-                        } else {
-                            MaterialTheme.typography.bodySmall
-                        },
+                        style = MaterialTheme.typography.bodySmall,
                         color = resolvedSecondaryColor,
                         maxLines = summaryMaxLines,
                         overflow = TextOverflow.Ellipsis,
@@ -249,11 +205,7 @@ fun AppNavItem(
             ) { text ->
                 Text(
                     text,
-                    style = if (inBook) {
-                        MaterialTheme.typography.bodySmall.copy(fontFamily = BookSerif)
-                    } else {
-                        MaterialTheme.typography.bodySmall
-                    },
+                    style = MaterialTheme.typography.bodySmall,
                     color = resolvedSecondaryColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -261,17 +213,10 @@ fun AppNavItem(
             }
         }
         if (showArrow) {
-            if (inBook) {
-                BookInkChevron(
-                    color = bookPalette.inkSecondary.copy(alpha = contentAlpha),
-                    modifier = Modifier.padding(start = 12.dp),
-                )
-            } else {
-                BoldChevronRight(
-                    color = ItemChevronColor.copy(alpha = ItemChevronColor.alpha * contentAlpha),
-                    modifier = Modifier.padding(start = 12.dp),
-                )
-            }
+            BoldChevronRight(
+                color = ItemChevronColor.copy(alpha = ItemChevronColor.alpha * contentAlpha),
+                modifier = Modifier.padding(start = 12.dp),
+            )
         }
     }
 }

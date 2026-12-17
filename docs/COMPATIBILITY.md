@@ -20,7 +20,7 @@
     → RPG Maker；`globalData.vndata` → VN；`.pck` → Godot4；`.swf` → Ruffle；其余 → PC。
   - 识别结果缓存在 `.desktop` 的 `[Extra Data] toriiEngine=<EngineType>`；库加载时后台
     `backfill()` 给老条目补检测；登记新游戏时同步写入。
-  - UI：`ToriiScanGame.toScanGame` 使用真实引擎（原来固定 PC），书架引擎名牌与筛选随之生效。
+  - UI：`ToriiScanGame.toScanGame` 使用真实引擎（原来固定 PC），游戏卡片引擎名牌与筛选随之生效。
 - `ToriiCompat`
   - `needsShiinaRioRegistry(engine)`、`needsBgiMovieNames(engine)`：启动前准备按引擎分流。
 - 扩展字段：`toriiEngine`（识别缓存）。`writeShortcut` 重写 `.desktop` 时会保留已有扩展字段

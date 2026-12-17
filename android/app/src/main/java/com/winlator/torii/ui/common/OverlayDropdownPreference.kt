@@ -54,12 +54,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.winlator.torii.theme.BookSerif
-import com.winlator.torii.theme.BookSerifBold
-import com.winlator.torii.theme.CurrentBookPaperPalette
-import com.winlator.torii.theme.LocalShelfBookLeaf
 import com.winlator.torii.ui.common.motion.BlurTextWith
-import com.winlator.torii.ui.common.motion.shelfBookMarker
 import com.winlator.torii.ui.common.motion.withRowPressSquish
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.BasicComponentColors
@@ -73,10 +68,7 @@ import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.basic.ListPopupColumn
 import top.yukonga.miuix.kmp.basic.PopupPositionProvider
 import top.yukonga.miuix.kmp.basic.Text
-import com.winlator.torii.core.privacy.AppLockController
 import com.winlator.torii.theme.LocalAppDialogContent
-import com.winlator.torii.ui.common.privacy.DismissOnAppLockEffect
-import com.winlator.torii.ui.common.privacy.SecureContainingDialogWindowEffect
 import top.yukonga.miuix.kmp.overlay.OverlayListPopup
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.window.WindowListPopup
@@ -106,8 +98,6 @@ fun OverlayDropdownPreference(
     renderInRootScaffold: Boolean = true,
     onExpandedChange: ((Boolean) -> Unit)? = null,
     onSelectedIndexChange: ((Int) -> Unit)? = null,
-    /** 应用锁生效时的强制清理路径；默认走内部收起回调。带业务守卫的调用方可传真正清状态的路径。 */
-    onLockDismiss: (() -> Unit)? = null,
 ) {
     val entry = remember(items, selectedIndex, onSelectedIndexChange) {
         DropdownEntry(
@@ -137,7 +127,6 @@ fun OverlayDropdownPreference(
         renderInRootScaffold = renderInRootScaffold,
         collapseOnSelection = true,
         onExpandedChange = onExpandedChange,
-        onLockDismiss = onLockDismiss,
     )
 }
 
@@ -160,8 +149,6 @@ fun OverlayDropdownPreference(
     renderInRootScaffold: Boolean = true,
     collapseOnSelection: Boolean = true,
     onExpandedChange: ((Boolean) -> Unit)? = null,
-    /** 应用锁生效时的强制清理路径；默认走内部收起回调。带业务守卫的调用方可传真正清状态的路径。 */
-    onLockDismiss: (() -> Unit)? = null,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val expanded = remember { mutableStateOf(false) }
@@ -247,109 +234,6 @@ fun OverlayDropdownPreference(
                 }
             }
         }
-    if (LocalShelfBookLeaf.current) {
-        val palette = CurrentBookPaperPalette
-        val selectedText = if (showValue && entry.items.isNotEmpty()) entry.items.firstOrNull { it.selected }?.text else null
-        val underlineColor = if (actualEnabled) palette.foilAccent.copy(alpha = 0.78f) else palette.ruleSubtle
-        Column(
-            modifier = rowGestureModifier
-                .fillMaxWidth()
-                .shelfBookMarker(interactionSource, palette.marker)
-                .drawBehind {
-                    drawLine(
-                        color = palette.ruleSubtle,
-                        start = Offset(0f, size.height),
-                        end = Offset(size.width, size.height),
-                        strokeWidth = 0.6.dp.toPx(),
-                    )
-                }
-                .clickable(
-                    interactionSource = interactionSource,
-                    indication = null,
-                    enabled = actualEnabled,
-                    role = Role.DropdownList,
-                    onClick = { if (currentEnabled) setExpanded(!expanded.value) },
-                )
-                .padding(horizontal = 4.dp, vertical = 12.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (startAction != null) {
-                    Box(Modifier.padding(end = 10.dp), contentAlignment = Alignment.Center) { startAction() }
-                }
-                Column(Modifier.weight(1f)) {
-                    androidx.compose.material3.Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontFamily = BookSerifBold,
-                            fontWeight = FontWeight.Medium,
-                        ),
-                        color = if (actualEnabled) palette.ink else palette.inkMuted,
-                    )
-                    if (!summary.isNullOrEmpty()) {
-                        androidx.compose.material3.Text(
-                            text = summary,
-                            style = MaterialTheme.typography.bodyMedium.copy(fontFamily = BookSerif),
-                            color = if (actualEnabled) palette.inkSecondary else palette.inkMuted,
-                        )
-                    }
-                }
-                if (!selectedText.isNullOrEmpty()) {
-                    BlurTextWith(
-                        text = selectedText,
-                        modifier = Modifier
-                            .padding(start = 10.dp)
-                            .align(Alignment.CenterVertically)
-                            .weight(1f, fill = false),
-                        animateOnLocaleChange = true,
-                        partial = false,
-                    ) { value, valueModifier ->
-                        androidx.compose.material3.Text(
-                            text = value,
-                            modifier = valueModifier.drawBehind {
-                                val y = size.height - 1.dp.toPx()
-                                drawLine(underlineColor, Offset(0f, y), Offset(size.width, y), 1.dp.toPx())
-                            },
-                            style = MaterialTheme.typography.bodyMedium.copy(
-                                fontFamily = BookSerifBold,
-                                fontWeight = FontWeight.Medium,
-                            ),
-                            color = if (actualEnabled) palette.ink else palette.inkMuted,
-                            textAlign = TextAlign.End,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-                if (entry.items.isNotEmpty()) key(slide) {
-                    HoldSelectDropdownPopup(
-                        entry = entry,
-                        enabled = actualEnabled,
-                        show = expanded.value,
-                        slide = slide,
-                        onPreview = preview,
-                        onHit = hit,
-                        onPick = pick,
-                        onDismiss = { slide.resetGesture(); setExpanded(false) },
-                        onDismissFinished = { holdDown.value = false; slide.reset() },
-                        maxHeight = maxHeight,
-                        dropdownColors = dropdownColors,
-                        renderInRootScaffold = renderInRootScaffold,
-                        onLockDismiss = onLockDismiss,
-                    )
-                }
-            }
-            if (bottomAction != null) {
-                Box(Modifier.fillMaxWidth().padding(top = 8.dp)) {
-                    bottomAction()
-                }
-            }
-        }
-        return
-    }
-
     BasicComponent(
         modifier = rowGestureModifier,
         interactionSource = interactionSource,
@@ -394,8 +278,7 @@ fun OverlayDropdownPreference(
                     maxHeight = maxHeight,
                     dropdownColors = dropdownColors,
                     renderInRootScaffold = renderInRootScaffold,
-                    onLockDismiss = onLockDismiss,
-                )
+                            )
             }
         },
     )
@@ -409,21 +292,12 @@ private fun DropdownListPopup(
     onDismissFinished: () -> Unit,
     maxHeight: Dp?,
     renderInRootScaffold: Boolean,
-    onLockDismiss: (() -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
-    // 下拉浮层可能是独立窗口（抽屉与弹窗/翻开的书内为 WindowListPopup），层级在解锁门之上：
-    // 应用锁生效时直接不组合浮层（而不是只把 show 置 false 等库播退场动画），
-    // 同时用 effect 通知入口收起展开态；带业务守卫的调用方可用 onLockDismiss 真正清状态。
-    val locked by AppLockController.lockedState.collectSettingAsState()
-    DismissOnAppLockEffect(onLockDismiss ?: onDismissRequest)
-    if (locked) return
     if (LocalAppSheetContent.current || LocalAppDialogContent.current) {
         WindowListPopup(show = show, alignment = PopupPositionProvider.Align.End,
             onDismissRequest = onDismissRequest, onDismissFinished = onDismissFinished,
             maxHeight = maxHeight, minWidth = 0.dp, content = {
-                // 抽屉 / 弹窗 / 翻开的书内的下拉是独立 Dialog 窗口：安全屏幕 / 应用锁生效时同步 FLAG_SECURE
-                SecureContainingDialogWindowEffect()
                 content()
             })
     } else {
@@ -448,7 +322,6 @@ private fun HoldSelectDropdownPopup(
     maxHeight: Dp?,
     dropdownColors: DropdownColors,
     renderInRootScaffold: Boolean,
-    onLockDismiss: (() -> Unit)? = null,
 ) {
     val currentPreview by rememberUpdatedState(onPreview)
     val currentHit by rememberUpdatedState(onHit)
@@ -457,21 +330,14 @@ private fun HoldSelectDropdownPopup(
     val currentSelected by rememberUpdatedState(entry.items.indexOfFirst { it.selected })
     val longPressMillis = LocalViewConfiguration.current.longPressTimeoutMillis
     val highlighted = slide.highlightedIndex(entry.items.indexOfFirst { it.selected })
-    val inBook = LocalShelfBookLeaf.current
     DropdownListPopup(
         show = show,
         onDismissRequest = onDismiss,
         onDismissFinished = onDismissFinished,
         maxHeight = maxHeight,
         renderInRootScaffold = renderInRootScaffold,
-        onLockDismiss = onLockDismiss,
     ) {
-        val listModifier = if (inBook) {
-            Modifier.border(0.8.dp, CurrentBookPaperPalette.popupBorder, RoundedCornerShape(10.dp))
-        } else {
-            Modifier
-        }
-        Box(listModifier) {
+        Box {
             ListPopupColumn {
                 entry.items.forEachIndexed { index, item ->
                     val coordinates = remember { arrayOfNulls<LayoutCoordinates>(1) }
@@ -511,68 +377,25 @@ private fun HoldSelectDropdownPopup(
                             },
                         propagateMinConstraints = true,
                     ) {
-                        if (inBook) {
-                            val palette = CurrentBookPaperPalette
-                            val rowEnabled = enabled && item.enabled
-                            val isHighlighted = index == highlighted
-                            val optionInteraction = remember { MutableInteractionSource() }
-                            val focused by optionInteraction.collectIsFocusedAsState()
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .then(if (focused) Modifier.border(1.dp, palette.foilAccent, RoundedCornerShape(6.dp)) else Modifier)
-                                    .shelfBookMarker(optionInteraction, palette.marker)
-                                    .clickable(
-                                        interactionSource = optionInteraction,
-                                        indication = null,
-                                        enabled = rowEnabled,
-                                        onClick = { currentPick(index) },
-                                    )
-                                    .semantics {
-                                        selected = item.selected
-                                        role = Role.DropdownList
-                                    }
-                                    .alpha(if (rowEnabled) 1f else 0.42f)
-                                    .padding(horizontal = 16.dp, vertical = 11.dp),
-                            ) {
-                                androidx.compose.material3.Text(
-                                    text = item.text,
-                                    style = MaterialTheme.typography.bodyMedium.copy(
-                                        fontFamily = if (isHighlighted) BookSerifBold else BookSerif,
-                                        fontWeight = if (isHighlighted) FontWeight.SemiBold else FontWeight.Normal,
-                                    ),
-                                    color = if (isHighlighted) palette.foilAccent else palette.ink,
-                                )
-                                item.summary?.takeIf { it.isNotEmpty() }?.let { itemSummary ->
-                                    androidx.compose.material3.Text(
-                                        text = itemSummary,
-                                        style = MaterialTheme.typography.bodyMedium.copy(fontFamily = BookSerif),
-                                        color = palette.inkSecondary,
-                                        modifier = Modifier.padding(top = 2.dp),
-                                    )
-                                }
-                            }
-                        } else {
-                            DropdownImpl(
-                                item = item,
-                                optionSize = entry.items.size,
-                                isSelected = item.selected,
-                                index = index,
-                                dropdownColors = dropdownColors.copy(
-                                    contentColor = textColor,
-                                    selectedContentColor = textColor,
-                                    selectedSummaryColor = dropdownColors.summaryColor,
-                                    selectedContainerColor = dropdownColors.containerColor,
-                                    selectedIndicatorColor = Color.Transparent,
-                                ),
-                                enabled = enabled && item.enabled,
-                                dialogMode = false,
-                                hasSubmenu = false,
-                                isFirst = index == 0,
-                                isLast = index == entry.items.lastIndex,
-                                onSelectedIndexChange = { currentPick(index) },
-                            )
-                        }
+                        DropdownImpl(
+                            item = item,
+                            optionSize = entry.items.size,
+                            isSelected = item.selected,
+                            index = index,
+                            dropdownColors = dropdownColors.copy(
+                                contentColor = textColor,
+                                selectedContentColor = textColor,
+                                selectedSummaryColor = dropdownColors.summaryColor,
+                                selectedContainerColor = dropdownColors.containerColor,
+                                selectedIndicatorColor = Color.Transparent,
+                            ),
+                            enabled = enabled && item.enabled,
+                            dialogMode = false,
+                            hasSubmenu = false,
+                            isFirst = index == 0,
+                            isLast = index == entry.items.lastIndex,
+                            onSelectedIndexChange = { currentPick(index) },
+                        )
                     }
                 }
             }

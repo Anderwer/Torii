@@ -10,8 +10,8 @@ android {
         applicationId 'io.github.anderwer.torii'
         minSdkVersion 26
         targetSdkVersion 28
-        versionCode 134
-        versionName "0.5.54"
+        versionCode 135
+        versionName "0.5.55"
     }
 
 

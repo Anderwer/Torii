@@ -1,6 +1,5 @@
 package com.winlator.torii.ui.common.motion
 
-import android.os.Build
 import android.view.Window
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
@@ -15,9 +14,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -28,16 +25,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.platform.InspectorInfo
-import androidx.compose.ui.node.requireGraphicsContext
-import androidx.compose.ui.node.ModifierNodeElement
-import androidx.compose.ui.node.DrawModifierNode
-import androidx.compose.ui.graphics.layer.drawLayer
-import androidx.compose.ui.graphics.layer.GraphicsLayer
-import androidx.compose.ui.graphics.drawscope.ContentDrawScope
-import androidx.compose.ui.graphics.ColorMatrix
-import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.TransformOrigin
@@ -72,7 +59,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.animation.core.tween
-import com.winlator.torii.ui.common.notice.NoticeCover
 import com.winlator.torii.ui.common.rubberBandOffset
 
 /**
@@ -106,15 +92,6 @@ class MotionSheetController internal constructor(
     internal var closing by mutableStateOf(false)
         private set
 
-    /** 所在页面的景深（点击进入二级页面时抽屉随整个界面一起翻折 / 褪色）；由 [rememberMotionSheetController] 同步。 */
-    internal var pageDepth: PageDepth? = null
-
-    /** 窗口高度（px），换算翻折枢轴用。 */
-    internal var windowHeightPx by mutableFloatStateOf(0f)
-
-    /** 窗口宽度（px），换算翻折枢轴用（抽屉比窗口窄时枢轴在窗口左缘）。 */
-    internal var windowWidthPx by mutableFloatStateOf(0f)
-
     // 由测量约束确定的展开顶边，与外层图案、描边和回弹枢轴共用。
     internal var expandedTopPx by mutableIntStateOf(0)
 
@@ -128,9 +105,6 @@ class MotionSheetController internal constructor(
     /** 抽屉露出的比例：0 = 完全在屏幕下方，1 = 完全展开（冲过停位时夹在 1）；遮罩与背后页面的翻折都跟它走。 */
     internal val cover: Float
         get() = if (!enhanced || height <= 0f) 0f else (1f - offset.value / height).coerceIn(0f, 1f)
-
-    internal val sinkStrength: Float
-        get() = sinkStrengthFor(height / windowHeightPx.coerceAtLeast(1f))
 
     internal fun updateHeight(measured: Float) {
         if (height == measured) return
@@ -456,10 +430,8 @@ class MotionSheetController internal constructor(
 fun rememberMotionSheetController(): MotionSheetController {
     val scope = rememberCoroutineScope()
     val enhanced = MotionMode.enhanced
-    val depth = LocalPageDepth.current
     val lifecycleOwner = LocalLifecycleOwner.current
     return remember(enhanced) { MotionSheetController(scope, enhanced) }.also { controller ->
-        controller.pageDepth = depth
         DisposableEffect(lifecycleOwner, controller) {
             val observer = LifecycleEventObserver { _, event ->
                 // 旋转/重建在 onDestroy 之前先走 onSaveInstanceState：非跳转交接的常规退场途中
@@ -568,142 +540,6 @@ fun MotionSheetController.BindWindowScrim(color: Color) {
     }
 }
 
-/**
- * 页面景深的来源登记处：被抽屉 / 弹窗 / 侧栏盖住的页面向后翻折（见 [depthFoldStack]），翻折的进度跟着浮层的展开走。
- * 页面（主界面的页面区、二级页面壳）调用 [rememberSheetBackdrop] 取得句柄，经 [LocalSheetBackdrop] 提供给子树，
- * 并把句柄交给 [depthFoldStack]；抽屉里调用 [BindBackdrop]、弹窗里调用 [Bind] 登记自己的进度。底部导航不在页面里，不受影响。
- */
-@Stable
-class SheetBackdrop internal constructor(private val scope: CoroutineScope) {
-    /** 一个浮层：[progress] 展开进度（0..1），[strength] 页面下沉的强度（0..1，盖住屏幕越多越深，见 [sink]）。 */
-    internal class Source(val progress: () -> Float, val strength: () -> Float)
-
-    /**
-     * 驱动页面景深的进度来源（各 0..1，在绘制阶段读取）。同一页上可以同时有多个浮层（抽屉里再弹弹窗等），
-     * 页面按其中最大的那个走，不会叠加出过头的翻折。
-     */
-    private val sources = mutableStateListOf<Source>()
-
-    /**
-     * 登记「这一页现在不要景深」的个数：> 0 时 [depthFoldStack] 对这一页不做下沉 / 翻折 / 褪色（压暗不受影响）。
-     * 景深是给「页面被浮层 / 新页盖住」的后退感用的；页面自己已经被一层整屏的东西占满（如书架翻开的书）时，
-     * 背后的页面根本看不见，这些效果只剩一次整页离屏渲染的开销。由页面状态在**宿主层**统一决定（见 [SuppressPageDepth]），
-     * 书里以后新增的任何弹窗 / 抽屉 / 二级页都自动沿用，不需要各个控件分别处理。
-     */
-    private var depthSuppressors by mutableIntStateOf(0)
-
-    internal val depthSuppressed: Boolean get() = depthSuppressors > 0
-
-    internal fun suppressDepth(): () -> Unit {
-        depthSuppressors++
-        return { depthSuppressors-- }
-    }
-
-    internal val cover: Float
-        get() {
-            var max = 0f
-            for (s in sources) max = maxOf(max, s.progress())
-            return max
-        }
-
-    /**
-     * 页面「下沉」的进度：各浮层的展开进度 × 各自的强度，取最大的那个（同样不叠加）。强度让下沉幅度跟浮层的体量走——
-     * 满屏的面板接近原版的全幅，半屏的抽屉、弹窗沉得浅一些（见 [BindBackdrop] 与 `AppAlertDialog`）。
-     */
-    internal val sink: Float
-        get() {
-            var max = 0f
-            for (s in sources) max = maxOf(max, s.progress() * s.strength())
-            return max
-        }
-
-    internal fun add(source: Source) {
-        sources.add(source)
-    }
-
-    internal fun remove(source: Source) {
-        val index = sources.indexOf(source)
-        if (index < 0) return
-        val last = source.progress()
-        if (last <= 0.01f) {
-            sources.removeAt(index)
-            return
-        }
-        // 外部移除时只接续这一层的进度和强度。别的层（包括还在退的层）继续自己的轨迹；
-        // cover 与 sink 的最大值可能来自不同层，不能用全局 cover 配上最后离开那层的强度。
-        val strength = source.strength()
-        val progress = Animatable(last)
-        val tail = Source({ progress.value }, { strength })
-        sources[index] = tail
-        scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            try {
-                progress.animateTo(0f, MotionTokens.fadeOut(0.001f))
-            } finally {
-                sources.remove(tail)
-            }
-        }
-    }
-}
-
-/**
- * 当前页面的景深句柄：页面根提供（主界面的页面区、二级页面壳），抽屉与 [com.winlator.torii.ui.common.AppAlertDialog] 弹窗
- * 在各自组合里读取并登记，页面随它们的展开进度向后翻折。没有提供者（独立窗口里的页面）时为 null，不做景深。
- */
-val LocalSheetBackdrop = staticCompositionLocalOf<SheetBackdrop?> { null }
-
-/**
- * 放在页面里「这一段内容在的时候不要页面景深」的位置（例如书架翻开的书）：[active] 为真期间，本页的 [depthFoldStack]
- * 不再下沉 / 翻折 / 褪色，离开组合或 [active] 变假时自动恢复。没有景深句柄（独立窗口里的页面）时什么也不做。
- */
-@Composable
-fun SuppressPageDepth(active: Boolean = true) {
-    val backdrop = LocalSheetBackdrop.current ?: return
-    DisposableEffect(backdrop, active) {
-        val release = if (active) backdrop.suppressDepth() else null
-        onDispose { release?.invoke() }
-    }
-}
-
-/** 创建页面侧的抽屉背景句柄。 */
-@Composable
-fun rememberSheetBackdrop(): SheetBackdrop {
-    val scope = rememberCoroutineScope()
-    return remember { SheetBackdrop(scope) }
-}
-
-/** 放在抽屉所在的 composable 里：把本抽屉登记为 [backdrop] 的驱动者，抽屉离开组合时自动注销。 */
-@Composable
-fun MotionSheetController.BindBackdrop(backdrop: SheetBackdrop) {
-    // 下沉强度跟抽屉盖住的屏幕比例走：半屏的抽屉沉得浅一些，满屏接近 1（见 sinkStrengthFor）
-    backdrop.Bind(strength = { sinkStrength }) { cover }
-}
-
-/**
- * 页面下沉的强度（0..1）：浮层盖住屏幕的比例 [coverage] 越大，页面沉得越深——满屏面板（mochi 演示量出来的全幅）取 1，
- * 半屏的抽屉约 0.75，再小的也不低于 0.5（只做一点后退的暗示，不白白让页面动得大）。
- */
-internal fun sinkStrengthFor(coverage: Float): Float = 0.5f + 0.5f * coverage.coerceIn(0f, 1f)
-
-/** 弹窗（`AppAlertDialog`，卡片从下方升起，高度随内容 / 屏幕自适应、通常盖住 3~6 成）固定取的下沉强度。 */
-internal const val DialogSinkStrength = 0.7f
-
-/**
- * 把 [progress]（0 = 浮层不在、1 = 完全展开，在绘制阶段读取）登记为本背景的驱动者，离开组合时自动注销。
- * 抽屉用露出比例，侧栏用遮罩进度（遮罩平滑、不带回弹，页面翻折与遮罩同步）。
- * [strength] 是页面下沉的强度（见 [SheetBackdrop.sink]）：只影响抽屉 / 弹窗的下沉，翻折与褪色不受影响。
- */
-@Composable
-fun SheetBackdrop.Bind(strength: () -> Float = { 1f }, progress: () -> Float) {
-    val latest by rememberUpdatedState(progress)
-    val latestStrength by rememberUpdatedState(strength)
-    val backdrop = this
-    DisposableEffect(backdrop) {
-        val source = SheetBackdrop.Source({ latest() }, { latestStrength() })
-        backdrop.add(source)
-        onDispose { backdrop.remove(source) }
-    }
-}
-
 /** 自绘遮罩的出血：遮罩矩形向四周多画这么多像素，保证盖住整个窗口（超出窗口的部分由窗口裁掉，没有额外开销）。 */
 private const val SCRIM_BLEED = 8192f
 
@@ -750,21 +586,6 @@ fun Modifier.motionSheetSurface(controller: MotionSheetController, scrim: Color)
     .onSizeChanged { controller.updateHeight(it.height.toFloat()) }
     // 跳转时随所在页面同步压暗（与 pageTransitionScrim 同一暗度与节奏）
     .sheetWindowScrim(controller, scrim)
-    // 外层：从抽屉进入二级页面时整个界面一起翻折（单独一层，不和下面的位移 / 拉伸共用枢轴）。
-    // 图层坐标系以本修饰符的布局框（Material3 偏移之前、窗口顶部）为准：竖直枢轴取窗口高度的 DepthPivotY 处，
-    // 水平枢轴取窗口左缘（抽屉比窗口窄时——平板 / 横屏的最大宽度——左缘在本布局框左侧 (窗口宽 − 抽屉宽) / 2 处）
-    .graphicsLayer {
-        val push = controller.pageDepth?.progress?.value ?: 0f
-        if (push > 0.01f) {
-            val w = size.width.coerceAtLeast(1f)
-            depthFoldLeft(
-                push,
-                pivotFracY = controller.windowHeightPx * DepthPivotY / size.height.coerceAtLeast(1f),
-                desaturate = false,
-                pivotFracX = -(((controller.windowWidthPx - w) / 2f).coerceAtLeast(0f)) / w,
-            )
-        }
-    }
     .graphicsLayer {
         val o = controller.offset.value
         if (o >= 0f) {
@@ -784,9 +605,7 @@ fun Modifier.motionSheetSurface(controller: MotionSheetController, scrim: Color)
         val outline = AppSheetTopShape.createOutline(size, layoutDirection, this)
         onDrawWithContent {
             drawContent()
-            val depth = controller.pageDepth?.progress?.value ?: 0f
-            // 压暗跟页面景深走（点击时就开始），取与交接动画的较大者
-            val d = maxOf(controller.navDim.value, depth)
+            val d = controller.navDim.value
             if (d > 0.001f) {
                 // 本修饰符在 Material3 自身的纵向偏移之前：抽屉实际画在下移 sheetOffset 之后的位置，覆盖物必须跟着下移
                 val top = controller.panelTop()
@@ -798,7 +617,6 @@ fun Modifier.motionSheetSurface(controller: MotionSheetController, scrim: Color)
         }
     }
     // 褪色放在压暗的内侧：先把抽屉内容褪色，压暗再盖在上面（两者都是线性变换，先后顺序结果相同）
-    .then(SheetDepthDesaturateElement(controller))
     // Material3 的锚点与实际面板尺寸可能在不同帧更新。增强档由本控制器负责位移，
     // 在放置阶段抵消旧锚点的偏差，让绘制和命中区一起贴紧当前窗口底边。
     .layout { measurable, constraints ->
@@ -844,17 +662,9 @@ fun Modifier.motionSheetDrag(controller: MotionSheetController): Modifier = if (
  */
 @Composable
 fun MotionSheetEffects(controller: MotionSheetController, onClosed: () -> Unit) {
-    // 抽屉窗口画不到屏幕顶部：登记遮挡槽位，此时提示条退回系统 Toast
-    NoticeCover()
     val currentOnClosed by rememberUpdatedState(onClosed)
     controller.onClosed = { currentOnClosed() }
     if (!controller.enhanced) return
-    // 遮罩和面板一起绘在抽屉窗口内；旋转/分屏时按这个窗口的实际像素尺寸定位枢轴。
-    val windowSize = LocalWindowInfo.current.containerSize
-    SideEffect {
-        controller.windowWidthPx = windowSize.width.toFloat()
-        controller.windowHeightPx = windowSize.height.toFloat()
-    }
     BackHandler { controller.close() }
     LaunchedEffect(controller) {
         val h = snapshotFlow { controller.height }.first { it > 0f }
@@ -900,61 +710,3 @@ internal class SheetDragConnection(private val c: MotionSheetController) : Neste
 }
 
 /** 抽屉随页面景深褪色的最大程度：饱和度从 1 降到 1 - 这个值（与页面区的褪色一致）。 */
-private const val SheetDesaturation = 0.5f
-private const val SheetDesaturationSteps = 20
-
-/** 褪色用的色彩矩阵滤镜按 5% 一档预先建好，进度每帧都在变，查表即可。 */
-private val SheetDesaturationFilters: Array<ColorFilter> by lazy {
-    Array(SheetDesaturationSteps + 1) { i ->
-        ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(1f - SheetDesaturation * i / SheetDesaturationSteps) })
-    }
-}
-
-private data class SheetDepthDesaturateElement(
-    private val controller: MotionSheetController,
-) : ModifierNodeElement<SheetDepthDesaturateNode>() {
-    override fun create() = SheetDepthDesaturateNode(controller)
-    override fun update(node: SheetDepthDesaturateNode) {
-        node.controller = controller
-    }
-    override fun InspectorInfo.inspectableProperties() {
-        name = "sheetDepthDesaturate"
-    }
-}
-
-/**
- * 抽屉进入二级页面时的褪色。
- *
- * 不用 `BlendMode.Saturation`：非可分离混合模式在联发科天玑（Mali GPU）机型上会把纯白画成黑色（抽屉条目整块变黑）；
- * 也不用 `graphicsLayer { renderEffect }`：离屏缓冲只有本布局框那么大，而抽屉画在 Material3 的纵向偏移之后，会被裁掉一大块。
- * 这里把内容录进自己的图层，图层向下加高到覆盖偏移后的抽屉，再给图层挂色彩矩阵滤镜（普通的图层绘制，不涉及混合模式）。
- * 进度为 0 时不走图层，直接绘制，没有额外开销。API 31 以下只有压暗和翻折，与页面区同档。
- */
-@OptIn(ExperimentalMaterial3Api::class)
-private class SheetDepthDesaturateNode(var controller: MotionSheetController) : Modifier.Node(), DrawModifierNode {
-    private var layer: GraphicsLayer? = null
-
-    override fun ContentDrawScope.draw() {
-        val depth = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) controller.pageDepth?.progress?.value ?: 0f else 0f
-        val step = kotlin.math.round(depth.coerceIn(0f, 1f) * SheetDesaturationSteps).toInt()
-        if (step == 0) {
-            drawContent()
-            return
-        }
-        val top = controller.panelTop()
-        val width = size.width.toInt().coerceAtLeast(1)
-        val height = (size.height + top.coerceAtLeast(0f)).toInt().coerceIn(1, MaxDesaturationLayerHeight)
-        val target = layer ?: requireGraphicsContext().createGraphicsLayer().also { layer = it }
-        target.colorFilter = SheetDesaturationFilters[step]
-        // 必须用 DrawScope 里的成员扩展 GraphicsLayer.record(size) { }：里面的 drawContent() 才会画进图层
-        target.record(IntSize(width, height)) { this@draw.drawContent() }
-        drawLayer(target)
-    }
-
-    override fun onDetach() {
-        layer?.let { requireGraphicsContext().releaseGraphicsLayer(it) }
-        layer = null
-    }
-}
-
-private const val MaxDesaturationLayerHeight = 8192

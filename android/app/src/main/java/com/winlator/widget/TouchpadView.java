@@ -41,8 +41,6 @@ public class TouchpadView extends FrameLayout {
     public boolean isLongPressRightClick() { return impl.isLongPressRightClick(); }
     public void setTwoFingersScroll(boolean value) { impl.setTwoFingersScroll(value); }
     public boolean isTwoFingersScroll() { return impl.isTwoFingersScroll(); }
-    public void setPinchZoomEnabled(boolean value) { impl.setPinchZoomEnabled(value); }
-    public boolean isPinchZoomEnabled() { return impl.isPinchZoomEnabled(); }
     public void setShortDragEnabled(boolean value) { impl.setShortDragEnabled(value); }
     public boolean isShortDragEnabled() { return impl.isShortDragEnabled(); }
     public void setTouchscreenMouseDisabled(boolean value) { impl.setTouchscreenMouseDisabled(value); }

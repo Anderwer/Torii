@@ -2,9 +2,7 @@ package com.winlator.torii.ui.common
 
 import android.content.res.Configuration
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalConfiguration
-import com.winlator.torii.core.settings.AppSettingsStore
 
 /**
  * 宽屏判定：横屏或宽设备（`screenWidthDp` / `smallestScreenWidthDp` ≥ 600），
@@ -29,17 +27,4 @@ fun isTabletScreen(): Boolean {
     val configuration = LocalConfiguration.current
     return configuration.smallestScreenWidthDp >= 600 ||
         (configuration.screenWidthDp >= 840 && configuration.screenHeightDp >= 600)
-}
-
-/**
- * 平板侧栏是否生效：设备命中 [isTabletScreen] **且**应用设置「平板侧边栏」开关开启
- * （`AppSettingsStore.sideRailState`，默认开）。
- *
- * 命中时主导航从底部移到侧边（见 `ui/common/AppNavigationRail.kt`）；开关关闭则平板也保持底部导航。
- * 开关是内存态 StateFlow，设置页切换后主界面即时重组。
- */
-@Composable
-fun isSideRailLayout(): Boolean {
-    val enabled by AppSettingsStore.sideRailState.collectSettingAsState()
-    return isTabletScreen() && enabled
 }

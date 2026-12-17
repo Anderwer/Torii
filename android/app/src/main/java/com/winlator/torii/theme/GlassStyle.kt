@@ -29,7 +29,7 @@ import com.winlator.R
  * - 复古玻璃：黑灰三档竖向渐变 + 白色顶部光晕 + 主题色对角环境光；
  * - 白雾玻璃：64dp 模糊图片底图 + 16% 白纱 + 38% 压暗 + 主题色环境光 + 轻暗角；
  * - 默认风格：纯色底 + 主题色粒子（由 [DefaultPageBackgroundLayer] 绘制）。
- * 所有顶层组合（MainActivity / AppScreenScaffold）必须经本组件包裹，否则透明页面背景会露出
+ * 所有顶层组合（MainActivity / Compose 页面根）必须经本组件包裹，否则透明页面背景会露出
  * 窗口底色。内部保留 Surface 以维持 contentColor 语义。
  */
 @Composable
@@ -50,11 +50,6 @@ fun GlassBackground(
                 // 复古玻璃：黑灰渐变 + 环境光；默认风格：纯色底 + 主题色粒子
                 AppThemeColors.isGlass -> Box(Modifier.fillMaxSize().glassPageBackground(AppThemeColors.primary))
                 else -> DefaultPageBackgroundLayer()
-            }
-            // 自定义背景图：默认风格由 DefaultPageBackgroundLayer 内部绘制（保证在粒子下方）；
-            // 玻璃系风格自带底图，背景图叠在它之上、页面内容之下
-            if (AppThemeColors.isGlass || AppThemeColors.isMilkGlass) {
-                CustomBackgroundImageLayer()
             }
             Box(Modifier.fillMaxSize()) {
                 content()
@@ -191,35 +186,6 @@ fun Modifier.glassPageBackground(accent: Color): Modifier = this.drawWithCache {
         drawRect(accentBottomGlow)
     }
 }
-
-/**
- * 浅色档「悬浮玻璃」的边缘描边。
- *
- * 纯白/浅灰背景上，半透明玻璃表面与背景几乎同色，只剩内容透出时才看得见边界——需要一条
- * 中性色发丝线把悬浮轮廓勾出来。深色档不需要（深底本身有对比，且栏体自带高光/投影）。
- *
- * 与 [glassBorder] 的区别：后者只在玻璃外观风格下生效且用白色描边；本函数**不受外观风格限制**，
- * 用中性深色，供两档液态玻璃底栏在浅色档共用，保证同一套观感。
- */
-fun Modifier.glassEdgeStroke(
-    shape: Shape,
-    width: Dp = GlassEdgeStrokeWidth,
-    color: Color = GlassOpticalBlack.copy(alpha = GlassEdgeStrokeAlpha),
-): Modifier =
-    this.drawWithContent {
-        drawContent()
-        drawOutline(
-            outline = shape.createOutline(size, layoutDirection, this),
-            color = color,
-            style = Stroke(width = width.toPx()),
-        )
-    }
-
-/** 浅色档悬浮描边的统一宽度（两档底栏共用，避免各自漂移）。 */
-val GlassEdgeStrokeWidth: Dp = 0.5.dp
-
-/** 浅色档悬浮描边的统一不透明度（乘在中性黑上）。 */
-const val GlassEdgeStrokeAlpha: Float = 0.10f
 
 /**
  * 玻璃风格 0.5dp 发丝描边；默认风格原样返回。

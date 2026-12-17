@@ -80,15 +80,13 @@ private object ToriiCoverCache {
 internal fun rememberCoverBitmap(
     coverUri: String?,
     tier: CoverDecodeTier = CoverDecodeTier.GRID,
-    targetAspect: Float? = null,
 ): State<ImageBitmap?> {
     val context = LocalContext.current
-    val aspect = quantizedCoverAspect(targetAspect ?: tier.defaultAspect)
-    val cacheKey = coverUri?.let { tier.cacheKey(it, aspect) }
+    val cacheKey = coverUri?.let { tier.cacheKey(it) }
     val cached = cacheKey?.let(ToriiCoverCache::get)
     val cachedImage = remember(cached) { cached?.asImageBitmap() }
 
-    return produceState<ImageBitmap?>(initialValue = cachedImage, coverUri, tier, aspect) {
+    return produceState<ImageBitmap?>(initialValue = cachedImage, coverUri, tier) {
         val uri = coverUri
         if (uri.isNullOrBlank()) {
             value = null

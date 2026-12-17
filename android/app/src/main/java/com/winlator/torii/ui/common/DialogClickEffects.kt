@@ -10,8 +10,6 @@ import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.node.DelegatableNode
 import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.unit.dp
-import com.winlator.torii.theme.CurrentBookPaperPalette
-import com.winlator.torii.theme.LocalShelfBookLeaf
 import com.winlator.torii.theme.TextColor
 
 /** 无涟漪/按压反馈占位：容器内组件的点击效果统一失效。 */
@@ -39,13 +37,7 @@ fun DialogTextButton(
     onClick: () -> Unit,
 ) {
     val dialogExit = LocalDialogExit.current
-    val targetColor = if (enabled) {
-        contentColor
-    } else if (LocalShelfBookLeaf.current) {
-        CurrentBookPaperPalette.inkMuted
-    } else {
-        TextColor.copy(alpha = 0.38f)
-    }
+    val targetColor = if (enabled) contentColor else TextColor.copy(alpha = 0.38f)
     NoRippleActionText(text, modifier, enabled, targetColor, verticalPadding = 10.dp, colorLabel = "dialogButtonColor") {
         // 取消类按钮：弹窗先平滑退场再执行（增强动效档，见 AppAlertDialog）
         if (dialogExit != null) dialogExit.closeThen(onClick) else onClick()

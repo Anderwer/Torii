@@ -1,7 +1,5 @@
 package com.winlator.torii.ui.game
 
-import com.winlator.torii.ui.game.shelf.*
-
 import com.winlator.torii.ui.common.motion.BlurCrossfade
 import com.winlator.torii.ui.common.motion.ExpandVisibility
 import com.winlator.torii.ui.common.motion.ProvideEntrance
@@ -16,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -42,7 +39,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.winlator.R
-import com.winlator.torii.core.engine.EngineType
 import androidx.compose.runtime.DisposableEffect
 import com.winlator.torii.core.game.model.ScanGame
 import com.winlator.torii.core.game.model.filterGames
@@ -50,8 +46,8 @@ import com.winlator.torii.core.game.model.GameSortKeys
 import com.winlator.torii.core.game.model.sortGames
 import com.winlator.torii.core.settings.AppSettingsStore
 import com.winlator.torii.core.settings.GameCardColumnSettings
+import com.winlator.torii.theme.AppComponentShape
 import com.winlator.torii.theme.PageSecondaryTextColor
-import com.winlator.torii.theme.gameCardShape
 import com.winlator.torii.ui.common.AppSearchField
 import com.winlator.torii.ui.common.AppTopBar
 import com.winlator.torii.ui.common.TopBarIcon
@@ -81,7 +77,6 @@ internal fun GameLibraryContent(
     onGameLongClick: (ScanGame) -> Unit,
     dbSearchQuery: String,
     dbSearchHitUris: Set<String>?,
-    confirmedEngineTypes: Set<EngineType>?,
     onSearchQueryChanged: (String) -> Unit,
     onAddManualGame: (ScanGame) -> Boolean,
     onCoachAnchorChanged: (Int, Rect) -> Unit,
@@ -94,21 +89,12 @@ internal fun GameLibraryContent(
     var coverRejects by remember { mutableIntStateOf(0) }
     var showFilterSheet by rememberSaveable { mutableStateOf(false) }
     var showAddGame by rememberSaveable { mutableStateOf(false) }
-    val shelfCatalog = remember { ShelfCatalogStage() }
     val context = LocalContext.current
-    // 藏书阁开合会话：统一持有打开态、序号与权威锚点（退场期间登记重开，收尾或宿主重建后自动生效，见 ShelfCatalogSession）
-    val catalogSession = rememberShelfCatalogSessionState()
-    var catalogLayoutMode by rememberSaveable { mutableStateOf(ShelfCatalogLayoutMode.SPINES) }
-    // 进入藏书阁前书架上显示的那一本：只有它带「选定」效果（之后书架因筛选换了页也不改）
-    var catalogSelectedUri by rememberSaveable { mutableStateOf<String?>(null) }
-    var catalogSelectedSequence by rememberSaveable { mutableStateOf(0L) }
     val focusManager = LocalFocusManager.current
     val conditionSelection = AppSettingsStore.gameConditions.collectSettingAsState().value
     val conditions = conditionSelection.conditions
-    val shelfCurrentUri = remember(conditionSelection) { mutableStateOf(AppSettingsStore.gameShelfFocusUri(context)) }
     // 条件变化时重新创建滚动状态，避免 Lazy 布局按旧首卡键锚定到排序后的其它位置。
-    val gridState = key(conditions) { rememberLazyStaggeredGridState() }
-    val uniformGridState = key(conditions) { rememberLazyGridState() }
+    val gridState = key(conditions) { rememberLazyGridState() }
     val sortedGames = remember(games, conditions.sortMode) { sortGames(games, conditions.sortMode) }
     LaunchedEffect(query) { onSearchQueryChanged(query) }
     val hits = dbSearchHitUris.takeIf { dbSearchQuery == query }
@@ -123,57 +109,21 @@ internal fun GameLibraryContent(
         }
     }
     val filteredGames = remember(searchedGames, conditions) {
-        filterGames(searchedGames, conditions.engineFilter, conditions.playedFilter)
-    }
-    val pendingShelfUri = shelfCatalog.pendingFocusUri
-    val pendingShelfToken = shelfCatalog.focusRequestToken
-    LaunchedEffect(loaded, filteredGames, pendingShelfUri, pendingShelfToken) {
-        if (loaded && pendingShelfUri != null && filteredGames.none { it.uri == pendingShelfUri }) {
-            shelfCatalog.clearPendingFocus(pendingShelfToken)
-        }
-    }
-    val availableEngines = remember(games) { games.map { it.engine }.distinct().sortedBy { it.ordinal } }
-    val selectedEngine = conditions.engineFilter
-    LaunchedEffect(loaded, scanning, confirmedEngineTypes, availableEngines, selectedEngine) {
-        if (loaded && !scanning &&
-            conditions.isEngineFilterMissing(availableEngines, confirmedEngineTypes) &&
-            AppSettingsStore.gameConditions.value.conditions.engineFilter == selectedEngine
-        ) {
-            AppSettingsStore.setGameFilterEngine(context, AppSettingsStore.GAME_FILTER_ENGINE_ALL)
-        }
+        filterGames(searchedGames, conditions.playedFilter)
     }
 
     val scrapingCoversDescription = stringResource(R.string.game_scraping_covers_content_description)
-    val cardStyle by AppSettingsStore.gameCardStyleState.collectSettingAsState()
     val wideScreen = isWideScreen()
     val columnSettings by AppSettingsStore.gameCardColumns.collectSettingAsState()
     val columns = columnSettings.forScreen(wideScreen)
-    LaunchedEffect(cardStyle, loaded, games.isEmpty()) {
-        if (cardStyle != AppSettingsStore.GAME_CARD_STYLE_SHELF || (loaded && games.isEmpty())) {
-            catalogSession.closeNow()
-            shelfCatalog.reopenRequested = false
-            shelfCatalog.release()
-            shelfCatalog.clearPendingFocus()
-        }
-    }
     // 搜索栏仅在列表顶部显示：离开顶部立即收起，向上滚动过程中不提前展开，滚回顶部才重新出现。
-    // 封面流与书架无纵向滚动，始终显示。
     var searchBarVisible by remember { mutableStateOf(true) }
     val searchAndFilterVisible = searchBarVisible || (loaded && !scanning && filteredGames.isEmpty())
-    LaunchedEffect(cardStyle, gridState, uniformGridState) {
+    LaunchedEffect(gridState) {
         searchBarVisible = true
-        if (cardStyle == AppSettingsStore.GAME_CARD_STYLE_COVER_FLOW ||
-            cardStyle == AppSettingsStore.GAME_CARD_STYLE_SHELF
-        ) return@LaunchedEffect
-        val positions = when (cardStyle) {
-            AppSettingsStore.GAME_CARD_STYLE_GRID -> snapshotFlow {
-                uniformGridState.firstVisibleItemIndex to uniformGridState.firstVisibleItemScrollOffset
-            }
-            else -> snapshotFlow {
-                gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset
-            }
-        }
-        positions.collect { (index, offset) ->
+        snapshotFlow {
+            gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset
+        }.collect { (index, offset) ->
             searchBarVisible = index == 0 && offset == 0
         }
     }
@@ -323,68 +273,14 @@ internal fun GameLibraryContent(
                         }
                     }
                     LibraryPane.Content -> {
-                        val corners by AppSettingsStore.gameCardCorners.collectSettingAsState()
-                        val cardShape = gameCardShape(corners.radiusDp.takeIf { corners.enabled })
-                        // 卡片风格切换（瀑布 / 网格 / 封面流 / 书架）：整体模糊替换（大面积内容自动不做模糊，只淡入淡出与缩放）
-                        BlurCrossfade(cardStyle, modifier = Modifier.fillMaxSize()) { style ->
-                        when (style) {
-                            // 「列表」风格：封面流横向轮播
-                            AppSettingsStore.GAME_CARD_STYLE_COVER_FLOW -> key(conditions) {
-                                GameCoverFlow(
-                                    games = filteredGames,
-                                    cardShape = cardShape,
-                                    onGameClick = { if (contentInteractive) onGameClick(it) },
-                                    onGameLongClick = { if (contentInteractive) onGameLongClick(it) },
-                                )
-                            }
-                            // 「书架」风格：游戏盒立在搁板上，居中正面、两侧露书脊；长按进入藏书阁全景检索筛选
-                            AppSettingsStore.GAME_CARD_STYLE_SHELF -> key(conditionSelection) {
-                                GameShelf(
-                                    games = filteredGames,
-                                    isInteractive = { contentInteractive && cardStyle == AppSettingsStore.GAME_CARD_STYLE_SHELF },
-                                    onGameClick = { if (contentInteractive) onGameClick(it) },
-                                    onGameLongClick = { target ->
-                                        if (contentInteractive && games.isNotEmpty()) {
-                                            focusManager.clearFocus()
-                                            // 旧藏书阁还在退场收尾时返回 false：已登记，由旧覆盖层交付收尾（onDismiss）后接着重开。
-                                            // 收尾可能正挂着等这根手指抬起（见 dismissWhenShelfReleased）：长按已经成立，不用再等，立刻交付
-                                            if (catalogSession.requestOpen(target.uri)) {
-                                                catalogSelectedUri = shelfCurrentUri.value ?: target.uri
-                                                catalogSelectedSequence = catalogSession.openSequence
-                                            } else {
-                                                shelfCatalog.reopenRequested = true
-                                                shelfCatalog.flushDeferredDismiss()
-                                            }
-                                        }
-                                    },
-                                    catalog = shelfCatalog,
-                                    initialUri = { shelfCurrentUri.value },
-                                    onCurrentGameChanged = { shelfCurrentUri.value = it.uri },
-                                    onSettledGameChanged = { uri ->
-                                        AppSettingsStore.setGameShelfFocusUri(context, uri, conditionSelection)
-                                    },
-                                )
-                            }
-                            // 「网格」风格：恢复瀑布流之前的等高网格
-                            AppSettingsStore.GAME_CARD_STYLE_GRID -> UniformGameGrid(
-                                games = filteredGames,
-                                cardShape = cardShape,
-                                columns = columns,
-                                gridState = uniformGridState,
-                                onGameClick = { if (contentInteractive) onGameClick(it) },
-                                onGameLongClick = { if (contentInteractive) onGameLongClick(it) },
-                            )
-                            // 「瀑布」风格（默认）
-                            else -> GameGrid(
-                                games = filteredGames,
-                                cardShape = cardShape,
-                                columns = columns,
-                                gridState = gridState,
-                                onGameClick = { if (contentInteractive) onGameClick(it) },
-                                onGameLongClick = { if (contentInteractive) onGameLongClick(it) },
-                            )
-                        }
-                        }
+                        GameGrid(
+                            games = filteredGames,
+                            cardShape = AppComponentShape,
+                            columns = columns,
+                            gridState = gridState,
+                            onGameClick = { if (contentInteractive) onGameClick(it) },
+                            onGameLongClick = { if (contentInteractive) onGameLongClick(it) },
+                        )
                     }
                 }
             }
@@ -401,83 +297,19 @@ internal fun GameLibraryContent(
     if (showFilterSheet) {
         GameFilterSheet(
             sortMode = conditions.sortMode,
-            engineFilter = selectedEngine,
             playedFilter = conditions.playedFilter,
-            availableEngines = availableEngines,
             searchQuery = query,
-            cardStyle = cardStyle,
             cardColumns = columns,
             columnRange = GameCardColumnSettings.range(wideScreen),
             onSortChange = { AppSettingsStore.setGameSort(context, it) },
-            onEngineChange = { AppSettingsStore.setGameFilterEngine(context, it) },
             onPlayedChange = { AppSettingsStore.setGameFilterPlayed(context, it) },
-            onCardStyleChange = { AppSettingsStore.setGameCardStyle(context, it) },
             onColumnsChange = { AppSettingsStore.setGameCardColumns(context, wideScreen, it) },
             onReset = { AppSettingsStore.resetGameConditions(context) },
             onDismiss = { showFilterSheet = false },
         )
     }
 
-    if (catalogSession.isOpen && games.isNotEmpty() && cardStyle == AppSettingsStore.GAME_CARD_STYLE_SHELF) {
-        // 打开序号当 key：退场期间再长按登记的重开，在旧覆盖层交付收尾或宿主重建后换成全新的实例（见 ShelfCatalogSession）
-        val openSequence = catalogSession.openSequence
-        val effectiveAnchorUri = catalogSession.anchorUri
-        val effectiveSelectedUri = if (catalogSelectedSequence == openSequence) {
-            catalogSelectedUri
-        } else {
-            shelfCurrentUri.value ?: effectiveAnchorUri
-        }
-        key(openSequence) {
-            val anchorGame = remember(games, filteredGames, effectiveAnchorUri) {
-                effectiveAnchorUri?.let { uri ->
-                    filteredGames.firstOrNull { it.uri == uri } ?: games.firstOrNull { it.uri == uri }
-                }
-            }
-            val focusUri = shelfCurrentUri.value
-            val currentFocusGame = remember(filteredGames, focusUri, anchorGame) {
-                focusUri?.let { uri -> filteredGames.firstOrNull { it.uri == uri } } ?: anchorGame
-            }
-            ShelfCatalogOverlay(
-                allGames = games,
-                filteredGames = filteredGames,
-                anchorGame = anchorGame,
-                currentFocusGame = currentFocusGame,
-                selectedGame = remember(filteredGames, effectiveSelectedUri) {
-                    effectiveSelectedUri?.let { uri -> filteredGames.firstOrNull { it.uri == uri } }
-                },
-                layoutMode = catalogLayoutMode,
-                onLayoutModeChange = { catalogLayoutMode = it },
-                stage = shelfCatalog,
-                query = query,
-                conditions = conditions,
-                onQueryChange = { query = it },
-                onOpenFilter = { showFilterSheet = true },
-                onResetAll = {
-                    query = ""
-                    AppSettingsStore.resetGameConditions(context)
-                },
-                onPickGame = { picked ->
-                    when {
-                        filteredGames.none { it.uri == picked.uri } -> 0
-                        scanning || !loaded -> {
-                            shelfCurrentUri.value = picked.uri
-                            AppSettingsStore.setGameShelfFocusUri(context, picked.uri, conditionSelection)
-                            0
-                        }
-                        else -> shelfCatalog.requestFocus(picked.uri)
-                    }
-                },
-                onDismiss = {
-                    // 退场期间用户又长按了书架：收尾后立刻接着开新一轮，锚点与「选定」按此刻书架上的那一本重新取
-                    catalogSession.dismiss(openSequence)?.let { reopenAnchorUri ->
-                        catalogSelectedUri = shelfCurrentUri.value ?: reopenAnchorUri
-                        catalogSelectedSequence = catalogSession.openSequence
-                    }
-                    shelfCatalog.reopenRequested = false
-                },
-            )
-        }
-    }
+
 }
 
 @Composable

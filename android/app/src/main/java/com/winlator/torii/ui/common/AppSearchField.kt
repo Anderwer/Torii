@@ -52,9 +52,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.winlator.R
-import com.winlator.torii.theme.BookSerif
-import com.winlator.torii.theme.CurrentBookPaperPalette
-import com.winlator.torii.theme.LocalShelfBookLeaf
 import com.winlator.torii.theme.MiuixSettingsTheme
 import com.winlator.torii.theme.glassBorder
 import top.yukonga.miuix.kmp.basic.InputField
@@ -125,117 +122,6 @@ fun AppSearchField(
         {
             currentOnSearch()
         }
-    }
-    if (LocalShelfBookLeaf.current) {
-        val palette = CurrentBookPaperPalette
-        val bookShape = remember { RoundedCornerShape(4.dp) }
-        val resolvedTextStyle = (textStyle ?: MaterialTheme.typography.bodyMedium).copy(
-            fontFamily = BookSerif,
-            color = palette.ink,
-        )
-        BasicTextField(
-            value = query,
-            onValueChange = onQueryChange,
-            enabled = enabled,
-            readOnly = !enabled,
-            modifier = modifier
-                .fillMaxWidth()
-                .then(
-                    if (enabled) {
-                        Modifier
-                            .onFocusChanged { state ->
-                                val now = state.hasFocus
-                                if (now && !focused) iconPulse++
-                                focused = now
-                            }
-                            .then(autofillContentType?.let { Modifier.contentType(it) } ?: Modifier)
-                            .then(
-                                if (autofillContentType == ContentType.Password || keyboardType == KeyboardType.Password) {
-                                    Modifier.semantics { password() }
-                                } else {
-                                    Modifier
-                                },
-                            )
-                            .semantics { contentDescription = resolvedInputLabel }
-                    } else {
-                        Modifier
-                            .focusProperties { canFocus = false }
-                            .clearAndSetSemantics { }
-                    },
-                ),
-            singleLine = true,
-            textStyle = resolvedTextStyle,
-            cursorBrush = SolidColor(palette.foilAccent),
-            visualTransformation = visualTransformation,
-            keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = imeAction),
-            keyboardActions = KeyboardActions(onSearch = { if (enabled) submit() }, onDone = { if (enabled) submit() }),
-            decorationBox = { innerTextField ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 42.dp)
-                        .background(palette.washSubtle, bookShape)
-                        .border(0.6.dp, palette.ruleSubtle, bookShape)
-                        .drawBehind {
-                            val strokeWidth = if (focused) 1.5.dp.toPx() else 0.9.dp.toPx()
-                            val y = size.height - strokeWidth / 2f
-                            drawLine(
-                                color = if (focused) palette.foilAccent else palette.ruleStrong,
-                                start = Offset(0f, y),
-                                end = Offset(size.width, y),
-                                strokeWidth = strokeWidth,
-                            )
-                        }
-                        .padding(horizontal = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        modifier = Modifier
-                            .padding(end = 8.dp)
-                            .bounceOnChange(iconPulse, depth = 0.22f)
-                            .size(20.dp),
-                        painter = leadingIcon ?: painterResource(R.drawable.ic_game_search),
-                        tint = if (focused) palette.foilAccent else palette.inkSecondary,
-                        contentDescription = null,
-                    )
-                    Box(
-                        modifier = Modifier.weight(1f),
-                        contentAlignment = Alignment.CenterStart,
-                    ) {
-                        innerTextField()
-                    }
-                    BlurVisibility(visible = query.isNotEmpty()) {
-                        Box(
-                            modifier = Modifier.padding(start = 6.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                modifier = Modifier
-                                    .then(
-                                        if (enabled) {
-                                            Modifier
-                                                .pressSquish()
-                                                .clip(CircleShape)
-                                                .clickable(
-                                                    interactionSource = remember { MutableInteractionSource() },
-                                                    indication = null,
-                                                    onClick = { onQueryChange("") },
-                                                )
-                                        } else {
-                                            Modifier.clip(CircleShape).clearAndSetSemantics { }
-                                        },
-                                    )
-                                    .size(18.dp),
-                                imageVector = MiuixIcons.Basic.SearchCleanup,
-                                tint = palette.inkSecondary,
-                                contentDescription = if (enabled) stringResource(R.string.common_clear_input_content_description) else null,
-                            )
-                        }
-                    }
-                }
-            },
-        )
-        return
     }
     MiuixSettingsTheme {
         // miuix 无 controller 的 MiuixTheme 重载不提供 LocalContentColor（默认黑色），

@@ -122,7 +122,7 @@ public final class ToriiLibrary {
      *
      * <p>动机：パッケージ版安装器只认自己的默认路径。实测「学☆王」的 {@code Setup.exe}
      * 把游戏装进 {@code C:\Lump of Sugar\学☆王 - THE ROYAL SEVEN STARS}，不在
-     * {@link #GAMES_DIR_NAME} 下，书架按约定扫不到，用户会以为「装完了却没了」。
+     * {@link #GAMES_DIR_NAME} 下，游戏库按约定扫不到，用户会以为「装完了却没了」。
      *
      * <p>只在刷新时扫 C 盘一层：排除系统目录、要求主程序够大、已经登记过的跳过。
      * 误判的代价也只是一个可删的快捷方式，不会动用户文件。
@@ -148,7 +148,7 @@ public final class ToriiLibrary {
      *
      * <p>优先看直接子目录：安装器常把作品放在厂商或分类目录下面
      * （{@code C:\Lump of Sugar\学☆王 - …}），要登记的是作品目录，不是厂商目录 ——
-     * 否则书架会多出一条指向父目录的条目，点进去也是同一部作品，纯属干扰。
+     * 否则游戏库会多出一条指向父目录的条目，点进去也是同一部作品，纯属干扰。
      * 只有子目录里一个合格主程序都没有时，才把 dir 自己当游戏目录。
      *
      * <p>判断「子目录里有没有游戏」和「要不要新登记」分开计数：子目录已经登记过
@@ -349,7 +349,7 @@ public final class ToriiLibrary {
      *
      * <p>パッケージ版的 {@code Setup.exe} 会按自己的默认路径安装，实测「学☆王」装进
      * {@code C:\Lump of Sugar\学☆王 - THE ROYAL SEVEN STARS}。这类目录不在游戏库里，
-     * 书架按 {@code C:\Galgame} 扫根本看不到，用户只能再复制一份进游戏库（3.6 GB）。
+     * 游戏库按 {@code C:\Galgame} 扫根本看不到，用户只能再复制一份进游戏库（3.6 GB）。
      * 有了这个方法就能就地登记。
      */
     public static boolean registerAt(Container container, File dir, String name, String exeRel, File iconFile) {

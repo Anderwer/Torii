@@ -30,19 +30,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.winlator.torii.theme.AppComponentShape
-import com.winlator.torii.theme.AppThemeColors
-import com.winlator.torii.theme.BookSerifBold
-import com.winlator.torii.theme.CurrentBookPaperPalette
-import com.winlator.torii.theme.DangerFill
-import com.winlator.torii.theme.LocalShelfBookLeaf
-import com.winlator.torii.theme.ShelfBookDeleteStyle
-import com.winlator.torii.theme.shelfBookLaunchStyle
 import com.winlator.torii.ui.common.motion.pressSquish
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.ui.draw.drawBehind
 import com.winlator.torii.ui.common.motion.MotionMode
 import com.winlator.torii.ui.common.motion.MotionTokens
-import com.winlator.torii.ui.common.motion.shelfBookMarker
 
 /**
  * 页内无按压反馈按钮（配合 AGENTS.md「弹窗点击反馈统一规范」的同一意图）。
@@ -51,29 +43,6 @@ import com.winlator.torii.ui.common.motion.shelfBookMarker
  * Material3 的 `Button` / `TextButton` 内部显式使用 `ripple()`，不经过 `LocalIndication`，
  * 因此页内需要「无按压反馈」的按钮必须使用本文件组件（`indication = null`）。
  */
-
-/** 页内文本按钮：无涟漪，颜色随可用态变化（正文档 bodyMedium）。 */
-@Composable
-fun NoRippleTextButton(
-    text: String,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-    /** 可用态文字色；破坏性动作（删除/清除）传 `MaterialTheme.colorScheme.error`。 */
-    contentColor: Color = MaterialTheme.colorScheme.primary,
-    onClick: () -> Unit,
-) {
-    val targetColor = if (enabled) {
-        contentColor
-    } else if (LocalShelfBookLeaf.current) {
-        CurrentBookPaperPalette.inkMuted
-    } else {
-        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
-    }
-    NoRippleActionText(
-        text, modifier, enabled, targetColor,
-        verticalPadding = 8.dp, colorLabel = "noRippleTextButtonColor", onClick = onClick,
-    )
-}
 
 /** 页内与弹窗文本按钮共用文字过渡、按压反馈与点击区域；各自决定颜色、留白和点击动作。 */
 @Composable
@@ -86,17 +55,8 @@ internal fun NoRippleActionText(
     colorLabel: String,
     onClick: () -> Unit,
 ) {
-    val inBook = LocalShelfBookLeaf.current
     val interaction = remember { MutableInteractionSource() }
-    val textStyle = if (inBook) {
-        MaterialTheme.typography.bodyMedium.copy(
-            fontFamily = BookSerifBold,
-            fontWeight = FontWeight.SemiBold,
-            letterSpacing = 0.4.sp,
-        )
-    } else {
-        MaterialTheme.typography.bodyMedium
-    }
+    val textStyle = MaterialTheme.typography.bodyMedium
     val animatedColor = if (MotionMode.enhanced) {
         animateColorAsState(targetColor, MotionTokens.fadeIn(), label = colorLabel)
     } else null
@@ -108,7 +68,6 @@ internal fun NoRippleActionText(
         modifier = modifier
             .pressSquish(enabled = enabled, refuse = true)
             .clip(AppComponentShape)
-            .then(if (inBook) Modifier.shelfBookMarker(interaction, CurrentBookPaperPalette.marker) else Modifier)
             .clickable(
                 enabled = enabled,
                 interactionSource = interaction,
@@ -120,8 +79,8 @@ internal fun NoRippleActionText(
 }
 
 /**
- * 页内填充按钮：无涟漪/按压效果；在书页宿主（[LocalShelfBookLeaf]）内自动切为 45° 斜切书扣按钮。
- * [tonal] = true 时为浅色底（[fillColor] 的 14%）+ 同色文字，书页内则表现为羊皮纸细框样式。
+ * 页内填充按钮：无涟漪/按压效果。
+ * [tonal] = true 时为浅色底（[fillColor] 的 14%）+ 同色文字。
  */
 @Composable
 fun NoRippleButton(
@@ -135,49 +94,6 @@ fun NoRippleButton(
     maxLines: Int = 1,
     onClick: () -> Unit,
 ) {
-    if (LocalShelfBookLeaf.current) {
-        val palette = CurrentBookPaperPalette
-        val themePrimary = MaterialTheme.colorScheme.primary
-        val style = when {
-            tonal -> bookParchmentButtonStyle(palette)
-            fillColor == DangerFill || fillColor == palette.dangerInk -> ShelfBookDeleteStyle
-            fillColor == themePrimary -> shelfBookLaunchStyle(AppThemeColors.primary)
-            else -> shelfBookLaunchStyle(fillColor)
-        }
-        val interaction = remember { MutableInteractionSource() }
-        BookScrollClaspButton(
-            style = style,
-            onClick = onClick,
-            height = 42.dp,
-            modifier = modifier,
-            enabled = enabled,
-            fillMaxWidth = false,
-            interactionSource = interaction,
-            leadingIcon = leadingIcon?.let { painter ->
-                {
-                    Icon(
-                        painter = painter,
-                        contentDescription = iconContentDescription,
-                        tint = style.content,
-                        modifier = Modifier.size(16.dp),
-                    )
-                }
-            },
-        ) {
-            Text(
-                text = text,
-                style = MaterialTheme.typography.bodyMedium.copy(
-                    fontFamily = BookSerifBold,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 0.6.sp,
-                ),
-                color = style.content,
-                maxLines = maxLines,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        return
-    }
     val container = when {
         tonal && enabled -> fillColor.copy(alpha = 0.14f)
         tonal -> fillColor.copy(alpha = 0.07f)

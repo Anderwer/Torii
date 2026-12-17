@@ -27,7 +27,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -59,15 +58,8 @@ internal fun ShelfStatsStrip(
     game: ScanGame,
     stats: GamePlaytimeStats?,
     modifier: Modifier = Modifier,
-    divider: Boolean = true,
-    /** 标签与数值的字体；null 时用界面字体。 */
-    labelFont: FontFamily? = null,
-    valueFont: FontFamily? = null,
-    /** 数值替换时的模糊半径；书架高速翻页时传 0.dp，兼顾即时更新与帧率。 */
-    blur: Dp = ContentBlurRadius,
-    /** 书页内用于分栏切页错峰显隐的三格修饰符（默认无修饰）。 */
-    cellModifier: (Int) -> Modifier = { Modifier },
 ) {
+    val blur = ContentBlurRadius
     val none = stringResource(R.string.game_shelf_stat_none)
     val tracked = GamePlaytimeRepository.supports(game.engine)
     val totalMillis = stats?.totalMillis?.takeIf { tracked && it > 0L }
@@ -82,7 +74,7 @@ internal fun ShelfStatsStrip(
             .fillMaxWidth()
             .drawBehind {
                 // 档案卡式的虚线分隔
-                if (divider) drawLine(
+                drawLine(
                     dividerColor,
                     androidx.compose.ui.geometry.Offset(0f, 0f),
                     androidx.compose.ui.geometry.Offset(size.width, 0f),
@@ -90,7 +82,7 @@ internal fun ShelfStatsStrip(
                     pathEffect = PathEffect.dashPathEffect(floatArrayOf(5f * density, 4f * density)),
                 )
             }
-            .padding(top = if (divider) 10.dp else 0.dp),
+            .padding(top = 10.dp),
     ) {
         BlurCrossfade(tracked, Modifier.fillMaxWidth(), blur = blur) { isTracked ->
             Row(
@@ -98,19 +90,16 @@ internal fun ShelfStatsStrip(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 if (isTracked) {
-                    ShelfStatCell(stringResource(R.string.game_shelf_stat_total), total, labelFont, valueFont, blur, Modifier.weight(1f).then(cellModifier(0)))
-                    ShelfStatCell(stringResource(R.string.game_shelf_stat_last), last, labelFont, valueFont, blur, Modifier.weight(1f).then(cellModifier(1)))
-                    ShelfStatCell(stringResource(R.string.game_shelf_stat_session), session, labelFont, valueFont, blur, Modifier.weight(1f).then(cellModifier(2)))
+                    ShelfStatCell(stringResource(R.string.game_shelf_stat_total), total, Modifier.weight(1f))
+                    ShelfStatCell(stringResource(R.string.game_shelf_stat_last), last, Modifier.weight(1f))
+                    ShelfStatCell(stringResource(R.string.game_shelf_stat_session), session, Modifier.weight(1f))
                 } else {
-                    ShelfStatCell(stringResource(R.string.game_shelf_stat_last), last, labelFont, valueFont, blur, Modifier.weight(1f).then(cellModifier(0)))
+                    ShelfStatCell(stringResource(R.string.game_shelf_stat_last), last, Modifier.weight(1f))
                     // 说明而不是数据：同一字号（整排高度不变）、不加粗、次要色
                     ShelfStatCell(
                         stringResource(R.string.game_shelf_stat_total),
                         untracked,
-                        labelFont,
-                        labelFont,
-                        blur,
-                        Modifier.weight(2f).then(cellModifier(1)),
+                        Modifier.weight(2f),
                         note = true,
                     )
                 }
@@ -123,26 +112,21 @@ internal fun ShelfStatsStrip(
 private fun ShelfStatCell(
     label: String,
     value: String,
-    labelFont: FontFamily?,
-    valueFont: FontFamily?,
-    blur: Dp,
     modifier: Modifier = Modifier,
     note: Boolean = false,
 ) {
     Column(modifier.semantics(mergeDescendants = true) { }) {
         Text(
             label,
-            style = MaterialTheme.typography.bodyMedium.let { if (labelFont != null) it.copy(fontFamily = labelFont) else it },
+            style = MaterialTheme.typography.bodyMedium,
             color = SecondaryTextColor,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        BlurCrossfade(value, blur = blur) { text ->
+        BlurCrossfade(value, blur = ContentBlurRadius) { text ->
             Text(
                 text,
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = if (note) FontWeight.Normal else FontWeight.Bold).let {
-                    if (valueFont != null) it.copy(fontFamily = valueFont) else it
-                },
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = if (note) FontWeight.Normal else FontWeight.Bold),
                 color = if (note) SecondaryTextColor else TextColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -154,7 +138,7 @@ private fun ShelfStatCell(
 /**
  * 游戏操作抽屉的头部「档案卡」：左边是这款游戏的封面（与游戏列表里的封面同一种画法——同样的圆角 [coverShape]、引擎色底、
  * 无封面时的「Tyranor + 引擎名」占位、玻璃外观下的描边），右边引擎名牌、游戏名与三格数据（累计时长 / 上次游玩 / 最近一次）。
- * 所有卡片风格与首页的操作抽屉共用这一个头部。
+ * 游戏库与首页的操作抽屉共用这一个头部。
  */
 @Composable
 internal fun GameSheetHeader(game: ScanGame, coverShape: Shape, modifier: Modifier = Modifier) {
@@ -213,7 +197,7 @@ internal fun GameSheetHeader(game: ScanGame, coverShape: Shape, modifier: Modifi
  * 时长：非正值返回「—」；不满一小时按分钟（至少 1 分钟），否则按小时（保留一位小数）。
  */
 @Composable
-internal fun formatShelfDuration(millis: Long): String {
+private fun formatShelfDuration(millis: Long): String {
     if (millis <= 0L) return stringResource(R.string.game_shelf_stat_none)
     return formatCompactPlaytime(millis) { minutes ->
         stringResource(R.string.game_shelf_minutes, minutes)

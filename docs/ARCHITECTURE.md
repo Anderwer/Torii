@@ -17,9 +17,9 @@ Torii 是「Android 上的 Galgame 启动器」：上层是 Compose 游戏库，
   core/game                   扫描、过滤、排序、游玩时长
   core/cover                  封面来源、抓取、缓存
   core/settings               偏好、主题、存储边界
-  ui/game                     游戏库、书架、封面、操作抽屉
+  ui/game                     游戏库（等高网格）、封面、操作抽屉
   ui/common                   通用 Compose 组件与动效
-  theme                       颜色、字体、形状、纸张主题
+  theme                       颜色、字体、形状
 
 运行时层  com.winlator.core / container / xserver / win32 / winhandler / xenvironment
   Container                  容器配置与文件系统
@@ -51,25 +51,25 @@ Torii 是「Android 上的 Galgame 启动器」：上层是 Compose 游戏库，
 - Release 构建：`cd android && .\build.ps1 :app:assembleRelease -PtoriiCodeOnly`
 - 每次清理后跑 `:app:lintRelease`，只接受基线内的历史告警；新增 `UnusedResources` 必须清零。
 - 新增 Kotlin/Java 文件超过 800 行时，先按职责拆分再合并。
-- 动效/几何纯函数（`smoothstep`、`lerp`、书页/书架布局）只保留一份实现，放进 `ui/common/motion` 或 `ui/game` 的共享文件。
+- 动效/几何纯函数（`smoothstep`、`lerp` 等）只保留一份实现，放进 `ui/common/motion` 或 `ui/game` 的共享文件。
 - 新资源必须被代码、布局或 Manifest 引用；不引用的资源直接删，不注释。
 
 ## 当前体量
 
 | 项目 | 数值 |
 |---|---:|
-| Java/Kotlin 文件 | 453 |
-| 源码行 | 85,294 |
-| `res/` 文件 | 191 |
-| release APK（code-only） | 16,409,230 B |
+| Java/Kotlin 文件 | 373 |
+| 源码行 | 53,155 |
+| `res/` 文件 | 178 |
+| release APK（code-only） | ~15.9 MB |
 
-未接入的 Tyranor 书本 UI 已删除；live 书架视觉已按「几何 / 动效 / 绘制 / 交互」拆入
-`ui/game/shelf/` 子包（`ShelfCatalogMotion` 1.2k、`ShelfSpineDraw` 1.0k 等），
-重复的 `smoothstep` / `lerp` / `fract` 已收敛到 `ui/common/motion/MotionMath.kt`。
+旧的瀑布流 / 封面流 / 书架布局、书页主题（BookPaper）、双指缩放、旧版导航/侧栏/悬浮按钮、
+应用锁与隐私门、提示条、自定义背景、旧设置初始化等未接入功能已删除：游戏库只保留
+`ui/game/GameGrid.kt` 的等高网格，全屏统一走侧栏按钮的合成层放大；`AppSettingsStore`
+只保留当前 UI 实际读写的偏好；共享几何函数仍在 `ui/common/motion/MotionMath.kt`。
 
 ## 下一步
 
-1. 继续把 `ui/game/shelf/` 中超过 800 行的文件（尤其 `ShelfCatalogMotion` 状态类）拆小并补纯函数单测。
-2. 把 `XServerDisplayActivity` 的触摸、窗口监听、运行时启动拆成三个 handler。
-3. 将 `core`、`torii` 抽成独立 Gradle module，用编译期依赖阻止反向引用。
-4. 接入 CI：构建、Lint 基线、单元测试、APK 体积阈值。
+1. 把 `XServerDisplayActivity` 的触摸、窗口监听、运行时启动拆成三个 handler。
+2. 将 `core`、`torii` 抽成独立 Gradle module，用编译期依赖阻止反向引用。
+3. 接入 CI：构建、Lint 基线、单元测试、APK 体积阈值。

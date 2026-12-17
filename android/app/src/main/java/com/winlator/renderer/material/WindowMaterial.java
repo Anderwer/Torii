@@ -41,7 +41,7 @@ public class WindowMaterial extends ShaderMaterial {
             "layout(location = 0) out vec4 outFragColor;",
 
             // 放大采样用 Catmull-Rom 三次卷积（思路同 Magpie 的 Bicubic 放大）：
-            // GL 默认双线性只做线性插值，双指放大后文字边缘会很糊；三次卷积的
+            // GL 默认双线性只做线性插值，放大后文字边缘会很糊；三次卷积的
             // 负瓣能保住边缘对比度。1:1 或缩小显示时仍走原始纹理采样，不改变原貌。
             "float cubicWeight(float x) {",
                 "x = abs(x);",

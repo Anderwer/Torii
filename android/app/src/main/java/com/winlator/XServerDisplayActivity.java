@@ -355,7 +355,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                     learnGameScreenSize(window);
                     // 启动时不再自动发全屏快捷键：有些引擎（椎名里緒 / 電脳戦線）收到 Alt+Enter
                     // 会切进自己的全屏模式，那套老 DirectDraw 全屏在 Wine 上会黑屏/卡住。
-                    // 想要全屏就点侧栏「全屏」按钮（走同一串尝试按键），或用双指缩放。
+                    // 想要全屏就点侧栏「全屏」按钮（走同一串尝试按键）。
                     // 开关保留：auto_fullscreen=true 时才在启动时自动试。
                     if (preferences.getBoolean("auto_fullscreen", false)) {
                         // 先按常见快捷键挨个试（Alt+Enter / F11 / Alt+F / Ctrl+F），都不行就替它做

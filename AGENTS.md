@@ -68,9 +68,9 @@ cd android
   core/game                    扫描、过滤、排序、显示名、游玩时长
   core/cover                   封面来源、抓取、缓存
   core/settings                偏好、主题、存储边界
-  ui/game                      游戏库、书架、封面、操作抽屉
+  ui/game                      游戏库（等高网格）、封面、操作抽屉
   ui/common                    通用 Compose 组件与动效
-  theme                        颜色、字体、形状、纸张主题
+  theme                        颜色、字体、形状
 
 运行时层  com.winlator.core / container / xserver / win32 / winhandler / xenvironment
   Container                    容器配置与文件系统
@@ -127,7 +127,7 @@ cd android
 - **删除，不注释**：死代码、旧布局、旧资源直接删，不留 `// old` / `/* disabled */`。
 - 不新增未引用资源。新资源必须被代码、布局或 Manifest 引用。
 - 不引入死按钮、死设置项、空 Fragment、空菜单。
-- 纯几何/动效函数（`smoothstep`、`lerp`、书架/书页布局）只保留一份实现。
+- 纯几何/动效函数（`smoothstep`、`lerp` 等）只保留一份实现。
 - 新增 Kotlin/Java 文件尽量不超过 800 行；超过先按职责拆。
 - Compose 组件优先小函数 + 明确参数，不用全局可变状态。
 - Java 调用 Kotlin 的入口加 `@JvmStatic` / `@JvmOverloads`，不要让 Java 侧依赖默认参数。
@@ -138,15 +138,14 @@ cd android
 
 | 文件 | 约行数 |
 |---|---:|
-| `XServerDisplayActivity.java` | 2.2k |
-| `AppSettingsStore.kt` | 1.3k |
-| `ui/game/shelf/ShelfCatalogMotion.kt` | 1.2k |
-| `ui/game/shelf/ShelfSpineDraw.kt` | 1.0k |
-| `ui/game/shelf/ShelfCatalogVertical.kt` | 0.96k |
-| `ui/game/shelf/ShelfInfoScrubber.kt` | 0.9k |
+| `XServerDisplayActivity.java` | 2.3k |
+| `ui/game/CoverSearchUi.kt` | 1.0k |
+| `ToriiHomeFragment.java` | 0.78k |
+| `ui/common/AppAlertDialog.kt` | 0.77k |
+| `ui/common/motion/SheetMotion.kt` | 0.71k |
 
-书架视觉已按「几何 / 动效 / 绘制 / 交互」拆入 `ui/game/shelf/` 子包；不要在单个 shelf 文件里继续堆无关逻辑，
-后续优先把 `ShelfCatalogMotion` 状态类与 `ShelfCatalogStage` 继续拆到 800 行以内。
+旧的瀑布流 / 封面流 / 书架三种游戏布局、书页主题、双指缩放、旧导航/侧栏/隐私锁/提示条等
+已整体删除，游戏库只保留等高网格；不要再重新引入多套游戏布局或未接入的旧功能。
 
 ## 8. 构建、Lint、测试
 

@@ -2,7 +2,6 @@ package com.winlator.torii.ui.game
 
 import com.winlator.torii.ui.common.motion.listItemMotion
 import com.winlator.torii.ui.common.motion.BlurCrossfade
-import com.winlator.torii.ui.common.privacy.DismissOnAppLockEffect
 import com.winlator.torii.ui.common.motion.ExpandVisibility
 import com.winlator.torii.ui.common.motion.PressSquishDefaults
 import com.winlator.torii.ui.common.motion.ProvideEntrance
@@ -115,8 +114,6 @@ import com.winlator.torii.ui.common.AppNavItem
 import com.winlator.torii.ui.common.AppSearchField
 import com.winlator.torii.ui.common.DialogTextButton
 import com.winlator.torii.ui.common.NoIndication
-import com.winlator.torii.ui.common.AppDialogSpec
-import com.winlator.torii.ui.common.LocalAppDialogHost
 import com.winlator.torii.ui.common.dialogListHeight
 import com.winlator.torii.ui.common.LocalDialogExit
 import com.winlator.torii.ui.common.SplitEndsActionRow
@@ -139,7 +136,6 @@ import com.winlator.torii.ui.common.motion.rememberScrollJellyState
 import com.winlator.torii.ui.common.motion.rememberEntranceState
 import androidx.compose.foundation.lazy.itemsIndexed as lazyItemsIndexed
 import com.winlator.torii.ui.common.collectSettingAsState
-import com.winlator.torii.ui.common.notice.NoticeHost
 import com.winlator.torii.ui.common.motion.DelayedProgress
 import com.winlator.torii.core.auth.HikarinagiAuthStatus
 import com.winlator.torii.core.auth.HikarinagiAuthStore
@@ -200,8 +196,6 @@ internal fun CoverSourcePickerDialog(
 /**
  * Searches one cover source and, where supported, drills into a work's alternate covers.
  * Releases the dialog's touch interception before dismissing or via `beforeClose` once a selected cover is persisted.
- * 在「游戏盒」风格翻开的书里（组合树提供了 [LocalAppDialogHost]）不另开窗口：标题、搜索区、结果与按钮翻到书的下一页上，
- * 「关闭」先把这一页翻回去再关；其余（搜索、作品多封面、绑定与等待语义）与窗口版完全相同。
  */
 @Composable
 internal fun CoverSearchDialog(
@@ -213,7 +207,6 @@ internal fun CoverSearchDialog(
     onBind: (candidate: CoverSearchCandidate, beforeClose: () -> Unit) -> Unit,
 ) {
     val context = LocalContext.current
-    val bookHost = LocalAppDialogHost.current
     val coverNoMatchMessage = stringResource(R.string.game_cover_no_match)
     var keyword by rememberSaveable(source, game.uri) { mutableStateOf(game.title) }
     var searching by remember { mutableStateOf(false) }
@@ -234,19 +227,16 @@ internal fun CoverSearchDialog(
     var coversErrorCode by rememberSaveable(source, game.uri) { mutableStateOf<CoverErrorCode?>(null) }
     var coversJob by remember(source, game.uri) { mutableStateOf<Job?>(null) }
     val scope = rememberCoroutineScope()
-    // 书里没有自己的窗口，也就没有窗口的进退场
-    val overlay = if (bookHost == null) rememberGameOverlayMotion(GameOverlay.CoverSearch) else null
+    val overlay = rememberGameOverlayMotion()
     // 空关键词时按键盘搜索被拒绝：输入框抖一下
     var searchRejects by remember { mutableIntStateOf(0) }
     // 遮罩 pointerInput(Unit) 不随绑定态重启：经 state 读取最新绑定态，避免闭包读到旧值
     val bindingActive by rememberUpdatedState(binding)
 
-    fun isClosing(): Boolean = overlay?.isClosing == true
+    fun isClosing(): Boolean = overlay.isClosing
 
     fun dismiss() {
-        if (!binding && !isClosing()) {
-            if (overlay != null) overlay.dismiss(onDismiss) else onDismiss()
-        }
+        if (!binding && !isClosing()) overlay.dismiss(onDismiss)
     }
 
     /** 离开二级：取消在飞请求并清干净二级状态，避免残留状态或迟到写入影响一级。 */
@@ -548,32 +538,6 @@ internal fun CoverSearchDialog(
         }
     }
 
-    if (overlay == null) {
-        bookHost?.Present(
-            AppDialogSpec(
-                onDismissRequest = { if (!binding) onDismiss() },
-                title = { CompositionLocalProvider(LocalContentColor provides TextColor) { title(false) } },
-                text = {
-                    // 书页在书的窗口里：二级（作品多封面）的返回键「先回一级」注册在那个窗口上
-                    BackHandler(enabled = drillDown != null && !binding) { leaveDrillDown() }
-                    CompositionLocalProvider(LocalIndication provides NoIndication) {
-                        Column(Modifier.fillMaxSize()) {
-                            inputs(Modifier.fillMaxWidth())
-                            results(Modifier.fillMaxWidth().weight(1f).padding(top = 12.dp), GridCells.Fixed(CoverSearchBookColumns))
-                        }
-                    }
-                },
-                confirmButton = { actions(Modifier, PaddingValues(0.dp)) },
-                dismissButton = null,
-                buttonArrangement = Arrangement.End,
-                textScrollEnabled = false,
-                dismissEnabled = !binding,
-                showButtonRow = true,
-            ),
-        )
-        return
-    }
-
     // 等待语义（BK-56 同口径，与 SubjectBindDialog / CredentialTokenDialog 一致）：绑定进行中
     // 遮罩点击 / 返回键 / 「关闭」按钮一致禁用——底层下载为阻塞 IO 且旧图回收与落库已收敛到
     // core 原子段，中途关闭会导致用户误以为绑定已放弃，而完成后又会把刚回到的抽屉整个关掉
@@ -582,9 +546,6 @@ internal fun CoverSearchDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
         overlay.BindWindow()
-        // 弹窗是独立 Window，层级在解锁门之上：应用锁生效时立即强制收起（不播退场动画），
-        // 不能把封面搜索结果留在门上方继续可点
-        DismissOnAppLockEffect { overlay.dismissImmediately(onDismiss) }
         // Dialog 是独立窗口：返回键必须在窗口内注册，才能「二级先回一级」而不是直接关掉弹窗
         BackHandler(enabled = drillDownWork != null && !binding && !isClosing()) { leaveDrillDown() }
         val tablet = isTabletScreen()
@@ -638,7 +599,7 @@ internal fun CoverSearchDialog(
                         Column(Modifier.fillMaxSize().skipEntranceOnDrag()) {
                             Box(
                                 modifier = Modifier
-                                    .enterGamePanel(GameOverlay.CoverSearch, GamePanelPart.Title)
+                                    .enterGamePanel(GamePanelPart.Title)
                                     .fillMaxWidth()
                                     .padding(horizontal = 18.dp, vertical = 16.dp),
                                 contentAlignment = Alignment.Center,
@@ -647,7 +608,7 @@ internal fun CoverSearchDialog(
                             }
                             inputs(
                                 Modifier
-                                    .enterGamePanel(GameOverlay.CoverSearch, GamePanelPart.Input)
+                                    .enterGamePanel(GamePanelPart.Input)
                                     .fillMaxWidth()
                                     // 横屏输入法和多行错误提示同时出现时，仍给结果与底部按钮留出空间。
                                     .then(if (tablet) Modifier
@@ -657,14 +618,14 @@ internal fun CoverSearchDialog(
                             )
                             results(
                                 Modifier
-                                    .enterGamePanel(GameOverlay.CoverSearch, GamePanelPart.Content)
+                                    .enterGamePanel(GamePanelPart.Content)
                                     .fillMaxWidth()
                                     .weight(1f)
                                     .padding(horizontal = 18.dp, vertical = 12.dp),
                                 GridCells.Adaptive(CoverSearchCandidateMinWidth),
                             )
                             actions(
-                                Modifier.enterGamePanel(GameOverlay.CoverSearch, GamePanelPart.Actions),
+                                Modifier.enterGamePanel(GamePanelPart.Actions),
                                 PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                             )
                         }
@@ -672,7 +633,6 @@ internal fun CoverSearchDialog(
                     }
                 }
             }
-            NoticeHost(Modifier.matchParentSize())
         }
     }
 }
@@ -680,9 +640,6 @@ internal fun CoverSearchDialog(
 private val CoverSearchDialogMaxWidth: Dp = 720.dp
 private val CoverSearchDialogMaxHeight: Dp = 620.dp
 private val CoverSearchCandidateMinWidth: Dp = 150.dp
-
-/** 书页上的封面候选排几列（书页比窗口窄得多，按最小宽度自适应只能排一列）。 */
-private const val CoverSearchBookColumns = 2
 
 internal val CoverSearchCandidatesSaver = listSaver<List<CoverSearchCandidate>, String>(
     save = { candidates -> candidates.map { encodeCoverSearchCandidate(it) } },
@@ -724,7 +681,7 @@ private fun CoverCandidateCard(
                 .aspectRatio(3f / 4f)
                 .clip(AppComponentShape)
                 // 占位底色：书外 PageGrey / 亮玻璃面，书页内纸墨淡底
-                .background(com.winlator.torii.ui.common.appDialogSurfaceColor())
+                .background(com.winlator.torii.theme.DialogItemSurface)
                 // 预览图下载中：占位块上扫过一道流光；到达 / 失败即停止（只画在加载中的少量候选上）
                 .shimmerSweep(active = previewState is CoverPreviewState.Loading),
             contentAlignment = Alignment.Center,

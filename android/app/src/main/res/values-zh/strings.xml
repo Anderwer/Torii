@@ -37,8 +37,6 @@
     <string name="touchpad_help_mouse_scroll_wheel_description">两根手指点击并移动</string>
     <string name="touchpad_help_main_menu_title">主菜单</string>
     <string name="touchpad_help_main_menu_description">四个手指敲击</string>
-    <string name="touchpad_help_pinch_zoom_title">缩放画面</string>
-    <string name="touchpad_help_pinch_zoom_description">两根手指捏合缩放画面，放大后两根手指拖动平移</string>
     <string name="loading">正在读取...</string>
     <string name="settings">高级设置</string>
     <string name="drive">磁盘</string>

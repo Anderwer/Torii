@@ -2401,3 +2401,36 @@ arm64）`adb install -r` 覆盖安装、不清数据：启动魔法王牌进标�
 **做法**：删除 `ToriiWineResolver`、`ToriiWineManager`、`ToriiEnginePolicy.preferLegacyWine`、`ToriiCompat.resolveWineVersion`、`ToriiGame.wineOverride`；`XServerDisplayActivity` 启动始终使用 `WineInfo.MAIN_WINE_INFO`（内置 Wine 10.10）；移除「启动环境」入口、`pickWineVersion` 及 `torii_wine_*`/`torii_launch_env` 字符串。旧快捷方式里的 `toriiWine` 字段保留但忽略，不要求用户迁移数据。
 
 **验证方式**：`assembleRelease -PtoriiCodeOnly` 通过；真机日志 `engine=KIRIKIRI wine=wine-10.10-custom`，选择分辨率后进入开场、点击推进台词正常（`.local-device/hy_wine10_b.png`、`hy_wine10_c.png`）；Wine 10 + 强制 ja 触发 ASCII 别名路径也正常启动（进程 `__torii_launch_*.exe`）。
+
+
+## 72. 2026-12-17：移除双指缩放与多套游戏布局，设置页删去「游戏布局」「操作」
+
+**问题**：全屏已由侧栏合成层放大统一处理，为无法全屏设计的双指缩放不再需要；游戏库同时维护瀑布流 / 网格 / 封面流 / 书架四套布局和书页主题，代码体量大、维护成本高；设置页的「游戏布局」「操作」两栏也随之失去意义。
+
+**做法**：
+- 删除双指缩放：`GLRenderer` 移除 `pinchZoom` / `MAX_PINCH_ZOOM` 与绘制变换；`TouchpadViewV4` / `TouchpadView` 移除捏合、双指平移与触点逆变换，保留双指滚动、双指轻点右键；触摸说明删除「缩放画面」条目及字符串。
+- 删除瀑布流、封面流（`GameCoverFlow`、`CoverFlowMotion`）与书架（`ui/game/shelf/` 全部文件），游戏库固定使用 `GameGrid.kt` 的等高网格；`AppSettingsStore` 删除 `game_card_style` / `game_shelf_focus_uri` 读写与状态（旧偏好保留但不读取）；筛选抽屉移除「游戏布局」下拉，保留排序、游玩状态与每行卡片数。
+- 删除书页主题 `BookPaperStyle`、`BookPaperControls` 与公共组件中的 `LocalShelfBookLeaf` 分支及书架专用颜色；保留设置/统计页仍使用的 `ShelfCardSurface`。
+- 设置页删除「游戏布局」「操作」两栏及 `torii_settings_layout` / `torii_settings_input` 等字符串；`absolute_touch` 偏好读取保留兼容旧数据。
+- 清理失效的 `settings_game_card_style_*`、`game_filter_layout`、`game_cover_flow_caption`、`game_shelf_*` 书架专用字符串及触摸说明布局条目。
+
+**影响范围**：`ui/game/*`（删除 shelf 包与 coverflow）、`GameGrid.kt`、`GameFilterSheet.kt`、`ToriiSettingsScreen.kt`、`AppSettingsStore.kt`、`theme/*`、`ui/common/*` 公共组件、`GLRenderer.java`、`TouchpadView*.java`、`touchpad_help_dialog.xml`、字符串资源、`AGENTS.md`、`docs/ARCHITECTURE.md`。
+
+**验证方式**：`assembleRelease -PtoriiCodeOnly` 通过；真机覆盖安装 0.5.54（不清数据）后游戏库正常显示等高网格；筛选抽屉只有排序、游玩状态、每行卡片数；设置页只剩外观、封面来源、关于；启动已有游戏正常进入 XServer；双指缩放相关字段/资源无残留引用。源码规模：Java/Kotlin 文件 453 → 421，源码行 85,294 → 65,832。
+
+
+## 73. 2026-12-17：第二轮精简，删除未接入的旧 UI / 动效 / 设置代码
+
+**问题**：上一轮删除书架等布局后，代码库里仍保留大量没有入口的旧功能实现：旧版导航（液态玻璃底栏、悬浮按钮、平板侧栏、侧滑面板、二级页面壳）、滑条透镜选择、应用锁与隐私门、提示条、自定义背景图、旧设置初始化与未使用资源；同时还有若干旧引擎筛选与设置字段没有任何 UI 入口。
+
+**做法**：
+- 删除未接入的 UI 组件：`AppScreen`、`AppSidePanel`、`AppNavigationRail`、`AppSecondaryTopBar`、`ArrowPreference`、`DialogMiuixSlider`、`ImageBlur`、`LiquidGlassNavigation`、`SlidingTabRow`、`TabPagerState`、`FloatingGlassNavButton` 及 `FloatingNav*`、`ui/common/glass/*`、`GameFilterTabs`、`AppLocaleProvider`。
+- 删除未接入的动效/工具：`PagerMotion`、`ScreenRotation`、`ThemeReveal`、`SystemThemeSync`、`DrawPhaseLayers`、`TabPageMotion`、`PageVisibility`，并精简 `PageTransitions` / `SheetMotion` / `ContentMotion` / `DeleteEffect` / `GameRemovalMotion` 中的无调用路径；删除 `AppDialogHost`（游戏盒二级弹窗宿主）与 `GameOverlay.ShortcutCrop`。
+- 删除未接入的功能代码：`core/privacy/*`、`ui/common/privacy/*`、`KeystoreFieldCipher`、`ui/common/notice/*`、`CustomBackgroundImage`、`OnboardingPreferences`、`HomeWebUrls`、`BackgroundImageSelection`、`DefaultThemeParticleStyle`。
+- 精简设置层：`AppSettingsStore` 1249 行收敛到 260 余行，只保留主题/外观/语言读取、封面来源设置、排序与游玩状态筛选、网格列数与相关状态；删除无入口的导航/首页/隐私/背景/运行时模块/引导等字段与初始化方法。
+- 删除无 UI 入口的引擎筛选与引擎排序字段，筛选抽屉与 `GameFiltering` 只保留排序、游玩状态与每行卡片数；`GameActionsSheet` / `GameActionModels` 删去旧详情页与未使用回调；`CoverDecodeGeometry` / `CoverSupport` / `GameSheetHeader` 去掉未用参数与函数。
+- 清理无引用资源：`anim/page_*`、`interpolator/page_push`、`drawable/ic_notice_*`、`ic_top_bar_back` 及隐私/旧导航/引擎筛选字符串等。
+
+**影响范围**：`torii/ui/*`、`torii/theme/*`、`torii/core/settings/*`、`torii/core/privacy/*`（删除）、`torii/core/auth/KeystoreFieldCipher.kt`（删除）、`ToriiLibraryScreen.kt`、`ToriiGameLibrary.kt`、`GameFiltering.kt`、`res/anim`、`res/interpolator`、`res/drawable`、字符串资源。
+
+**验证方式**：`assembleRelease -PtoriiCodeOnly` 通过；未使用资源扫描为 0；`git diff --check` 通过；全仓 Java/Kotlin 文件 421 → 373，源码行 65,832 → 53,155（两轮累计 453 → 373、85,294 → 53,155，约减 3.2 万行）。

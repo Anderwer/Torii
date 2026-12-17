@@ -113,7 +113,7 @@ fun ToriiLibraryScreen(host: ToriiLibraryHost, actions: ToriiLibraryActions) {
     val scope = rememberCoroutineScope()
 
     val context = LocalContext.current
-    // 书架只认 ScanGame，转换一次即可（游戏列表变化时重建）
+    // 游戏库只认 ScanGame，转换一次即可（游戏列表变化时重建）
     val scanGames = remember(games, context) {
         games.mapNotNull { runCatching { it.toScanGame(context) }.getOrNull() }
     }
@@ -148,7 +148,6 @@ fun ToriiLibraryScreen(host: ToriiLibraryHost, actions: ToriiLibraryActions) {
                     },
                     dbSearchQuery = "",
                     dbSearchHitUris = null,
-                    confirmedEngineTypes = null,
                     onSearchQueryChanged = {},
                     onAddManualGame = { false },
                     onCoachAnchorChanged = { _, _ -> },
@@ -216,7 +215,6 @@ fun ToriiLibraryScreen(host: ToriiLibraryHost, actions: ToriiLibraryActions) {
                         onClick = { sheetPath = null; actions.removeGame(game) },
                     ),
                 ),
-                presentsDetailsInLeaf = false,
                 launch = { sheetPath = null; actions.launch(game) },
                 perform = { it.onClick() },
             )
@@ -225,8 +223,6 @@ fun ToriiLibraryScreen(host: ToriiLibraryHost, actions: ToriiLibraryActions) {
             game = scan,
             ui = ui,
             onDismiss = { sheetPath = null },
-            onGameUpdated = {},
-            onEngineSettings = { sheetPath = null },
         )
     }
 

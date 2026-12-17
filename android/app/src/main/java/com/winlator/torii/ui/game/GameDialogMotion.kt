@@ -44,9 +44,9 @@ internal fun Modifier.gameDialogAction(order: Int, confirmEnabled: Boolean? = nu
     return if (confirmEnabled == null) entered else entered.bounceOnChange(confirmEnabled, depth = 0.12f)
 }
 
-internal enum class GamePanelPart(val order: Int, val cropDistance: Int) {
-    Title(0, 14), Input(1, 10), Content(2, 18), Actions(3, 14),
+internal enum class GamePanelPart(val order: Int) {
+    Title(0), Input(1), Content(2), Actions(3),
 }
 
-internal fun Modifier.enterGamePanel(overlay: GameOverlay, part: GamePanelPart): Modifier =
-    staggeredEntrance(part.order, distance = (if (overlay == GameOverlay.ShortcutCrop) part.cropDistance else 14).dp, stepMillis = 45L)
+internal fun Modifier.enterGamePanel(part: GamePanelPart): Modifier =
+    staggeredEntrance(part.order, distance = 14.dp, stepMillis = 45L)

@@ -21,8 +21,7 @@ internal suspend fun awaitHostLeft(owner: LifecycleOwner): Boolean =
     } != null
 
 /**
- * 等宿主回来：上层页面一开始退出（[PageTransitions.notifyPopStarted]，与窗口返回动画、页面区的收回同一个起点）、
- * 宿主重新 RESUMED 或宿主销毁（[Lifecycle.Event.ON_DESTROY]），先到者为准。返回时登记已撤销。
+ * 等宿主回来：宿主重新 RESUMED 或宿主销毁（[Lifecycle.Event.ON_DESTROY]），先到者为准。
  */
 internal suspend fun awaitHostBack(owner: LifecycleOwner) {
     if (owner.lifecycle.currentState == Lifecycle.State.DESTROYED) return
@@ -31,7 +30,6 @@ internal suspend fun awaitHostBack(owner: LifecycleOwner) {
     val destroyObserver = LifecycleEventObserver { _, event ->
         if (event == Lifecycle.Event.ON_DESTROY) back.complete(Unit)
     }
-    PageTransitions.registerPop(pop)
     owner.lifecycle.addObserver(destroyObserver)
     try {
         if (owner.lifecycle.currentState == Lifecycle.State.DESTROYED) {
@@ -49,7 +47,6 @@ internal suspend fun awaitHostBack(owner: LifecycleOwner) {
         }
     } finally {
         owner.lifecycle.removeObserver(destroyObserver)
-        PageTransitions.unregisterPop(pop)
     }
 }
 
