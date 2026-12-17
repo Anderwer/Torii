@@ -1,7 +1,6 @@
 package com.winlator.xserver;
 
 import com.winlator.core.Bitmask;
-import com.winlator.renderer.FullscreenTransformation;
 import com.winlator.winhandler.MouseEventFlags;
 import com.winlator.winhandler.WinHandler;
 import com.winlator.xserver.events.ButtonPress;
@@ -60,7 +59,7 @@ public class InputDeviceManager implements Pointer.OnPointerMotionListener, Keyb
     }
 
     private void updatePointWindow() {
-        Window pointWindow = xServer.windowManager.findPointWindow(xServer.pointer.getClampedX(), xServer.pointer.getClampedY(), true);
+        Window pointWindow = xServer.windowManager.findPointWindow(xServer.pointer.getClampedX(), xServer.pointer.getClampedY());
         this.pointWindow = pointWindow != null ? pointWindow : xServer.windowManager.rootWindow;
     }
 
@@ -124,22 +123,10 @@ public class InputDeviceManager implements Pointer.OnPointerMotionListener, Keyb
 
         short xA = xServer.pointer.getX();
         short yA = xServer.pointer.getY();
-        FullscreenTransformation fullscreenTransformationB = windowB.getFullscreenTransformation();
-        if (fullscreenTransformationB != null) {
-            short[] transformedPoint = fullscreenTransformationB.transformPointerCoords(xA, yA);
-            xA = transformedPoint[0];
-            yA = transformedPoint[1];
-        }
         short[] localPointA = windowA.rootPointToLocal(xA, yA);
 
         short xB = xServer.pointer.getX();
         short yB = xServer.pointer.getY();
-        FullscreenTransformation fullscreenTransformationA = windowA.getFullscreenTransformation();
-        if (fullscreenTransformationA != null) {
-            short[] transformedPoint = fullscreenTransformationA.transformPointerCoords(xB, yB);
-            xB = transformedPoint[0];
-            yB = transformedPoint[1];
-        }
         short[] localPointB = windowB.rootPointToLocal(xB, yB);
 
         sendEvent(windowA, Event.LEAVE_WINDOW, new LeaveNotify(detailA, xServer.windowManager.rootWindow, windowA, null, xA, yA, localPointA[0], localPointA[1], keyButMask, mode, sameScreenAndFocus));
@@ -167,12 +154,6 @@ public class InputDeviceManager implements Pointer.OnPointerMotionListener, Keyb
                 short x = xServer.pointer.getX();
                 short y = xServer.pointer.getY();
 
-                FullscreenTransformation fullscreenTransformation = grabWindow.getFullscreenTransformation();
-                if (fullscreenTransformation != null) {
-                    short[] transformedPoint = fullscreenTransformation.transformPointerCoords(x, y);
-                    x = transformedPoint[0];
-                    y = transformedPoint[1];
-                }
 
                 short[] localPoint = grabWindow.rootPointToLocal(x, y);
                 Window child = grabWindow.isAncestorOf(pointWindow) ? pointWindow : null;
@@ -200,12 +181,6 @@ public class InputDeviceManager implements Pointer.OnPointerMotionListener, Keyb
                 short x = xServer.pointer.getX();
                 short y = xServer.pointer.getY();
 
-                FullscreenTransformation fullscreenTransformation = eventWindow.getFullscreenTransformation();
-                if (fullscreenTransformation != null) {
-                    short[] transformedPoint = fullscreenTransformation.transformPointerCoords(x, y);
-                    x = transformedPoint[0];
-                    y = transformedPoint[1];
-                }
 
                 short[] localPoint = eventWindow.rootPointToLocal(x, y);
                 Window child = eventWindow.isAncestorOf(pointWindow) ? pointWindow : null;
@@ -229,12 +204,6 @@ public class InputDeviceManager implements Pointer.OnPointerMotionListener, Keyb
         if (grabWindow != null || window != null) {
             Window eventWindow = window != null ? window : grabWindow;
 
-            FullscreenTransformation fullscreenTransformation = eventWindow.getFullscreenTransformation();
-            if (fullscreenTransformation != null) {
-                short[] transformedPoint = fullscreenTransformation.transformPointerCoords(x, y);
-                x = transformedPoint[0];
-                y = transformedPoint[1];
-            }
 
             short[] localPoint = eventWindow.rootPointToLocal(x, y);
             Window child = eventWindow.isAncestorOf(pointWindow) ? pointWindow : null;
@@ -265,12 +234,6 @@ public class InputDeviceManager implements Pointer.OnPointerMotionListener, Keyb
         short x = xServer.pointer.getX();
         short y = xServer.pointer.getY();
 
-        FullscreenTransformation fullscreenTransformation = eventWindow.getFullscreenTransformation();
-        if (fullscreenTransformation != null) {
-            short[] transformedPoint = fullscreenTransformation.transformPointerCoords(x, y);
-            x = transformedPoint[0];
-            y = transformedPoint[1];
-        }
 
         short[] localPoint = eventWindow.rootPointToLocal(x, y);
         if (keysym != 0 && !xServer.keyboard.hasKeysym(keycode, keysym)) {
@@ -304,12 +267,6 @@ public class InputDeviceManager implements Pointer.OnPointerMotionListener, Keyb
         short x = xServer.pointer.getX();
         short y = xServer.pointer.getY();
 
-        FullscreenTransformation fullscreenTransformation = eventWindow.getFullscreenTransformation();
-        if (fullscreenTransformation != null) {
-            short[] transformedPoint = fullscreenTransformation.transformPointerCoords(x, y);
-            x = transformedPoint[0];
-            y = transformedPoint[1];
-        }
 
         short[] localPoint = eventWindow.rootPointToLocal(x, y);
         eventWindow.sendEvent(Event.KEY_RELEASE, new KeyRelease(keycode, xServer.windowManager.rootWindow, eventWindow, child, x, y, localPoint[0], localPoint[1], keyButMask));

@@ -228,32 +228,6 @@ public class WindowManager extends XResourceManager {
         }
     }
 
-    /**
-     * 把窗口强行铺满整个屏幕（等价于窗口管理器里的“最大化”）。
-     *
-     * <p>GalGame 里一堆引擎不认 Alt+Enter、wine 的虚拟桌面也不支持双击标题栏最大化，
-     * 于是游戏窗口只有自己配的尺寸（比如 1960×1102），桌面里空出一大圈黑。
-     * 这里直接按 X11 的规矩改窗口几何并给客户端发 STRUCTURE_NOTIFY —— 等于有人替它按了最大化。
-     */
-    public void maximizeWindow(Window window) {
-        if (window == null) return;
-        short width = (short) screenInfo.width;
-        short height = (short) screenInfo.height;
-        short x = 0, y = 0;
-        changeWindowGeometry(window, x, y, width, height);
-        window.setBorderWidth((short)0);
-
-        Window parent = window.getParent();
-        boolean overrideRedirect = window.attributes.isOverrideRedirect();
-        Window previousSibling = window.previousSibling();
-        window.sendEvent(Event.STRUCTURE_NOTIFY,
-            new ConfigureNotify(window, window, previousSibling, x, y, width, height, 0, overrideRedirect));
-        if (parent != null) {
-            parent.sendEvent(Event.SUBSTRUCTURE_NOTIFY,
-                new ConfigureNotify(parent, window, previousSibling, x, y, width, height, 0, overrideRedirect));
-        }
-        triggerOnUpdateWindowGeometry(window, true);
-    }
     private void changeWindowZOrder(Window.StackMode stackMode, Window window, Window sibling) {
         Window parent = window.getParent();
         switch (stackMode) {
@@ -327,17 +301,13 @@ public class WindowManager extends XResourceManager {
     }
 
     public Window findPointWindow(short rootX, short rootY) {
-        return findPointWindow(rootWindow, rootX, rootY, false);
+        return findPointWindow(rootWindow, rootX, rootY);
     }
 
-    public Window findPointWindow(short rootX, short rootY, boolean useFullscreenTransformation) {
-        return findPointWindow(rootWindow, rootX, rootY, useFullscreenTransformation);
-    }
-
-    private Window findPointWindow(Window window, short rootX, short rootY, boolean useFullscreenTransformation) {
-        if (!(window.attributes.isMapped() && window.containsPoint(rootX, rootY, useFullscreenTransformation))) return null;
-        Window child = window.getChildByCoords(rootX, rootY, useFullscreenTransformation);
-        return child != null ? findPointWindow(child, rootX, rootY, useFullscreenTransformation) : window;
+    private Window findPointWindow(Window window, short rootX, short rootY) {
+        if (!(window.attributes.isMapped() && window.containsPoint(rootX, rootY))) return null;
+        Window child = window.getChildByCoords(rootX, rootY);
+        return child != null ? findPointWindow(child, rootX, rootY) : window;
     }
 
     public void addOnWindowModificationListener(OnWindowModificationListener onWindowModificationListener) {

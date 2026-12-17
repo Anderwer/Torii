@@ -300,9 +300,6 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             // 分辨率按游戏记：Torii 所有游戏共用一个容器，写进容器会互相打架。
             // 学过就用学到的，没学过回到 Torii 的默认值，绝不用容器里可能被别的游戏改过的值。
             String learnedScreenSize = GameScreenSizeStore.get(this, gameKey());
-            screenInfo = learnedScreenSize != null
-                ? new ScreenInfo(learnedScreenSize)
-                : resolveScreenInfo(TORII_DEFAULT_SCREEN_SIZE);
             screenOrientation = container.getScreenOrientation();
             swapResolution = container.isSwapResolution();
 
@@ -313,9 +310,18 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             dxwrapperConfig = launchArgs.getExtra("dxwrapperConfig", dxwrapperConfig);
             graphicsDriverConfig = launchArgs.getExtra("graphicsDriverConfig", graphicsDriverConfig);
             audioDriverConfig = new KeyValueSet(launchArgs.getExtra("audioDriverConfig", audioDriverConfig.toString()));
-            screenInfo = resolveScreenInfo(launchArgs.getExtra("screenSize", container.getScreenSize()));
-            // 临时试验：椎名里緒（RIO.INI）这类游戏按原生 1920x1080 开 X 屏，
-            // 配合启动时写进注册表的 gbFullScreenFlag，让引擎的全屏画面真正铺满。
+            // 显式单游戏覆盖 > 已学到的窗口尺寸 > 引擎原生窗口尺寸（椎名里緒 RIO.INI）> 默认 1280x720。
+            // 容器里的 screenSize 是所有游戏共享的旧值，不能覆盖这里按游戏决定的尺寸。
+            String explicitScreenSize = launchArgs.getExtra("screenSize", "");
+            if (!explicitScreenSize.isEmpty()) {
+                screenInfo = resolveScreenInfo(explicitScreenSize);
+            }
+            else if (learnedScreenSize != null) {
+                screenInfo = new ScreenInfo(learnedScreenSize);
+            }
+            else {
+                screenInfo = resolveScreenInfo(resolveDefaultScreenSize(engineDir));
+            }
             screenOrientation = launchArgs.getExtra("screenOrientation", screenOrientation);
             swapResolution = launchArgs.getExtra("swapResolution", String.valueOf(swapResolution)).equals("true");
 
@@ -669,16 +675,10 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     private static final int FULLSCREEN_SWEEP_STEPS = 8;
     private static final long FULLSCREEN_SWEEP_INTERVAL_MS = 1800L;
     private boolean fullscreenSweepRunning;
-    private boolean fullscreenSweepMaximize;
 
     private void startFullscreenSweep() {
-        startFullscreenSweep(false);
-    }
-
-    private void startFullscreenSweep(boolean maximizeAtEnd) {
         if (fullscreenSweepRunning || GameWindowMaximizer.isFullscreen(xServer)) return;
         fullscreenSweepRunning = true;
-        fullscreenSweepMaximize = maximizeAtEnd;
         runFullscreenStep(0);
     }
 
@@ -689,7 +689,6 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         }
         if (step >= FULLSCREEN_SWEEP_STEPS || GameWindowMaximizer.isFullscreen(xServer)) {
             fullscreenSweepRunning = false;
-            if (fullscreenSweepMaximize && !GameWindowMaximizer.isFullscreen(xServer)) maximizeGuestWindow();
             if (galgameSideBar != null) galgameSideBar.invalidate();
             return;
         }
@@ -746,19 +745,17 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         xServer.injectKeyRelease(key);
     }
 
-    /** 兜底：直接替客户端做一次窗口最大化。 */
-    private void maximizeGuestWindow() {
-        try {
-            GameWindowMaximizer.maximize(xServer);
-        }
-        catch (Throwable ignored) {}
-        if (galgameSideBar != null) galgameSideBar.invalidate();
-    }
-
-    /** 侧栏「全屏」按钮：把上面那串尝试按键按顺序试一遍，都不成才兜底最大化。 */
+    /**
+     * 侧栏「全屏」按钮：走 Torii 自己合成层的全屏放大（类似 Magpie：不依赖引擎）。
+     * 只取游戏客户区窗口铺满 16:9 的 X 屏，把 Wine 标题栏/白边框藏掉；物理屏两侧
+     * 黑边和快捷键条保持不变。只进全屏，不提供还原。
+     */
     private void toggleGuestFullscreen() {
-        if (GameWindowMaximizer.isFullscreen(xServer)) return;
-        startFullscreenSweep(true);
+        if (xServerView == null) return;
+        GLRenderer renderer = xServerView.getRenderer();
+        if (renderer == null || renderer.isForceWindowsFullscreen()) return;
+        renderer.setForceWindowsFullscreen(true);
+        if (galgameSideBar != null) galgameSideBar.invalidate();
     }
 
     /** 黑边快捷键条的「退出」：先弹一次确认，确认了才真的关掉容器回游戏库。 */
@@ -1617,6 +1614,55 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         return new ScreenInfo(width - (width % 2), height - (height % 2));
     }
 
+    /** 未指定分辨率时的默认 X 屏尺寸；椎名里緒按 RIO.INI 的原生窗口尺寸（通常是 1920x1080）。 */
+    private String resolveDefaultScreenSize(File gameDir) {
+        if (gameEngine == EngineType.SHIINARIO && gameDir != null) {
+            String nativeSize = readRioWindowSize(gameDir);
+            if (nativeSize != null) return nativeSize;
+        }
+        return TORII_DEFAULT_SCREEN_SIZE;
+    }
+
+    private String readRioWindowSize(File gameDir) {
+        try {
+            File ini = new File(gameDir, "RIO.INI");
+            if (!ini.isFile()) return null;
+            byte[] raw = FileUtils.read(ini);
+            if (raw == null) return null;
+            String text;
+            try {
+                text = new String(raw, java.nio.charset.Charset.forName("Shift_JIS"));
+            }
+            catch (Exception e) {
+                text = new String(raw, java.nio.charset.StandardCharsets.UTF_8);
+            }
+            int w = 0, h = 0;
+            for (String line : text.split("\n")) {
+                String trimmed = line.trim();
+                if (trimmed.length() > 12 && trimmed.regionMatches(true, 0, "WindowWidth=", 0, 12)) {
+                    try { w = Integer.parseInt(trimmed.substring(12).trim()); } catch (Exception ignored) {}
+                }
+                else if (trimmed.length() > 13 && trimmed.regionMatches(true, 0, "WindowHeight=", 0, 13)) {
+                    try { h = Integer.parseInt(trimmed.substring(13).trim()); } catch (Exception ignored) {}
+                }
+            }
+            if (w < ScreenInfo.MIN_WIDTH || h < ScreenInfo.MIN_HEIGHT) return null;
+            int longSide = Math.max(AppUtils.getScreenWidth(), AppUtils.getScreenHeight());
+            int shortSide = Math.min(AppUtils.getScreenWidth(), AppUtils.getScreenHeight());
+            if (longSide > 0 && shortSide > 0 && (w > longSide || h > shortSide)) {
+                float scale = Math.min((float)longSide / w, (float)shortSide / h);
+                w = Math.max(ScreenInfo.MIN_WIDTH, (int)Math.floor(w * scale));
+                h = Math.max(ScreenInfo.MIN_HEIGHT, (int)Math.floor(h * scale));
+            }
+            if ((w & 1) != 0) w--;
+            if ((h & 1) != 0) h--;
+            return w + "x" + h;
+        }
+        catch (Throwable ignored) {
+            return null;
+        }
+    }
+
     public void setWinComponents(String wincomponents) {
         this.wincomponents = wincomponents;
     }
@@ -2009,9 +2055,10 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 editor.setStringValue(key, "DataPath", dirNoSlash + "\\" + saveDir + "\\");
                 // 椎名里緒（電脳戦線）の全画面は RIO.INI ではなくレジストリの
                 // ...\3rdEye\<タイトル>\System\gbFullScreenFlag（DWORD）で決まる。
-                // 1 にすると window は画面いっぱいになるが、この Wine の DirectDraw では
-                // 描画サーフェスが 848x477 のまま左上に固定され（拡大されない）ので、
-                // 全画面ではなくなる。今は 0（ウィンドウ表示）に戻しておく。
+                // 1 にすると古い DirectDraw 全画面経路に入り、この Wine では描画サーフェスが
+                // 848x477 のまま左上に固定されてしまう。ウィンドウ表示のまま起動し、
+                // 起動スクリプトが要求する小さい同一比率ウィンドウは dinput shim 側で
+                // X 画面いっぱいの解像度へ差し替える（全屏客户区原生分辨率渲染）。
                 byte[] flag0 = new byte[]{0, 0, 0, 0};
                 editor.setHexValues(key + "\\System", "gbFullScreenFlag", flag0);
                 editor.setHexValues(reg + "\\System", "gbFullScreenFlag", flag0);

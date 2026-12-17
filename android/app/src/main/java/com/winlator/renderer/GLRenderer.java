@@ -21,7 +21,6 @@ import com.winlator.renderer.material.ScreenMaterial;
 import com.winlator.renderer.material.WindowMaterial;
 import com.winlator.widget.XServerView;
 import com.winlator.xserver.Cursor;
-import com.winlator.xserver.Decoration;
 import com.winlator.xserver.Drawable;
 import com.winlator.xserver.Pointer;
 import com.winlator.xserver.ScreenInfo;
@@ -50,10 +49,10 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
     public final ViewTransformation viewTransformation = new ViewTransformation();
     private final Drawable rootCursorDrawable;
     private final ArrayList<RenderableWindow> renderableWindows = new ArrayList<>();
-    private boolean forceWindowsFullscreen;
-    private boolean fullscreen = false;
+    private volatile boolean forceWindowsFullscreen;
+    private volatile boolean fullscreen = false;
     private boolean toggleFullscreen = false;
-    protected boolean viewportNeedsUpdate = true;
+    protected volatile boolean viewportNeedsUpdate = true;
     private boolean cursorVisible = true;
     private float cursorScale = 1.0f;
     private int cursorBackColor = 0xffffff;
@@ -69,6 +68,25 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
     protected short surfaceWidth;
     protected short surfaceHeight;
     public final EffectComposer effectComposer = new EffectComposer(this);
+
+    /** 强制全屏时一个窗口的「显示坐标 <-> 原窗口坐标」映射（GL 线程构建，UI 线程读取快照）。 */
+    private static final class FullscreenMapping {
+        final float displayX, displayY, displayWidth, displayHeight;
+        final float sourceX, sourceY, sourceWidth, sourceHeight;
+
+        FullscreenMapping(float displayX, float displayY, float displayWidth, float displayHeight,
+                          float sourceX, float sourceY, float sourceWidth, float sourceHeight) {
+            this.displayX = displayX;
+            this.displayY = displayY;
+            this.displayWidth = displayWidth;
+            this.displayHeight = displayHeight;
+            this.sourceX = sourceX;
+            this.sourceY = sourceY;
+            this.sourceWidth = sourceWidth;
+            this.sourceHeight = sourceHeight;
+        }
+    }
+    private volatile FullscreenMapping[] fullscreenMappings = new FullscreenMapping[0];
 
     public GLRenderer(XServerView xServerView, XServer xServer) {
         this.xServerView = xServerView;
@@ -119,6 +137,7 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
             fullscreen = !fullscreen;
             toggleFullscreen = false;
             viewportNeedsUpdate = true;
+            if (forceWindowsFullscreen) updateScene();
         }
 
         if (effectComposer.hasEffects()) {
@@ -305,9 +324,98 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
 
     private void updateScene() {
         try (XLock lock = xServer.lock(XServer.Lockable.WINDOW_MANAGER, XServer.Lockable.DRAWABLE_MANAGER)) {
+            clearFullscreenTransformations(xServer.windowManager.rootWindow);
             renderableWindows.clear();
-            collectRenderableWindows(xServer.windowManager.rootWindow, xServer.windowManager.rootWindow.getX(), xServer.windowManager.rootWindow.getY());
+            if (!collectFullscreenFillWindow()) {
+                collectRenderableWindows(xServer.windowManager.rootWindow, xServer.windowManager.rootWindow.getX(), xServer.windowManager.rootWindow.getY());
+            }
+            rebuildFullscreenMappings();
         }
+    }
+
+    private void clearFullscreenTransformations(Window window) {
+        if (window.getFullscreenTransformation() != null) window.setFullscreenTransformation(null);
+        for (Window child : window.getChildren()) clearFullscreenTransformations(child);
+    }
+
+    /**
+     * 全屏/无边框模式：只取最大的叶子渲染窗口（实际游戏客户区，Wine 的标题栏/边框父窗跳过），
+     * 用 fill 变换铺满整个 X 屏（X 屏仍是 16:9，画面不会变形），把标题栏/白边框藏掉。
+     * 即使没点全屏按钮，只要某个叶子窗口本身已经几乎铺满 X 屏（≥90%），也自动去掉外框。
+     */
+    private boolean collectFullscreenFillWindow() {
+        Window[] best = new Window[1];
+        int[] bestPos = new int[2];
+        long[] bestArea = new long[1];
+        findFullscreenLeafWindow(xServer.windowManager.rootWindow,
+            xServer.windowManager.rootWindow.getX(), xServer.windowManager.rootWindow.getY(),
+            best, bestPos, bestArea);
+        if (best[0] == null) return false;
+        Window target = best[0];
+        if (!forceWindowsFullscreen) {
+            int sw = xServer.screenInfo.width;
+            int sh = xServer.screenInfo.height;
+            if (target.getWidth() * 10 < sw * 9 || target.getHeight() * 10 < sh * 9) return false;
+        }
+        FullscreenTransformation transformation = new FullscreenTransformation();
+        transformation.fill(xServer.screenInfo);
+        target.setFullscreenTransformation(transformation);
+        boolean transparent = target.attributes.isTransparent() || target.isLayered();
+        renderableWindows.add(new RenderableWindow(target.getContent(), bestPos[0], bestPos[1], transparent, transformation));
+        return true;
+    }
+
+    private boolean hasRenderableDescendant(Window window) {
+        for (Window child : window.getChildren()) {
+            if (child.attributes.isViewable() && child.isRenderable() && !child.isDesktopWindow()) return true;
+            if (hasRenderableDescendant(child)) return true;
+        }
+        return false;
+    }
+
+    private void findFullscreenLeafWindow(Window window, int x, int y, Window[] best, int[] bestPos, long[] bestArea) {
+        boolean candidate = window != xServer.windowManager.rootWindow
+            && window.attributes.isViewable() && window.isRenderable() && !window.isDesktopWindow();
+        if (candidate && !hasRenderableDescendant(window)) {
+            long area = (long)window.getWidth() * window.getHeight();
+            if (best[0] == null || area >= bestArea[0]) {
+                best[0] = window;
+                bestPos[0] = x;
+                bestPos[1] = y;
+                bestArea[0] = area;
+            }
+        }
+        for (Window child : window.getChildren()) {
+            findFullscreenLeafWindow(child, child.getX() + x, child.getY() + y, best, bestPos, bestArea);
+        }
+    }
+
+    private void rebuildFullscreenMappings() {
+        ArrayList<FullscreenMapping> mappings = new ArrayList<>();
+        for (RenderableWindow window : renderableWindows) {
+            FullscreenTransformation transform = window.fullscreenTransformation;
+            if (transform == null || transform.width <= 0 || transform.height <= 0) continue;
+            if (window.content == null || window.content.width <= 0 || window.content.height <= 0) continue;
+            mappings.add(new FullscreenMapping(transform.x, transform.y, transform.width, transform.height,
+                window.rootX, window.rootY, window.content.width, window.content.height));
+        }
+        fullscreenMappings = mappings.toArray(new FullscreenMapping[0]);
+    }
+
+    /**
+     * 强制全屏时把输入用的显示坐标（Torii 的 X 屏坐标）逆映射回游戏窗口原来的坐标，
+     * 让 XServer/Wine/引擎看到的仍是正常的窗口坐标，不用各个引擎自己适配。
+     */
+    public int[] mapFullscreenPointer(int x, int y) {
+        FullscreenMapping[] mappings = fullscreenMappings;
+        for (int i = mappings.length - 1; i >= 0; i--) {
+            FullscreenMapping m = mappings[i];
+            if (x < m.displayX || y < m.displayY || x >= m.displayX + m.displayWidth || y >= m.displayY + m.displayHeight) continue;
+            int sourceX = Math.round(m.sourceX + (x - m.displayX) * m.sourceWidth / m.displayWidth);
+            int sourceY = Math.round(m.sourceY + (y - m.displayY) * m.sourceHeight / m.displayHeight);
+            return new int[]{sourceX, sourceY};
+        }
+        return new int[]{x, y};
     }
 
     private void collectRenderableWindows(Window window, int x, int y) {
@@ -315,45 +423,11 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
         if (window != xServer.windowManager.rootWindow && window.attributes.isViewable()) {
             Window parent = window.getParent();
             boolean transparent = window.attributes.isTransparent() || parent.attributes.isTransparent() || parent.isLayered() || window.isLayered();
-
-            if (forceWindowsFullscreen) {
-                short width = window.getWidth();
-                short height = window.getHeight();
-                FullscreenTransformation fullscreenTransformation = null;
-
-                boolean inBounds = width >= ScreenInfo.MIN_WIDTH && height >= ScreenInfo.MIN_HEIGHT && width < xServer.screenInfo.width && height < xServer.screenInfo.height;
-                if (window.getType() == Window.Type.NORMAL && inBounds && window.hasNoDecorations()) {
-                    fullscreenTransformation = window.getFullscreenTransformation();
-                    if (fullscreenTransformation == null) window.setFullscreenTransformation(fullscreenTransformation = new FullscreenTransformation(window));
-                    fullscreenTransformation.update(xServer.screenInfo, window.getWidth(), window.getHeight());
-
-                    if (parent != xServer.windowManager.rootWindow && parent.getChildCount() == 1 && parent.hasDecoration(Decoration.BORDER) && parent.hasDecoration(Decoration.TITLE)) {
-                        FullscreenTransformation parentFullscreenTransformation = parent.getFullscreenTransformation();
-                        if (parentFullscreenTransformation == null) parent.setFullscreenTransformation(parentFullscreenTransformation = new FullscreenTransformation(parent));
-                        parentFullscreenTransformation.update(xServer.screenInfo, parent.getWidth(), parent.getHeight());
-
-                        removeRenderableWindow(parent);
-                    }
-                    else parent.setFullscreenTransformation(null);
-                }
-                else window.setFullscreenTransformation(null);
-
-                renderableWindows.add(new RenderableWindow(window.getContent(), x, y, transparent, fullscreenTransformation));
-            }
-            else renderableWindows.add(new RenderableWindow(window.getContent(), x, y, transparent, null));
+            renderableWindows.add(new RenderableWindow(window.getContent(), x, y, transparent, null));
         }
 
         for (Window child : window.getChildren()) {
             collectRenderableWindows(child, child.getX() + x, child.getY() + y);
-        }
-    }
-
-    private void removeRenderableWindow(Window window) {
-        for (int i = 0; i < renderableWindows.size(); i++) {
-            if (renderableWindows.get(i).content == window.getContent()) {
-                renderableWindows.remove(i);
-                break;
-            }
         }
     }
 
@@ -365,6 +439,7 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
                 break;
             }
         }
+        if (forceWindowsFullscreen) rebuildFullscreenMappings();
     }
 
     public void setCursorVisible(boolean cursorVisible) {
@@ -407,7 +482,10 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
     }
 
     public void setForceWindowsFullscreen(boolean forceWindowsFullscreen) {
+        if (this.forceWindowsFullscreen == forceWindowsFullscreen) return;
         this.forceWindowsFullscreen = forceWindowsFullscreen;
+        xServerView.queueEvent(this::updateScene);
+        xServerView.requestRender();
     }
 
     public boolean isFullscreen() {

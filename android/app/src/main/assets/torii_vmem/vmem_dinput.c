@@ -1,6 +1,6 @@
 #include <windows.h>
 
-__asm__(".globl fixup_log_c\n.set fixup_log_c, _fixup_log_c\n.globl g_fx_tramp\n.set g_fx_tramp, _g_fx_tramp\n");
+__asm__(".globl fixup_log_c\n.set fixup_log_c, _fixup_log_c\n.globl g_fx_tramp\n.set g_fx_tramp, _g_fx_tramp\n.globl g_rb_tramp\n.set g_rb_tramp, _g_rb_tramp\n.globl resize_fix_c\n.set resize_fix_c, _resize_fix_c\n.globl g_cm_tramp\n.set g_cm_tramp, _g_cm_tramp\n.globl cursor_fix_c\n.set cursor_fix_c, _cursor_fix_c\n");
 
 /*
  * Torii compatibility shim for SORCERY JOKERS ("ShiinaRio" engine memory
@@ -11,6 +11,12 @@ __asm__(".globl fixup_log_c\n.set fixup_log_c, _fixup_log_c\n.globl g_fx_tramp\n
  *   - main module GetProcAddress -> VirtualAlloc / GlobalMemoryStatusEx
  *   - main module GlobalMemoryStatus (IAT)
  *   - kernelbase!GlobalMemoryStatusEx (inline, 5-byte hotpatch prologue)
+ *   - main module resize API (VA 0x426bd0): promote tiny same-aspect
+ *     windowed requests to the full window client size, so the game renders
+ *     natively instead of a blurry 848x477 surface
+ *   - main module cursor-position API (VA 0x40d7c0): scale client mouse
+ *     coordinates back into the engine's 848x477 logical space when the
+ *     render surface was promoted
  * Reports real free virtual address space instead of Wine's
  * totalVirtual - WorkingSetSize.
  *
@@ -27,6 +33,11 @@ typedef BOOL (WINAPI *VF_t)(LPVOID, SIZE_T, DWORD);
 typedef FARPROC (WINAPI *GPA_t)(HMODULE, LPCSTR);
 typedef BOOL (WINAPI *PF_t)(DWORD);
 typedef void (WINAPI *GSI_t)(LPSYSTEM_INFO);
+typedef int (WINAPI *GSM_t)(int);
+typedef BOOL (WINAPI *GCR_t)(HWND, LPRECT);
+typedef HWND (WINAPI *GFW_t)(void);
+typedef BOOL (WINAPI *GCP_t)(LPPOINT);
+typedef BOOL (WINAPI *STC_t)(HWND, LPPOINT);
 
 static GMS_t g_orig_gms;
 static GMSEx_t g_orig_gms_ex;
@@ -35,6 +46,11 @@ static VF_t g_orig_vf;
 static GPA_t g_orig_gpa;
 static PF_t g_orig_pf;
 static GSI_t g_orig_gsi;
+static GSM_t g_gsm;
+static GCR_t g_gcr;
+static GFW_t g_gfw;
+static GCP_t g_gcp;
+static STC_t g_stc;
 static HINSTANCE g_hinst;
 static void *g_di_create;
 static HMODULE g_di_mod;
@@ -66,6 +82,7 @@ static DWORD cfg_nproc;
 static int cfg_inert;
 static int cfg_nosound;
 static int cfg_unwind;
+static int cfg_resize;
 static int cfg_loaded;
 
 static void build_paths(void)
@@ -275,6 +292,10 @@ static void parse_cfg(const char *buf)
         else if (len > 6 && line[0] == 'u' && line[1] == 'n' && line[2] == 'w' && line[3] == 'i' && line[4] == 'n' && line[5] == 'd') {
             cfg_unwind = 1;
         }
+        else if (len > 7 && line[0] == 'r' && line[1] == 'e' && line[2] == 's' && line[3] == 'i'
+                 && line[4] == 'z' && line[5] == 'e' && line[6] == '=') {
+            cfg_resize = !(line[7] == '0' || line[7] == 'o' || line[7] == 'f');
+        }
     }
 }
 
@@ -297,6 +318,7 @@ static void load_cfg(void)
     cfg_inert = 0;
     cfg_nosound = 0;
     cfg_unwind = 0;
+    cfg_resize = 1;
     if (g_cfg_path[0]) {
         h = CreateFileA(g_cfg_path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, 0,
                         OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
@@ -683,6 +705,174 @@ static LPVOID WINAPI ffi_VirtualAlloc(LPVOID addr, SIZE_T size, DWORD type, DWOR
  * "VirtualAlloc" through GetProcAddress inside its VM's fill routine and uses
  * the result to fill the 32-bit address space.
  */
+BYTE *g_rb_tramp;
+static int g_rb_patched;
+static DWORD g_design_w, g_design_h;
+
+void __attribute__((used)) resize_fix_c(DWORD *args)
+{
+    DWORD ret = ((DWORD *)args)[-1];
+    DWORD w = args[0], h = args[1];
+    int sw = 0, sh = 0;
+    int tw, th;
+    long long lhs, rhs, diff;
+    log_ev("rb", ret, w, h, args[2]);
+    log_hex("rb4=", args[3]);
+    if (!cfg_resize) return;
+    if (!g_gsm) return;
+    sw = g_gsm(0);
+    sh = g_gsm(1);
+    if (sw < 320 || sh < 200 || w < 320 || h < 200) return;
+    if (w >= (DWORD)sw || h >= (DWORD)sh) return;
+    // 只有「和桌面同宽高比、且明显小于桌面」的窗口化请求才提升到桌面分辨率。
+    // 椎名里緒在窗口模式启动时会把 1920x1080 重设成 848x477（16:9 约 1/2.26），
+    // 旧 DirectDraw 路径不会放大，导致手机双指放大后文字发糊。
+    if ((long long)w * 5 > (long long)sw * 4 && (long long)h * 5 > (long long)sh * 4) return;
+    lhs = (long long)w * sh;
+    rhs = (long long)h * sw;
+    diff = lhs > rhs ? lhs - rhs : rhs - lhs;
+    if (diff * 100 > rhs) return;
+    tw = sw;
+    th = sh;
+    // 目标是实际客户区尺寸（主窗口带标题栏，客户区往往比桌面矮几十像素）。
+    // 引擎表面与客户区 1:1 对齐时鼠标命中测试才不会偏；否则渲染 1080 高、
+    // 窗口只有 1065 高，伸缩会让标题菜单点不中。
+    if (g_gfw && g_gcr) {
+        HWND fg = g_gfw();
+        RECT rc;
+        if (fg && g_gcr(fg, &rc)) {
+            int cw = (int)(rc.right - rc.left);
+            int ch = (int)(rc.bottom - rc.top);
+            if (cw >= 320 && ch >= 200 && cw <= sw && ch <= sh) {
+                tw = cw;
+                th = ch;
+            }
+        }
+    }
+    args[0] = (DWORD)(tw & ~1);
+    args[1] = (DWORD)(th & ~1);
+    g_design_w = w;
+    g_design_h = h;
+    log_ev("rbov", args[0], args[1], w, h);
+}
+
+static void __attribute__((naked, used)) hook_resize(void)
+{
+    __asm__ __volatile__(
+        "pushal\n\t"
+        "pushfl\n\t"
+        "movl %esp, %ebx\n\t"
+        "leal 40(%ebx), %eax\n\t"
+        "pushl %eax\n\t"
+        "call resize_fix_c\n\t"
+        "addl $4, %esp\n\t"
+        "movl %ebx, %esp\n\t"
+        "popfl\n\t"
+        "popal\n\t"
+        "jmp *g_rb_tramp\n\t"
+    );
+}
+
+static void try_patch_resize(void)
+{
+    BYTE *base;
+    BYTE *p;
+    DWORD old;
+    int i;
+    if (g_rb_patched) return;
+    base = (BYTE *)GetModuleHandleW((LPCWSTR)0);
+    if (!base) return;
+    /* 内存反汇编里的 VA 是 0x426bd0，模块基址 0x400000，所以这里是 RVA 0x26bd0。 */
+    p = base + 0x26bd0;
+    if (p[0] != 0x8b || p[1] != 0x44 || p[2] != 0x24 || p[3] != 0x0c
+        || p[4] != 0x83 || p[5] != 0xec || p[6] != 0x20) return;
+    if (!g_rb_tramp) {
+        g_rb_tramp = (BYTE *)VirtualAlloc(0, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+        if (!g_rb_tramp) return;
+    }
+    for (i = 0; i < 7; i++) g_rb_tramp[i] = p[i];
+    g_rb_tramp[7] = 0xE9;
+    *(int *)(g_rb_tramp + 8) = (int)((p + 7) - (g_rb_tramp + 12));
+    if (!VirtualProtect(p, 7, PAGE_EXECUTE_READWRITE, &old)) return;
+    p[0] = 0xE9;
+    *(int *)(p + 1) = (int)((BYTE *)hook_resize - (p + 5));
+    p[5] = 0x90; p[6] = 0x90;
+    VirtualProtect(p, 7, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), p, 7);
+    g_rb_patched = 1;
+    log_str("rb=", "patched");
+}
+
+BYTE *g_cm_tramp;
+static int g_cm_patched;
+
+/*
+ * 引擎把脚本画面的逻辑坐标固定在 848x477（第二个 resize 请求），
+ * 实际渲染表面被我们提升到 1920x1064 后，引擎自己的鼠标坐标仍按
+ * 窗口客户区原始像素返回（AdjustMousePos=0），导致菜单命中区与画面
+ * 错位。这里直接替换引擎的“取鼠标客户区坐标”函数（VA 0x40d7c0）：
+ * 覆盖分辨率时把客户区坐标按 设计尺寸 / 实际表面 比例缩回逻辑坐标；
+ * 没覆盖时调用原函数，行为完全不变。
+ */
+void __attribute__((used)) cursor_fix_c(int *outX, int *outY)
+{
+    BYTE *base = (BYTE *)GetModuleHandleW((LPCWSTR)0);
+    if (base && g_design_w >= 320 && g_design_h >= 200) {
+        DWORD aw = *(DWORD *)(DWORD_PTR)(base + 0xc21f0);
+        DWORD ah = *(DWORD *)(DWORD_PTR)(base + 0xc21f4);
+        if (aw >= 320 && ah >= 200 && (aw != g_design_w || ah != g_design_h)) {
+            POINT pt;
+            DWORD hwnd = *(DWORD *)(DWORD_PTR)(base + 0x909bc4);
+            if (g_gcp && g_gcp(&pt)) {
+                if (g_stc && hwnd) g_stc((HWND)(DWORD_PTR)hwnd, &pt);
+                if (outX) *outX = (int)((pt.x * (int)g_design_w) / (int)aw);
+                if (outY) *outY = (int)((pt.y * (int)g_design_h) / (int)ah);
+                return;
+            }
+            if (outX) *outX = 0;
+            if (outY) *outY = 0;
+            return;
+        }
+    }
+    if (g_cm_tramp) {
+        ((void (__cdecl *)(int *, int *))g_cm_tramp)(outX, outY);
+    }
+    else {
+        if (outX) *outX = 0;
+        if (outY) *outY = 0;
+    }
+}
+
+static void try_patch_cursor(void)
+{
+    BYTE *base;
+    BYTE *p;
+    DWORD old;
+    int i;
+    if (g_cm_patched) return;
+    base = (BYTE *)GetModuleHandleW((LPCWSTR)0);
+    if (!base) return;
+    /* 原函数 VA 0x40d7c0（RVA 0xd7c0），prologue 共 7 字节。 */
+    p = base + 0xd7c0;
+    if (p[0] != 0x83 || p[1] != 0xec || p[2] != 0x10 || p[3] != 0x8d
+        || p[4] != 0x44 || p[5] != 0x24 || p[6] != 0x08) return;
+    if (!g_cm_tramp) {
+        g_cm_tramp = (BYTE *)VirtualAlloc(0, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+        if (!g_cm_tramp) return;
+    }
+    for (i = 0; i < 7; i++) g_cm_tramp[i] = p[i];
+    g_cm_tramp[7] = 0xE9;
+    *(int *)(g_cm_tramp + 8) = (int)((p + 7) - (g_cm_tramp + 12));
+    if (!VirtualProtect(p, 7, PAGE_EXECUTE_READWRITE, &old)) return;
+    p[0] = 0xE9;
+    *(int *)(p + 1) = (int)((BYTE *)cursor_fix_c - (p + 5));
+    p[5] = 0x90; p[6] = 0x90;
+    VirtualProtect(p, 7, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), p, 7);
+    g_cm_patched = 1;
+    log_str("cursor=", "patched");
+}
+
 static LPVOID WINAPI ffi_EngineVirtualAlloc(LPVOID addr, SIZE_T size, DWORD type, DWORD prot)
 {
     static DWORD blocked;
@@ -692,6 +882,8 @@ static LPVOID WINAPI ffi_EngineVirtualAlloc(LPVOID addr, SIZE_T size, DWORD type
 
     if (g_ffi_calls < 400 || !cfg_loaded) load_cfg();
     if (!g_fx_patched && g_ffi_calls < 4000) try_patch_fixup();
+    if (!g_rb_patched && g_ffi_calls < 4000) try_patch_resize();
+    if (!g_cm_patched && g_ffi_calls < 4000) try_patch_cursor();
     if (!g_misc_patched) try_patch_misc();
     allow = (size >= cfg_lo && size <= cfg_hi) || size < cfg_tiny || cfg_mode;
     r = allow ? (g_orig_va ? g_orig_va(addr, size, type, prot) : NULL) : NULL;
@@ -973,6 +1165,16 @@ BOOL WINAPI DllMain(HINSTANCE hinst, DWORD reason, LPVOID reserved)
         patched = patch_main_iat();
         log_hex("patched=", (DWORD_PTR)patched);
         log_hex("exhook=", (DWORD_PTR)patch_export_ex());
+        {
+            HMODULE u = LoadLibraryA("user32.dll");
+            if (u) {
+                g_gsm = (GSM_t)(void *)GetProcAddress(u, "GetSystemMetrics");
+                g_gcr = (GCR_t)(void *)GetProcAddress(u, "GetClientRect");
+                g_gfw = (GFW_t)(void *)GetProcAddress(u, "GetForegroundWindow");
+                g_gcp = (GCP_t)(void *)GetProcAddress(u, "GetCursorPos");
+                g_stc = (STC_t)(void *)GetProcAddress(u, "ScreenToClient");
+            }
+        }
         AddVectoredExceptionHandler(1, torii_veh);
     }
     return TRUE;

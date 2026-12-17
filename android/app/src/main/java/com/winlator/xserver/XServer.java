@@ -148,6 +148,12 @@ public class XServer {
     }
 
     public void injectPointerMove(int x, int y) {
+        GLRenderer renderer = this.renderer;
+        if (renderer != null) {
+            int[] mapped = renderer.mapFullscreenPointer(x, y);
+            x = mapped[0];
+            y = mapped[1];
+        }
         try (XLock lock = lock(Lockable.WINDOW_MANAGER, Lockable.INPUT_DEVICE)) {
             pointer.setPosition(x, y);
         }

@@ -64,18 +64,4 @@ public final class GameWindowMaximizer {
             return false;
         }
     }
-
-    /** 把游戏窗口铺满整个桌面。返回是否真的改了窗口。 */
-    public static boolean maximize(XServer xServer) {
-        if (xServer == null) return false;
-        Window window = findMainWindow(xServer);
-        if (window == null) return false;
-        try {
-            xServer.windowManager.maximizeWindow(window);
-            return true;
-        }
-        catch (Throwable t) {
-            return false;
-        }
-    }
 }

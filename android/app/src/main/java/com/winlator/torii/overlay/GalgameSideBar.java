@@ -36,7 +36,7 @@ public class GalgameSideBar extends View {
     private static final int ACT_WHEEL_UP = 3;
     private static final int ACT_WHEEL_DOWN = 4;
     private static final int ACT_EXIT = 5;       // 交给 Activity 弹确认框，确认后才退出
-    private static final int ACT_FULLSCREEN = 6; // 发 Alt+Enter：引擎自己切全屏
+    private static final int ACT_FULLSCREEN = 6; // 交给 Activity：Torii 合成层无边框全屏放大
 
     private static class Button {
         final String label;

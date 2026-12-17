@@ -361,67 +361,45 @@ public class Window extends XResource {
     }
 
     public boolean containsPoint(short rootX, short rootY) {
-        return containsPoint(rootX, rootY, false);
-    }
-
-    public boolean containsPoint(short rootX, short rootY, boolean useFullscreenTransformation) {
-        short[] localPoint = rootPointToLocal(rootX, rootY, useFullscreenTransformation);
-        short width = fullscreenTransformation != null && useFullscreenTransformation ? fullscreenTransformation.width : this.width;
-        short height = fullscreenTransformation != null && useFullscreenTransformation ? fullscreenTransformation.height : this.height;
+        short[] localPoint = rootPointToLocal(rootX, rootY);
         return localPoint[0] >= 0 && localPoint[1] >= 0 && localPoint[0] <= width && localPoint[1] <= height;
     }
 
     public short[] rootPointToLocal(short x, short y) {
-        return rootPointToLocal(x, y, false);
-    }
-
-    public short[] rootPointToLocal(short x, short y, boolean useFullscreenTransformation) {
         Window window = this;
         while (window != null) {
-            x -= window.fullscreenTransformation != null && useFullscreenTransformation ? window.fullscreenTransformation.x : window.x;
-            y -= window.fullscreenTransformation != null && useFullscreenTransformation ? window.fullscreenTransformation.y : window.y;
+            x -= window.x;
+            y -= window.y;
             window = window.parent;
         }
         return new short[]{x, y};
     }
 
     public short[] localPointToRoot(short x, short y) {
-        return localPointToRoot(x, y, false);
-    }
-
-    public short[] localPointToRoot(short x, short y, boolean useFullscreenTransformation) {
         Window window = this;
         while (window != null) {
-            x += window.fullscreenTransformation != null && useFullscreenTransformation ? window.fullscreenTransformation.x : window.x;
-            y += window.fullscreenTransformation != null && useFullscreenTransformation ? window.fullscreenTransformation.y : window.y;
+            x += window.x;
+            y += window.y;
             window = window.parent;
         }
         return new short[]{x, y};
     }
 
     public short getRootX() {
-        return getRootX(false);
-    }
-
-    public short getRootX(boolean useFullscreenTransformation) {
-        short rootX = fullscreenTransformation != null && useFullscreenTransformation ? fullscreenTransformation.x : x;
+        short rootX = x;
         Window window = parent;
         while (window != null) {
-            rootX += window.fullscreenTransformation != null && useFullscreenTransformation ? window.fullscreenTransformation.x : window.x;
+            rootX += window.x;
             window = window.parent;
         }
         return rootX;
     }
 
     public short getRootY() {
-        return getRootY(false);
-    }
-
-    public short getRootY(boolean useFullscreenTransformation) {
-        short rootY = fullscreenTransformation != null && useFullscreenTransformation ? fullscreenTransformation.y : y;
+        short rootY = y;
         Window window = parent;
         while (window != null) {
-            rootY += window.fullscreenTransformation != null && useFullscreenTransformation ? window.fullscreenTransformation.y : window.y;
+            rootY += window.y;
             window = window.parent;
         }
         return rootY;
@@ -461,13 +439,9 @@ public class Window extends XResource {
     }
 
     public Window getChildByCoords(short x, short y) {
-        return getChildByCoords(x, y, false);
-    }
-
-    public Window getChildByCoords(short x, short y, boolean useFullscreenTransformation) {
         for (int i = children.size()-1; i >= 0; i--) {
             Window child = children.get(i);
-            if (child.attributes.isMapped() && child.containsPoint(x, y, useFullscreenTransformation)) return child;
+            if (child.attributes.isMapped() && child.containsPoint(x, y)) return child;
         }
         return null;
     }

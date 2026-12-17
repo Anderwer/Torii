@@ -2,7 +2,6 @@ package com.winlator.xserver.requests;
 
 import static com.winlator.xserver.XClientRequestHandler.RESPONSE_CODE_SUCCESS;
 
-import com.winlator.renderer.FullscreenTransformation;
 import com.winlator.xconnector.XInputStream;
 import com.winlator.xconnector.XOutputStream;
 import com.winlator.xconnector.XStreamLock;
@@ -253,18 +252,8 @@ public abstract class WindowRequests {
         if (window == null) throw new BadWindow(windowId);
         short rootX = client.xServer.pointer.getClampedX();
         short rootY = client.xServer.pointer.getClampedY();
-        Window child = window.getChildByCoords(rootX, rootY, true);
+        Window child = window.getChildByCoords(rootX, rootY);
         short[] localPoint = window.rootPointToLocal(rootX, rootY);
-
-        if (child != null) {
-            FullscreenTransformation fullscreenTransformation = child.getFullscreenTransformation();
-            if (fullscreenTransformation != null) {
-                short[] transformedPoint = fullscreenTransformation.transformPointerCoords(rootX, rootY);
-                rootX = transformedPoint[0];
-                rootY = transformedPoint[1];
-                localPoint = child.rootPointToLocal(rootX, rootY);
-            }
-        }
 
         try (XStreamLock lock = outputStream.lock()) {
             outputStream.writeByte(RESPONSE_CODE_SUCCESS);

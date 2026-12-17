@@ -2271,3 +2271,88 @@ arm64）`adb install -r` 覆盖安装、不清数据：启动魔法王牌进标�
 
 **验证方式**：真机设置旋转锁为横向后再启动游戏并退出容器，返回主界面
 `mCurrentRotation=ROTATION_0`（竖屏）；`assembleRelease -PtoriiCodeOnly` 通过。
+
+
+## 64. 2026-12-17：修复魔法王牌二指放大字体发糊（原生分辨率 + 鼠标命中 + 双三次放大）
+
+**问题**：魔法王牌能启动，但双指放大后游戏内文字完全看不清。排查确认 Wine 侧分辨率/DPI 正常（1920x1080@96DPI），根源是椎名里緒引擎在窗口模式启动脚本里把渲染表面从 1920x1080 重设为 848x477（16:9 约 1/2.26），GL 只能用双线性放大；强行抬高分辨率后，引擎脚本的逻辑坐标仍固定按 848x477 计算，鼠标命中区与铺满后的画面错位，菜单点不中；同时双指放大本身仍只是线性插值。
+
+**做法**：
+- `XServerDisplayActivity`：未指定分辨率时优先级改为「显式单游戏覆盖 > 已学到的窗口尺寸 > 引擎原生窗口尺寸（椎名里緒读 RIO.INI 的 `WindowWidth/WindowHeight`，按手机长短边限幅并偶数化）> 默认 1280x720」，不再让所有游戏共享的容器 `screenSize` 覆盖按游戏决定的尺寸。保留 `gbFullScreenFlag=0`（旧 DirectDraw 全屏路径会把表面固定成 848x477）。
+- `vmem_dinput.c`（椎名里緒的 dinput 兼容垫片）：
+  - 新增 resize API（VA 0x426bd0 / RVA 0x26bd0）入口 hook：对「和桌面同宽高比、且缩到桌面 80% 以下」的窗口化请求，把宽高替换成当前窗口客户区尺寸（偶数对齐）。当前设备为 1920x1064，引擎渲染表面与窗口客户区 1:1，避免拉伸。
+  - 新增 cursor API（VA 0x40d7c0 / RVA 0xd7c0，取鼠标客户区坐标）函数替换：强制提升分辨率后，把客户区坐标按 `设计尺寸(848x477) / 实际表面尺寸` 缩回脚本逻辑坐标，修复菜单命中错位；未触发提升时调用原函数 trampoline，行为不变。新增 `resize=off` 调试 cfg 开关（默认开）。
+- `WindowMaterial` 片元着色器（借鉴 Magpie 的 Bicubic 放大思路）：放大采样（`fwidth(vUV) * textureSize < 0.95`，双指放大或窗口被放大显示时）使用 Catmull-Rom 三次卷积采样保留文字边缘对比度；1:1 或缩小时仍走原纹理采样，不改变原貌。
+- 清理全部临时诊断（Activity map/geom/registry 日志、GLRenderer onSurfaceChanged 日志、shim 的 DPI/窗口指标探针、TouchpadViewV4 触点日志）；保留 `rb/rbov/cursor=patched` 与 `resize=off` 调试能力。
+
+**影响范围**：`XServerDisplayActivity.java`、`renderer/material/WindowMaterial.java`、`assets/torii_vmem/vmem_dinput.c`、`assets/torii_vmem/dinput.dll`。
+
+**验证方式**：`assembleRelease -PtoriiCodeOnly` 通过；真机（vivo V2338A，Android 16）`adb install -r` 覆盖安装、不清数据：
+- 启动魔法王牌，标题与开场从 848x477 左上小窗变为铺满全屏的 1920x1064 原生渲染，字体清晰；点击 START（全屏按钮位置）正常进入开场，点击画面推进台词正常，`SJS.EXE` 持续运行。
+- 临时 2x 缩放验证（调试标记已移除）：放大后标题与游戏台词仍清晰（`.local-device/zoom_bicubic.png`、`zoom_scene.png`）。
+- `resize=off` 回归：关闭提升恢复原 848x477 窗口行为并可正常进入游戏（`.local-device/small_after_start2.png`）。
+
+
+## 65. 2026-12-17：侧栏「全屏」改为类似 Magpie 的引擎无关合成层放大
+
+**问题**：全屏按钮之前依赖向引擎发 Alt+Enter/F11 等快捷键或改窗口几何，不同引擎表现不一，老 DirectDraw 引擎还可能切进黑屏路径。另一方面，在 Torii 自己的 XServer/GL 合成器里做全屏放大（Magpie 在 Windows 上是捕获任意窗口到全屏覆盖层，Torii 本身已是合成器，不需要 OS 捕获）需要输入坐标与画面映射一致：原来 `forceWindowsFullscreen` 只改 X 事件坐标，而引擎（如椎名里緒）会用 `GetCursorPos` 轮询原始 X 指针，菜单命中仍错位。
+
+**做法**：
+- 复用并补强 `GLRenderer.forceWindowsFullscreen`：开启时给小于 X 屏的游戏窗口生成 `FullscreenTransformation` 铺满 X 屏（保持宽高比），并在 GL 线程把每个被放大窗口的「显示矩形 ↔ 原窗口根坐标」快照到 volatile 数组；关闭时递归清空窗口 transform 并刷新场景。
+- `XServer.injectPointerMove` 在强制全屏开启时先调用 `mapFullscreenPointer` 把显示坐标逆映射回原窗口坐标再注入指针：XServer 指针、X 事件、Wine `GetCursorPos`/`ScreenToClient`、引擎逻辑坐标全部保持一致，任意引擎无需适配即可点击。同步移除旧的逐事件 `FullscreenTransformation.transformPointerCoords` 变换（`InputDeviceManager`、`WindowRequests.queryPointer`、`WindowManager.findPointWindow`），并简化 `Window` 的坐标/命中方法为原始坐标。
+- 侧栏「全屏」按钮改为直接开关 `forceWindowsFullscreen`（立即生效、不依赖快捷键；激活时按钮文字切为「还原」，再点恢复原窗口）。清理不再使用的最大化兜底函数（`maximizeGuestWindow`、`GameWindowMaximizer.maximize`、`WindowManager.maximizeWindow`）；`auto_fullscreen` 的旧快捷键扫描与 `forceFullscreen` 启动 extra 保留。
+- 放大后的画面复用 `WindowMaterial` 的 Catmull-Rom 双三次采样；游戏内部渲染分辨率不变（例如 848x477 窗口被放大铺满 1920x1080），文字锐度明显好于原双线性，但要像椎名里緒那样真正原生 1080p，仍由上面的 shim/原生分辨率路径负责。
+
+**影响范围**：`renderer/GLRenderer.java`、`renderer/FullscreenTransformation.java`、`renderer/material/WindowMaterial.java`（上一节）、`xserver/XServer.java`、`xserver/InputDeviceManager.java`、`xserver/Window.java`、`xserver/WindowManager.java`、`xserver/requests/WindowRequests.java`、`XServerDisplayActivity.java`、`torii/overlay/GalgameSideBar.java`。
+
+**验证方式**：`assembleRelease -PtoriiCodeOnly` 通过；真机清掉 `resize` 提升（`/sdcard/torii_vmem_cfg.txt` 写 `resize=off` 复现 848x477 小窗口）验证：小窗口标题界面点侧栏「全屏」立即铺满 1920x1080（Wine 标题栏不再占画面），按钮文字变「还原」；点击全屏后的 START 按钮正常进入开场，点击画面推进台词正常；再点「还原」回到 848x477 小窗。恢复默认（删除 cfg）验证椎名里緒原生 1920x1064 路径不受重构影响：标题点 START 进入开场、点击推进台词正常。`git diff --check` 无问题。
+
+
+## 66. 2026-12-17：全屏放大改为四边无边框铺满（只进全屏，不提供还原）
+
+**问题**：第 65 节的合成层全屏在手机上仍是 16:9 画面居中，左右各留 240px 黑边（侧栏按钮在黑边里）；原生窗口路径进全屏后还带着 Wine 标题栏图标和 4px 白色窗口边框，没有严丝合缝。用户明确不需要还原到非全屏状态，只要全屏。
+
+**做法**：
+- `GLRenderer` 新增全屏填充分支：`forceWindowsFullscreen && fullscreen` 时不再按每个窗口等比缩放，而是找出最大的**叶子渲染窗口**（实际游戏客户区；跳过 Wine 标题栏/边框父窗），用 `FullscreenTransformation.fill()` 铺满整个 X 屏；视口以 `glViewport(0,0,surfaceWidth,surfaceHeight)` 把 X 屏整体拉伸到物理画面。这样游戏画面四边到屏幕边缘，没有黑边、标题栏或白色边框。
+- `XServer.injectPointerMove` 的逆映射沿用：指针按 `fill` 变换映射回叶子窗口原始根坐标；全屏视口拉伸由 `TouchpadViewV4.updateXform` 的 fullscreen 坐标缩放配合，任意引擎的还是正常窗口坐标。
+- `setFullscreen(boolean)` / `toggleFullscreen` 切换时同步刷新场景映射；全屏时侧栏隐藏，不再显示浮动「还原」钮；侧栏「全屏」按钮改为只进不出（已处于全屏直接返回）。
+- 清理上一节临时加的侧栏浮动还原钮与动态文案，`GalgameSideBar` 恢复原布局逻辑。
+
+**影响范围**：`renderer/GLRenderer.java`、`renderer/FullscreenTransformation.java`、`XServerDisplayActivity.java`、`torii/overlay/GalgameSideBar.java`。
+
+**验证方式**：`assembleRelease -PtoriiCodeOnly` 通过；真机（vivo V2338A）：
+- 默认原生 1920x1064 路径：标题界面点侧栏「全屏」后画面铺满 2400x1080 物理屏，四角/四边无白边、无 Wine 标题栏和窗口控制按钮；点击 START 正常进入开场，点击画面推进台词正常（`.local-device/edge2_full.png`、`edge2_scene.png`）。
+- `resize=off` 复现 848x477 小窗口路径：点「全屏」同样无边框铺满 2400x1080，点击新位置的 START 进入开场正常（`.local-device/uf2_full.png`、`uf2_scene.png`）。
+- 两种路径均在全屏后隐藏侧栏，只保留全屏画面。
+
+
+## 67. 2026-12-17：全屏放大保持 16:9 原大小、隐藏标题栏/白边框、保留侧栏
+
+**问题**：第 66 节把整个 X 屏拉伸到 20:9 物理屏，导致画面横向变形、侧栏消失。用户要的是原来的 16:9 画面大小和两侧黑边快捷键条，只去掉顶部的白色边框、Wine 标题栏以及最小化/最大化/关闭按钮；且不需要还原到非全屏。
+
+**做法**：
+- 侧栏「全屏」不再调用整体 viewport 拉伸，只开启 `forceWindowsFullscreen`；
+- `GLRenderer.updateScene` 在 `forceWindowsFullscreen` 时总是走全屏填充分支：找最大叶子渲染窗口（实际游戏客户区，跳过 Wine 标题栏/边框父窗），`FullscreenTransformation.fill()` 铺满 X 屏（X 屏仍是 16:9，1920x1080）；非全屏视口仍按 16:9 居中（两侧 240px 黑边），侧栏快捷键原样保留。
+- 输入逆映射由 `XServer.injectPointerMove` + `mapFullscreenPointer` 配合，直接映射到叶子窗口原坐标；Wine/引擎看到的还是原来的窗口坐标。
+- 删除旧的多窗口等比变换 `collectRenderableWindows` force 分支、`FullscreenTransformation.update`、`removeRenderableWindow`、`GLRenderer.setFullscreen`，避免死代码；全屏按钮保持只进不出。
+
+**影响范围**：`renderer/GLRenderer.java`、`renderer/FullscreenTransformation.java`、`XServerDisplayActivity.java`。
+
+**验证方式**：`assembleRelease -PtoriiCodeOnly` 通过；真机（vivo V2338A）：
+- 默认原生路径：点侧栏「全屏」后画面为 16:9 居中铺满高度（1920x1080，左右黑边保留），侧栏「快进/历史/全屏/系统/右键/退出」全部保留；顶部没有白边、Wine 标题栏和最小化/关闭按钮（`.local-device/keep16_full.png`）；单点 START 进入开场（`.local-device/k16b_later.png`），点击画面推进台词正常（`k16b_adv.png`）。
+- `resize=off` 小窗口路径：点「全屏」同样无标题栏/白边框、16:9、侧栏保留，点击 START 可进入场景（`.local-device/k16s_full.png`、`k16s_scene.png`）。
+- 测试完已删除 `/sdcard/torii_vmem_cfg.txt` 并停止容器，避免影响下次启动。
+
+
+## 68. 2026-12-17：默认启动即去窗口边框（16:9、保留侧栏）
+
+**问题**：第 67 节只在点侧栏「全屏」后去边框，正常启动游戏仍显示 Wine 的顶部白线、标题栏和右上角最小化/关闭按钮；用户要的是默认就保持 16:9 原大小、去掉这些窗口装饰、保留两侧黑边和侧栏。
+
+**做法**：
+- `GLRenderer.updateScene` 每次都先尝试 `collectFullscreenFillWindow`：取最大叶子游戏客户区窗口；如果 `forceWindowsFullscreen` 已开，或该窗口已经几乎铺满 X 屏（宽、高均 ≥ 90%），就用 fill 变换铺满 16:9 X 屏并跳过 Wine 标题栏/边框父窗，直接去掉白边和窗口按钮；小窗口未点全屏时仍按原窗口显示。
+- `XServer.injectPointerMove` 无条件调用 `mapFullscreenPointer`（无映射时原样返回），保证自动去边框/全屏状态下的指针坐标都正确逆映射。
+- 画面仍居中在 16:9 的 X 屏内，物理屏两侧黑边与快捷键条不动；侧栏「全屏」仍是只进不出。
+
+**影响范围**：`renderer/GLRenderer.java`、`xserver/XServer.java`。
+
+**验证方式**：`assembleRelease -PtoriiCodeOnly` 通过；真机默认启动（不点全屏）魔法王牌：标题/开场画面立即为 16:9 无边框铺满高度，四角无白线、顶部无标题栏和右上角白色按钮，两侧黑边与快捷键条保留（`.local-device/auto_title_now.png`、`auto_scene.png`）；点击 START 进入开场正常。小窗口（`resize=off`）默认不受影响，点侧栏「全屏」才铺满。
