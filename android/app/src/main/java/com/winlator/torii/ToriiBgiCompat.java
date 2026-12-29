@@ -118,6 +118,18 @@ public final class ToriiBgiCompat {
         }
     }
 
+    /** 判断是否为已验证的正式 1.0 {@code BGI.chs.exe}（大小 + CRC32 3ed25132）。 */
+    public static boolean isFormalChsExe(File exe) {
+        if (exe == null || !exe.isFile()) return false;
+        if (exe.length() != TARGET_SIZES[0]) return false;
+        try {
+            return crc32File(exe) == TARGET_CRCS[0];
+        }
+        catch (Throwable t) {
+            return false;
+        }
+    }
+
     /** 判断根目录三文件是否都是已知的正式 1.0 版本（大小 + CRC32）。 */
     private static boolean isFormalPatchInstalled(File gameDir) {
         try {

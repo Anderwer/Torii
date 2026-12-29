@@ -1280,7 +1280,12 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             }
 
             guestProgramLauncherComponent.setBox64Preset(launchArgs != null ? launchArgs.getExtra("box64Preset", container.getBox64Preset()) : container.getBox64Preset());
-            guestProgramLauncherComponent.setBox64Version(launchArgs != null ? launchArgs.getExtra("box64Version", container.getBox64Version()) : container.getBox64Version());
+            String box64Version = launchArgs != null ? launchArgs.getExtra("box64Version", container.getBox64Version()) : container.getBox64Version();
+            if (gameCompat != null && gameCompat.box64VersionOverride != null) {
+                box64Version = gameCompat.box64VersionOverride;
+                android.util.Log.i("ToriiCompat", "box64=" + box64Version + " for formal BGI 1.0 hook");
+            }
+            guestProgramLauncherComponent.setBox64Version(box64Version);
         }
 
         environment = new XEnvironment(this, rootFS);

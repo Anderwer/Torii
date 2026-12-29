@@ -102,9 +102,9 @@ Torii 是「Android 上的 Galgame 启动器」：上层是 Compose 游戏库，
 | 项目 | 数值 |
 |---|---:|
 | Java/Kotlin 文件 | 403 |
-| 源码行 | 60,433 |
+| 源码行 | 60,501 |
 | `res/` 文件 | 178 |
-| release APK（code-only） | ~23.9 MB |
+| release APK（code-only） | ~24.0 MB |
 
 启动前游戏兼容处理由 `torii/ToriiGameCompat` 编排（入口 Activity 负责调用一次兼容编排并同步 rootfs 兼容状态；
 纯格式解析工具放在 `torii/compat/`，不依赖 Context/Container/View/XServer），按职责拆到：
@@ -116,7 +116,8 @@ Torii 是「Android 上的 Galgame 启动器」：上层是 Compose 游戏库，
 - `ToriiWillPlusCompat`（WillPlus AdvHD #96/#97 注册表预设）、`ToriiRegistryFile`（字节安全的 .reg 读写/修复）
 - `ToriiKiriKiriSaveCompat`（KiriKiri savedata/system.dat 窗口缩放修复）
 - `ToriiDc4Compat`（对外入口）与 `compat/ToriiXp3Transformer`（#49 patch.xp3 预变换与 version.dll 代理禁用）
-- `ToriiBgiCompat`（对外入口）与 `compat/ToriiRar5Reader`（正式 1.0 RAR5 补丁存储解析、流式提取与旧 `BGI.sdb`/`BGI.kdb` 一次性备份；候选按通用路径关键词与大小/mtime 排序，必须通过三条目结构/CRC 校验）
+- `ToriiBgiCompat`（对外入口）与 `compat/ToriiRar5Reader`（正式 1.0 RAR5 补丁存储解析、流式提取与旧 `BGI.sdb`/`BGI.kdb` 一次性备份；候选按通用路径关键词与大小/mtime 排序，必须通过三条目结构/CRC 校验；`isFormalChsExe` 以大小 149,906,944B + CRC32 `3ed25132` 内容指纹识别正式中文 exe）
+- `ToriiCompatAssets.ensureBgiHook`（仅正式 1.0 `BGI.chs.exe` 指纹命中时以 `ToriiCompatIo` 原子部署 `compat/bgi_chs_patcher.exe` 与 `compat/bgi_chs_helper.dll` 到游戏根，幂等覆盖；patcher 写 p1/p2 并注入 helper，helper 进程内 flush 补丁并 IAT hook `gdi32` 的 `MultiByteToWideChar`，把设备 DC 的 `cp=932` 映射为 `936`，日志 `ToriiBgiHook:`；`ToriiGameCompat` 同时置 `box64VersionOverride=0.4.2` 并由 `XServerDisplayActivity` 本次启动覆盖、`GeneralComponents` 内置列表含 `0.4.2`；部署失败回退直接启动 `BGI.chs.exe`，不写偏好/注册表）
 - `ToriiWinePeFixCompat`（结构规则：启动 exe 含 Themida 特征节且游戏目录/启动目录存在 .NET SRL d3d9 代理或已禁用备份时，启动前替换 rootfs tree `opt/wine/lib/wine/i386-windows` 的 32 位 PE builtins `user32.dll`/`xinput9_1_0.dll`/`win32u.dll` 为 `assets/runtimes/wine_fix_rootfs/` 固定三文件并备份原文件，非目标启动恢复原三文件）；不新增设置项或 UI 入口
 - `ToriiSrlCompat`（通用 .NET SRLWrapper `d3d9.dll` 代理禁用：对所有游戏检测根目录大小写不敏感的 `d3d9.dll`，委托 `ToriiPeFacts.hasNetSrlProxy` 判断 PE 导入 `mscoree.dll`，命中时幂等改名 `d3d9.dll.torii_srl_off`（重名加序号）并追加 `mscoree=d`，普通 native `d3d9.dll` 不受影响；公开 `isNetSrlProxy`/`hasSrlProxy` 供结构规则复用）
 - `ToriiArtemisMovieCompat`（通用 ASF 视频 `.dat` 替换：扫描游戏根目录及启动 exe 所在目录的 `movie/`（大小写不敏感），对文件头前 4 字节为 ASF magic `30 26 B2 75` 的 `*.dat` 把原文件改名备份为 `*.torii_orig`（重名加序号）后幂等部署 `assets/compat/tiny_movie.avi` 1,692B tiny AVI，绕开设备 GStreamer 解析 ASF 崩溃，普通非 ASF `.dat` 不处理；不再有按游戏/exe 名精确兜底）

@@ -56,6 +56,11 @@ public final class ToriiGameCompat {
          * assets/runtimes/wine_fix_rootfs 下的 fix 版本；非目标启动时恢复。
          */
         public boolean wineRootfsPeFix;
+        /**
+         * 正式 BGI 1.0 汉化 exe 在 box64 0.4.5 下会走英文/日文分支；命中 hook patcher 时
+         * 临时使用随包提供的 box64 0.4.2。只影响本次启动，其它游戏按容器默认版本自动切回。
+         */
+        public String box64VersionOverride;
         /** 运行时自动回退级别（0..3），由 ToriiCompatFallback 按 exe 内容指纹读取。 */
         public int fallbackLevel;
         /** 本次回退使用的内容指纹 key（sha256 或 meta-...）。 */
@@ -94,8 +99,17 @@ public final class ToriiGameCompat {
             if (bgiExe != null) {
                 // #109 正式 1.0 汉化包解压到游戏根后优先启动 BGI.chs.exe
                 // （即使导入时登记的启动文件还是原版 BGI.exe，也走中文版并据此判定 zh_CN locale）。
-                result.preferredExeFile = bgiExe;
-                Log.i(TAG, "prefer BGI formal chs exe " + bgiExe.getName());
+                File hookPatcher = ToriiBgiCompat.isFormalChsExe(bgiExe)
+                    ? ToriiCompatAssets.ensureBgiHook(context, gameDir) : null;
+                if (hookPatcher != null) {
+                    result.preferredExeFile = hookPatcher;
+                    result.box64VersionOverride = "0.4.2";
+                    Log.i(TAG, "BGI formal 1.0 hook patcher -> " + bgiExe.getName()
+                        + " (box64 0.4.2)");
+                } else {
+                    result.preferredExeFile = bgiExe;
+                    Log.i(TAG, "prefer BGI formal chs exe " + bgiExe.getName());
+                }
             }
             ToriiWindowConfig.sanitize(container, gameDir);
             ToriiKiriKiriSaveCompat.prepare(gameDir);

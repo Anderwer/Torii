@@ -4036,3 +4036,15 @@ arm64）`adb install -r` 覆盖安装、不清数据：启动魔法王牌进标�
   非 0 退出会计为失败，用户主动退出已用 `exiting` 标记排除；大 exe 的逐次 SHA-256 有启动开销
   （512MB 上限，非文件返回 null）。
 - 验证方式：按要求使用低优先级 `build.ps1`（`--no-daemon --no-parallel --max-workers=1`）完成 `assembleRelease -PtoriiCodeOnly` **BUILD SUCCESSFUL**（APK `23,913,448B`）；未跑 WSL/设备 adb、未 commit。
+
+
+## 225. 2026-12-30：#109《樱之诗》设备 GDI DC codepage=932 定位与 932→936 helper 修复（真机生产 APK PASS；未 commit）
+
+- 问题：真机正式 1.0 汉化版进入中文标题后，剧情正文显示半角假名乱码，WSL 正常；此前排除 ACP/注册表/语言环境，但未直接观测 GDI 解码调用。
+- 做法：
+  - 新增实验 32 位 helper（`hook109.c`）IAT hook 各模块（含 `gdi32.dll`）的 `MultiByteToWideChar`，限频记录 `cp/len/bytes/caller(module+RVA)` 到 `OutputDebugStringA`；`patcher_hook109` 等 `section0` 后写入 p1/p2，远程线程 `LoadLibraryW` 注入 helper；helper 在 PEB 中隐藏自身，并在目标进程内重写 p1/p2 + `FlushInstructionCache`。
+  - WSL（`zh_CN.UTF-8`）日志：`gdi32.dll+0x4e076/+0x4e0c8` 调用 `MultiByteToWideChar cp=936`，剧情 GBK 字节（`a1a1 d3b3 c8eb ...`）正常显示中文（`s_120/s_132`）。
+  - 真机（`LC_ALL=zh_CN.UTF-8`、`acp=936`、`lcid=804`）经实际解压确认 `usr/local/bin/box64` 为 0.4.2（31,503,488B）进入中文标题（开始/读档/设置/退出）后，同一 `gdi32.dll+0x4e076/+0x4e0c8` 调用传入 **`cp=932`**，字节同为 GBK 剧情（`a1a1 d3b3 c8eb d1db c1b1 b5c4 ...`）；helper 将 `cp=932` 改写为 `936` 后真机正文显示中文（`device_cn_story.jpg`），开场日文引文仍正常显示。
+  - 生产候选：新增 `assets/compat/bgi_chs_patcher.exe`（49,664B）与 `assets/compat/bgi_chs_helper.dll`（51,200B，日志前缀 `ToriiBgiHook:`，不写游戏目录日志文件，运行期不逐条记录 MB2WC 以避免设备日志/锁重入死锁）；`ToriiBgiCompat.isFormalChsExe` 以 149,906,944B + CRC32 `3ed25132` 内容指纹校验；`ToriiCompatAssets.ensureBgiHook` 以 `ToriiCompatIo.writeBytesAtomically` 幂等部署两文件；`ToriiGameCompat` 仅命中正式指纹时把 `preferredExeFile` 指向 `bgi_chs_patcher.exe`（含 `_chs` 保持 zh_CN）并置 `box64VersionOverride="0.4.2"`；`GeneralComponents.getBuiltinComponentNames(BOX64)` 补入随包已有的 `0.4.2`（此前没有它导致 `extractFile` 静默回退 0.4.5），`XServerDisplayActivity` 在本次启动用覆盖版本，其它游戏随后按容器默认版本自动切回；部署失败回退 `BGI.chs.exe`，不写偏好/注册表，回退只需删除两文件或回退代码。
+- 影响范围：新增 `ToriiCompatAssets.ensureBgiHook`/`deployAsset`、`ToriiBgiCompat.isFormalChsExe`、`ToriiGameCompat.Result.box64VersionOverride` 分支、`GeneralComponents` box64 内置列表与 `XServerDisplayActivity` 版本覆盖及两个 compat 资产；未改 applicationId/签名/包名/minSdk/targetSdk/版本号/Manifest/资源键，未 commit/push。
+- 验证：`assembleRelease -PtoriiCodeOnly` **BUILD SUCCESSFUL**（最终 APK 23,964,513B，已 `adb install -r` 覆盖安装）；真机生产 APK 端到端 PASS：`deployed bgi_chs_patcher.exe (49664B)` / `deployed bgi_chs_helper.dll (51200B)`、`BGI formal 1.0 hook patcher -> BGI.chs.exe (box64 0.4.2)`、`box64=0.4.2 for formal BGI 1.0 hook`、`ToriiBgiHook:` 日志正常，中文标题与正文「随风舞动的那抹淡红确实很美丽，而我感受到的也仅此而已。」正常显示（`device_prod_cn_title.jpg`、`device_prod_cn_story.jpg`）；再次启动确认部署幂等（无 `deployed bgi_chs_*` 日志，仍输出 `box64=0.4.2 for formal BGI 1.0 hook`）。证据在 `.local-device/extras/109/`（`device_prod_*.jpg/log`、`device_hook109_cn_run.log`、`wsl_hook109_zh.log`）。设备已移出游戏库、清理 `/sdcard/Galgame/*` 与调试日志并回到 MainActivity；设备 pref `current_box64_version` 当前为 0.4.2，下次启动其它游戏（容器默认 0.4.5）按既有逻辑自动解压切回 0.4.5。

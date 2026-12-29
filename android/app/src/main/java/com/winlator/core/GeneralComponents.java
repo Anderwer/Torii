@@ -122,7 +122,7 @@ public abstract class GeneralComponents {
 
         switch (type) {
             case BOX64:
-                items = new String[]{DefaultVersion.BOX64, "0.3.6.0", "0.3.8"};
+                items = new String[]{DefaultVersion.BOX64, "0.3.6.0", "0.3.8", "0.4.2"};
                 break;
             case TURNIP:
                 items = new String[]{DefaultVersion.TURNIP, "25.3.0"};

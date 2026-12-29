@@ -52,7 +52,10 @@
   非目标启动恢复。
 - **正式 BGI 1.0 补丁（`ToriiBgiCompat`）**：扫描最多两层 `.rar`，按通用路径关键词（补丁/备份/正式）
   与文件大小/mtime 排序，最终必须通过 `ToriiRar5Reader` 的三条目结构、大小与 CRC32 校验；不靠
-  游戏名加分。
+  游戏名加分。确认正式 `BGI.chs.exe` 内容指纹（149,906,944B + CRC32 `3ed25132`）后，
+  `ToriiCompatAssets.ensureBgiHook` 原子部署 patcher/helper 到游戏根，并把本次启动的 box64
+  覆盖为随包 `0.4.2`；patcher 注入 helper 后把设备 GDI DC 的 `cp=932` 映射为 `936`，修复 GBK
+  正文乱码；部署失败回退直接启动 `BGI.chs.exe`。
 - **CATSYSTEM2 DirectShow 指纹规则（`ToriiGameCompat`）**：启动 exe 的流式 SHA-256 命中
   已验证的 CATSYSTEM2 汉化入口内容指纹（#111/#113 样本常量）时 `skipMovie`，不再按 exe
   文件名匹配。其余 `ToriiMajiroCompat`/`ToriiXmoeCompat`/`ToriiWindowConfig` 等历史适配器

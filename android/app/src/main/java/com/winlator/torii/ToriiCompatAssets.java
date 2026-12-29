@@ -4,6 +4,7 @@ import android.content.Context;
 import android.util.Log;
 
 import com.winlator.core.FileUtils;
+import com.winlator.torii.compat.ToriiCompatIo;
 
 import java.io.File;
 import java.util.Arrays;
@@ -14,6 +15,10 @@ public final class ToriiCompatAssets {
     private static final String BGI_GDB_ASSET = "compat/BGI.gdb";
     private static final String INJECTOR_ASSET = "compat/torii_inject.exe";
     private static final String INJECTOR_NAME = "torii_inject.exe";
+    private static final String BGI_HOOK_PATCHER_ASSET = "compat/bgi_chs_patcher.exe";
+    private static final String BGI_HOOK_PATCHER_NAME = "bgi_chs_patcher.exe";
+    private static final String BGI_HOOK_HELPER_ASSET = "compat/bgi_chs_helper.dll";
+    private static final String BGI_HOOK_HELPER_NAME = "bgi_chs_helper.dll";
 
     private ToriiCompatAssets() {}
 
@@ -32,7 +37,7 @@ public final class ToriiCompatAssets {
         byte[] data = FileUtils.read(context, BGI_GDB_ASSET);
         if (data == null || data.length == 0) return false;
         File target = new File(gameDir, "BGI.gdb");
-        if (FileUtils.write(target, data)) {
+        if (ToriiCompatIo.writeBytesAtomically(target, data)) {
             Log.i(TAG, "deployed BGI.gdb to " + gameDir);
             return true;
         }
@@ -52,6 +57,38 @@ public final class ToriiCompatAssets {
         target.setWritable(true);
         if (FileUtils.write(target, data)) return target;
         return null;
+    }
+
+    /**
+     * 正式 1.0 BGI 汉化 exe 在部分 Wine/WoW64 设备上 GDI DC 代码页为 932，
+     * 剧情 GBK 文本会被按 CP932 解码成半角假名。按内容指纹命中后部署
+     * patcher（写 p1/p2 并注入 helper）+ helper（IAT hook gdi32 的
+     * MultiByteToWideChar，把 cp=932 映射为 936，并做进程内补丁）+ flush。
+     * 文件内容一致则跳过，重复调用幂等；失败返回 null，调用方回退直接启动 BGI.chs.exe。
+     */
+    public static File ensureBgiHook(Context context, File gameDir) {
+        if (context == null || gameDir == null || !gameDir.isDirectory()) return null;
+        File patcher = new File(gameDir, BGI_HOOK_PATCHER_NAME);
+        File helper = new File(gameDir, BGI_HOOK_HELPER_NAME);
+        if (!deployAsset(context, BGI_HOOK_PATCHER_ASSET, patcher)) return null;
+        if (!deployAsset(context, BGI_HOOK_HELPER_ASSET, helper)) return null;
+        return patcher;
+    }
+
+    private static boolean deployAsset(Context context, String assetPath, File target) {
+        byte[] data = FileUtils.read(context, assetPath);
+        if (data == null || data.length == 0) return false;
+        if (target.isFile() && target.length() == data.length) {
+            byte[] cur = FileUtils.read(target);
+            if (cur != null && Arrays.equals(cur, data)) return true;
+        }
+        target.setWritable(true);
+        if (ToriiCompatIo.writeBytesAtomically(target, data)) {
+            Log.i(TAG, "deployed " + target.getName() + " (" + data.length + "B)");
+            return true;
+        }
+        Log.w(TAG, "deploy " + target.getName() + " failed");
+        return false;
     }
 
     /**
