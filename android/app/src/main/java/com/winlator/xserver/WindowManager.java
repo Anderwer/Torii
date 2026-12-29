@@ -13,6 +13,7 @@ import com.winlator.xserver.events.ConfigureRequest;
 import com.winlator.xserver.events.DestroyNotify;
 import com.winlator.xserver.events.Event;
 import com.winlator.xserver.events.Expose;
+import com.winlator.xserver.events.FocusChangeEvent;
 import com.winlator.xserver.events.MapNotify;
 import com.winlator.xserver.events.MapRequest;
 import com.winlator.xserver.events.ResizeRequest;
@@ -149,8 +150,25 @@ public class WindowManager extends XResourceManager {
     }
 
     public void setFocus(Window focusedWindow, FocusRevertTo focusRevertTo) {
+        Window old = this.focusedWindow;
         this.focusedWindow = focusedWindow;
         this.focusRevertTo = focusRevertTo;
+        if (old != focusedWindow) {
+            sendFocusChange(old, false);
+            sendFocusChange(focusedWindow, true);
+        }
+    }
+
+    private void sendFocusChange(Window window, boolean in) {
+        if (window == null) return;
+        Window current = window;
+        while (current != null) {
+            if (current.hasEventListenerFor(Event.FOCUS_CHANGE)) {
+                current.sendEvent(Event.FOCUS_CHANGE,
+                    new FocusChangeEvent(in, current, 0, 0));
+            }
+            current = current.getParent();
+        }
     }
 
     public FocusRevertTo getFocusRevertTo() {
@@ -292,6 +310,22 @@ public class WindowManager extends XResourceManager {
             parent.sendEvent(Event.SUBSTRUCTURE_NOTIFY, new ConfigureNotify(parent, window, previousSibling, x, y, width, height, borderWidth, overrideRedirect));
         }
         else parent.sendEvent(Event.SUBSTRUCTURE_REDIRECT, new ConfigureRequest(parent, window, window.previousSibling(), x, y, width, height, borderWidth, stackMode, valueMask));
+    }
+
+    /** 把顶层应用窗口挪到屏幕内（不改变大小，不触发 ResizeRedirect）。 */
+    public void moveWindow(Window window, int x, int y) {
+        if (window == null) return;
+        int w = window.getWidth(), h = window.getHeight();
+        changeWindowGeometry(window, (short)x, (short)y, (short)w, (short)h);
+        Window parent = window.getParent();
+        if (parent != null) {
+            Window previousSibling = window.previousSibling();
+            boolean overrideRedirect = window.attributes.isOverrideRedirect();
+            window.sendEvent(Event.STRUCTURE_NOTIFY,
+                new ConfigureNotify(window, window, previousSibling, x, y, w, h, window.getBorderWidth(), overrideRedirect));
+            parent.sendEvent(Event.SUBSTRUCTURE_NOTIFY,
+                new ConfigureNotify(parent, window, previousSibling, x, y, w, h, window.getBorderWidth(), overrideRedirect));
+        }
     }
 
     public void reparentWindow(Window window, Window newParent) {

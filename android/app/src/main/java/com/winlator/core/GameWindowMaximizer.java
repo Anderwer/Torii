@@ -51,6 +51,41 @@ public final class GameWindowMaximizer {
         return out;
     }
 
+    /**
+     * 某些引擎（如 BGI/Ethornell）会把窗口摆到桌面外或偏离屏幕，导致画面被裁、
+     * 点击落不到按钮上。窗口映射时把它挪回屏幕内，不改大小。
+     */
+    public static void moveIntoView(XServer xServer, Window window) {
+        if (xServer == null || window == null) return;
+        try {
+            if (window.isDesktopWindow() || !window.isRenderable() || window.getClassName().isEmpty()) return;
+            Window parent = window.getParent();
+            if (parent == null) return;
+            if (parent != xServer.windowManager.rootWindow && !parent.isDesktopWindow()) return;
+            int sw = xServer.screenInfo.width, sh = xServer.screenInfo.height;
+            int w = window.getWidth(), h = window.getHeight();
+            if (sw <= 0 || sh <= 0 || w <= 0 || h <= 0) return;
+            int rx = window.getRootX(), ry = window.getRootY();
+            if (rx >= 0 && ry >= 0 && rx + w <= sw && ry + h <= sh) return;
+            int nx = w >= sw ? 0 : Math.max(0, Math.min(rx, sw - w));
+            int ny = h >= sh ? 0 : Math.max(0, Math.min(ry, sh - h));
+            if (nx == rx && ny == ry) return;
+            int px = parent.getRootX(), py = parent.getRootY();
+            int dx = nx - rx, dy = ny - ry;
+            xServer.windowManager.moveWindow(window, nx - px, ny - py);
+            // Wine 的 XComposite 客户区放在另一个顶层包装窗口里（外框和客户区是兄弟），
+            // 只移动外框会让输入仍落在旧位置的客户区窗口上；一起平移包含在其中的兄弟窗口。
+            for (Window sibling : parent.getChildren()) {
+                if (sibling == window || sibling.isDesktopWindow()) continue;
+                int sx = sibling.getRootX(), sy = sibling.getRootY();
+                int sw2 = sibling.getWidth(), sh2 = sibling.getHeight();
+                if (sx < rx - 24 || sy < ry - 24 || sx + sw2 > rx + w + 24 || sy + sh2 > ry + h + 24) continue;
+                xServer.windowManager.moveWindow(sibling, sibling.getX() + dx, sibling.getY() + dy);
+            }
+        }
+        catch (Throwable ignored) {}
+    }
+
     /** 游戏窗口是否已经铺满桌面（宽高都 >= 屏幕的 92% 就算）。 */
     public static boolean isFullscreen(XServer xServer) {
         Window window = findMainWindow(xServer);

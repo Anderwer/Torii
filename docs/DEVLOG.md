@@ -784,17 +784,6 @@ APK 的 v2/v3 签名是对**整个文件**算摘要再签名的，改任何一�
   任何解析异常都不会再把原始报文甩到界面上（这条对以后所有网络报错都生效）。
 
 
-
-
-
-
-
-
-
-
-
-
-
 ## 28. 2026-12-06：首次配置的进度界面换成 Compose 弹窗；下载改多镜像 + 断点续传
 
 ### 界面
@@ -1652,7 +1641,7 @@ err:wgl:egl_init Failed to load libEGL.so.1: Cannot dlopen("libEGL.so.1"/..., 10
    wg_format_from_caps 对 MPEG-1 直接回
    Unhandled caps video/mpeg, mpegversion=(int)1，媒体类型缺失，
    VMR 的逐行拷贝按错的 pitch 越界读：
-   `   msvcrt!memcpy ← 1..4 quartz ← 5..8 winegstreamer `（BOX64_WINEDBG=1 拿到的回溯）。
+   `   msvcrt!memcpy ← 1..4 quartz ← 5..8 winegstreamer `（BOX64_WINEDBG=1 拿到的回溯）。
    结论：wine 这条路解不了 MPEG-1，换 ddraw 后端无用。
    改用原生 quartz（wincomponents/directshow.tzst，Win7 的）——它自带
    MPEG-1 分离器 + 视频/音频解码器 + VMR。
@@ -2434,3 +2423,1616 @@ arm64）`adb install -r` 覆盖安装、不清数据：启动魔法王牌进标�
 **影响范围**：`torii/ui/*`、`torii/theme/*`、`torii/core/settings/*`、`torii/core/privacy/*`（删除）、`torii/core/auth/KeystoreFieldCipher.kt`（删除）、`ToriiLibraryScreen.kt`、`ToriiGameLibrary.kt`、`GameFiltering.kt`、`res/anim`、`res/interpolator`、`res/drawable`、字符串资源。
 
 **验证方式**：`assembleRelease -PtoriiCodeOnly` 通过；未使用资源扫描为 0；`git diff --check` 通过；全仓 Java/Kotlin 文件 421 → 373，源码行 65,832 → 53,155（两轮累计 453 → 373、85,294 → 53,155，约减 3.2 万行）。
+
+## 74. 2026-12-24：把 130 款游戏实测的兼容修复接入 Torii 启动流程
+
+**问题**：PC/Wine 逐款验证 130 款 Galgame 时，除已存在的运行库、locale、ASCII 路径别名、虚拟桌面、原生 DirectShow 等能力外，还确认了一批需要启动前处理的兼容问题：
+- 前缀缺 CJK 字体时 BGI 引擎报 `msgwndctrl._bp`（#54）；
+- 自带 `Version.dll` 代理调用 `GetFileVersionInfoByHandle`，Wine 内置 `version.dll` 没有该导出（#22/#45/#46）；
+- BGI 游戏缺 `BGI.gdb` 无法启动（#109）；
+- minori《genesis》把序列号认证和 `.paz` 归档 XOR 密钥绑定，拷贝目录后注册表序列号丢失会报安装错误（#67）；
+- Enigma Virtual Box 打包的汉化 exe 把 `AdvHD.arc` 嵌在虚拟文件系统里，Wine 下读不到（#18）；
+- Siglus 汉化补丁放在 `补丁/xxx Patch/`，直接运行 `SiglusEngine_Patch.exe` 加载失败，需要合并补丁并注入 `SiglusUniversalPatch.dll`（#115）；
+- AheadLib 生成的 `winmm.dll` 代理在 Wine 下报 `NotifyCallbackData`（#95）；
+- 免 DVD 破解 exe 放在备份子目录，自动选主程序会选到原版或启动器（#111/#18/#28/#110/#120/#127）。
+
+**做法**：
+- 新增 `ToriiGameCompat` 作为启动前兼容入口，由 `XServerDisplayActivity.setupWineSystemFiles()` 调用；返回本次需要的 DLL override 与启动包装器信息。
+- 新增 `ToriiFontSetup`：把 Android `/system/fonts`、`/system/product/fonts` 等目录下的 TTF/TTC/OTF 软链到前缀 `drive_c/windows/Fonts`，并写 `FontSubstitutes` 把 MS Gothic / SimSun 等常见字体名映射到 Noto CJK。
+- 新增 `ToriiCompatAssets`：ETHORNELL 引擎缺 `BGI.gdb` 时部署 `assets/compat/BGI.gdb`；检测 AheadLib/代理 `winmm.dll` 后追加 `winmm=b`；提供注入器资产部署。
+- 新增 `ToriiMinoriCompat`：从 `scr.paz` 头反推 XOR 密钥字节，找 CRC32 高字节匹配的序列号写入 HKLM/HKCU（含 Wow6432Node）的 `Software\minori\genesis`，并修补 exe 的认证状态位检查（RVA 0x86873，`80 7F 31 00 74 60` → `C6 47 31 01 90 90`）；识别到 `genesis_cn.exe` 时优先启动汉化版。
+- 新增 `ToriiEnigmaCompat`：移植 evbunpack 的只读 EVB VFS 解析 + aPLib 分块解压，启动时把缺失的虚拟数据文件解到游戏根目录；根目录有多个 EVB exe 时优先较大的汉化版。
+- 新增 `ToriiSiglusCompat`：递归找含 `SiglusUniversalPatch.dll` 的补丁目录，用硬链接优先把 `Gameexe.dat / Scene.pck / g00 / mov` 合并进游戏根目录（不复制 733MB，写 `.torii_siglus_patch` 标记幂等），再通过 `assets/compat/torii_inject.exe`（源码 `android/tools/compat/torii_inject.c`）启动 `SiglusEngine.exe` 并注入补丁 DLL。
+- 新增 `version.dll` 原生资产到 `assets/runtimes/syswow64/`，由 `RuntimeDllInstaller` 安装；`XServerDisplayActivity` 的 `WINEDLLOVERRIDES` 追加 `version=n,b`；带 `version.dll` 代理的游戏同时追加 `winegstreamer=d`，视频交给 Torii 默认的原生 DirectShow quartz（#41/#45/#46 的 Windows 侧替代路径）。
+- `ToriiLibrary.findExeCandidates` 调整排序：汉化版（新增 `_cn` 后缀识别）与目录名匹配的主程序优先于 `startup.exe`；新增 `_ckr/_crack/免DVD` 破解版优先；黑名单补充 `launcher / bootstrap / startuptool / autoupdate / filechk / authtool / delfile / torii_`。
+- `ToriiGameCompat.adoptCrackExecutable` 把 `免DVD补丁备份` 等目录里的破解 exe 硬链接到游戏根目录并优先启动；`XServerDisplayActivity.resolveLaunchExe()/getWineStartCommand()` 支持兼容层返回的 `preferredExeFile` 与注入包装器。
+- 已有能力继续覆盖：#20/#127 的 `mfc42.dll`（RuntimeDllInstaller 资产已有）、#27/#48 locale 与 ASCII 路径别名、#94 的虚拟桌面、#41/#45/#46 的原生 DirectShow 默认配置、#54/#109 的 BGI 依赖。
+
+**影响范围**：新增 `torii/ToriiGameCompat.java`、`ToriiFontSetup.java`、`ToriiCompatAssets.java`、`ToriiMinoriCompat.java`、`ToriiSiglusCompat.java`、`ToriiEnigmaCompat.java`；修改 `ToriiLibrary.java`、`XServerDisplayActivity.java`；新增资产 `assets/compat/BGI.gdb`、`assets/compat/torii_inject.exe`、`assets/runtimes/syswow64/version.dll` 与 `android/tools/compat/torii_inject.c`；同步更新 `docs/ARCHITECTURE.md` 体量数据。
+
+**验证方式**：`assembleRelease -PtoriiCodeOnly` 通过（16.1MB）；`:app:lintRelease -PtoriiCodeOnly` 仅有历史基线 `MissingSuperCall`，新增代码无告警、无 `UnusedResources`；`ToriiEnigmaCompat` 对 #18 汉化 exe 独立运行解出 6,296,694 字节 `AdvHD.arc`，MD5 与 evbunpack 结果一致（`2221c5e144f8672f4c09e9fd601d1816`）；`torii_inject.exe` 在 Wine 下对测试目标注入 DLL 后目标进程可见模块句柄；当前无 ADB 设备连接，真机覆盖安装与逐款回归待连接设备后补验。
+
+
+## 75. 2026-12-24：真机验证修正（字体数量、注册表安全写入、汉化字体替换）
+
+**问题**：把第 74 节兼容层装到真机后，发现三个只在真机暴露的问题：
+1. Android 系统字体目录有 300+ 个字体文件，第 74 节把它们全部软链进 Wine 前缀后，椎名里緒等会枚举字体的游戏把 32 位进程地址空间耗尽（Wine 日志 `virtual:allocate_virtual_memory out of memory`，画面全黑）。
+2. 原有 `WineRegistryEditor` 用字符偏移修改含非 ASCII 键名的 `user.reg`，写入 `minori\genesis` 序列号时把相邻行（`SerialCode`、后续节名）截断。
+3. Siglus 汉化补丁请求“新宋体”等中文家族名时，FontSubstitutes 只映射了 SimSun/MS Gothic 英文名，仍弹缺字体对话框。
+
+**做法**：
+- `ToriiFontSetup`：不再链接全部系统字体，只选 `NotoSansCJK-Regular.ttc` / `NotoSerifCJK-Regular.ttc`（无 Noto 时回退一个 `DroidSansFallback*`），并清理历史遗留的 `/system/fonts`、`/vendor/fonts` 等符号链接；同时恢复 rootfs `/opt/wine/share/wine/fonts` 的 5 个 Wine 字体链接。FontSubstitutes 补充「新宋体 / 宋体 / 黑体 / 微软雅黑 / 楷体」→ Noto Sans CJK SC。
+- 新增 `ToriiRegistryFile`：按行、ISO-8859-1 原始字节读写 .reg，非 ASCII 字段按 Wine `\xNNNN` 转义；`ToriiMinoriCompat`、`ToriiFontSetup` 改用它，不再用 `WineRegistryEditor` 写 user.reg。启动时顺带修复旧编辑器已写坏的 `SerialCode` / `Software\...` 行。
+- 真机临时调试开关（no-compat/no-fonts/clear-fontsubs/restore-userreg 等）在定位后全部移除，release 构建恢复非 debuggable。
+
+**影响范围**：`ToriiFontSetup.java`、`ToriiRegistryFile.java`（新增）、`ToriiMinoriCompat.java`、`ToriiGameCompat.java`、`docs/ARCHITECTURE.md`。真机测试用容器曾被临时切换为全新 user.reg/system.reg 并重新应用 `applyGeneralPatches`，原 `.wine` 游戏目录保留。
+
+**验证方式**：`assembleRelease -PtoriiCodeOnly` 通过；真机（vivo V2338A，Android 16）：
+- 先清空容器缓存触发一次完整 `applyGeneralPatches` + DXVK/wincomponents 重建，魔法王牌恢复标题画面；
+- #18《華は短し、踊れよ乙女》汉化版：标题 → 中文剧情（「我想成为一个美丽的人」），PASS；
+- #115《爱因斯坦携爱敬上》：Siglus 补丁合并 + `torii_inject.exe` 注入成功，标题 → PROLOGUE → 选 MS Gothic → 中文对白「……嗯？」，PASS；
+- #85《共结情缘的剑舞恋曲SS-与椿同住》汉化版：需要应用 `补丁＆附件/汉化补丁` zip 并使用 `tsubaki_1room_cn.exe` + zh_CN，标题 → 中文剧情，PASS；
+- #67 genesis：`ToriiMinoriCompat` 已正确写入注册表并修补 exe，但真机 Wine 下 DirectSound 初始化失败；禁用 mmdevapi 后弹「DirectSoundの初期化に失敗しました」对话框，点“はい”后仍黑屏，未通过，待继续排查；
+- 真机结果记录在 `.local-device/device_results.json`；已删除 #85/#18/#115 的测试副本并清理设备调试文件。
+
+
+## 76. 2026-12-24：平板侧边栏与全屏去边框修正
+
+**问题**：在 3:2 平板（3048×2032）上实测发现：
+1. 手机（20:9）上 16:9 游戏左右有黑边，侧边快捷键条在左右两侧；平板上 16:9 游戏变成上下黑边，原来的侧栏只在左右黑边里布局，结果整条快捷栏消失；临时改成底部横排后又与手机布局不一致。
+2. 点侧栏「全屏」后白边框和 Wine 标题栏仍在：全屏取到的是 Wine 的 806×625 外框窗口（包含标题栏/边框），而真正的客户区 800×600 被 XComposite 标记为 offscreen，渲染层会跳过它。
+3. 4:3 游戏铺满 16:9 X 屏会拉伸画面。
+
+**做法**：
+- `GalgameSideBar` 恢复与手机一致的左右两列布局：左右黑边足够宽时放在黑边内；3:2 平板左右没有黑边时，贴屏幕左右边缘以 56dp 宽半透明覆盖，不再排到底部。
+- `GLRenderer` 的全屏窗口选择改为只考虑屏幕上的（非 offscreen）叶子窗口，优先更深的客户区；同时从窗口树里找到被 XComposite 重定向的客户区矩形，用它作为外框画布的裁剪源。
+- `FullscreenTransformation` 增加源裁剪矩形与 `fit()` 等比居中计算：16:9 游戏铺满 X 屏，4:3 等游戏保持比例两侧留黑，不拉伸。
+- `WindowMaterial` / `ShaderMaterial` 增加 `uvRect` uniform（`setUniformVec4`），全屏裁剪时只采样客户区，标题栏和白边框不会进入画面；`rebuildFullscreenMappings` 同步按裁剪后的客户区做触摸坐标逆映射。
+- 真机排查用的窗口树/亮度日志和 `toggleGuestFullscreen` 临时日志全部移除。
+
+**影响范围**：`torii/overlay/GalgameSideBar.java`、`renderer/GLRenderer.java`、`renderer/FullscreenTransformation.java`、`renderer/material/WindowMaterial.java`、`renderer/material/ShaderMaterial.java`、`XServerDisplayActivity.java`（注释同步）。
+
+**验证方式**：`assembleRelease -PtoriiCodeOnly` 通过；真机（Xiaomi Pad 6S Pro 12.4，Android 16，3048×2032）：
+- WizAnniversary（4:3）：侧栏在左右两侧；点「全屏」后标题栏/白边框消失，画面按 4:3 居中放大、两侧留黑不拉伸；
+- loverec fd / 共结情缘的剑舞恋曲SS / 恋爱成双 结爱&煌：侧栏左右布局正常，中文剧情可见。
+
+
+## 77. 2026-12-25：FAVORITE HD 汉化字体/区域修复与 Klear/Kirikiri 启动路径修正
+
+**问题**：
+1. FAVORITE HD 汉化补丁（五彩斑斓的世界/曙光/映入红瞳的世界）直接运行 `*_HD.exe` 时中文显示为 `?` 或半角片假名乱码：补丁需要 `_StartGameZH.bat` 对应的 `zh_CN.UTF-8` 区域；部分补丁自带 Sarasa Gothic 字体放在游戏 `font/` 目录，Wine 前缀里没有注册，DirectWrite 找不到字体族。
+2. `ToriiLaunchAlias` 为含简体中文目录的 LE 补丁游戏创建 ASCII 别名时，同时把 exe 改名成 `__torii_launch_<hash>.exe`；Kirikiri 类游戏会扫描目录并报 `Malformed exe/dll detected`，或者旧别名符号链接残留导致同样的报错。
+3. 机翻补丁目录（`[机翻]...`）未被识别为中文补丁，错误使用日文区域导致弹窗/正文乱码。
+
+**做法**：
+- `ToriiEnginePolicy.looksChinesePatched()` 增加 `_StartGameZH.bat`、`机翻`、`翻译` 目录标记，命中的游戏使用 `zh_CN.UTF-8`。
+- `ToriiFontSetup`：
+  - 增加 Sarasa Gothic / 思源黑体等字体族到 `FontSubstitutes`（同时写 `user.reg` 和 `system.reg`）；
+  - 新增 `ensureGameFonts()`，把游戏 `font/` 目录内 TTF/OTF/TTC 复制到 Wine `Fonts` 并注册到 HKLM `Fonts`（symlink 在 proot 下不可靠，改为复制；共用容器只占一份）。
+- `ToriiGameCompat.prepare()` 调用 `ToriiFontSetup.ensureGameFonts(container, gameDir)`。
+- `ToriiLaunchAlias`：
+  - 只有 exe 文件名本身超出当前代码页时才改为 `__torii_launch_*.exe`；文件名可用时保留原名；
+  - 每次启动前清理游戏目录里遗留的 `__torii_launch_*.exe` 符号链接；
+  - 为 Locale Emulator 补丁游戏在目录含非 ASCII 时强制走 ASCII 目录别名（参数 `forceAsciiDir`），保证 `FONTCHANGER` 等同目录 DLL 能按 ANSI 路径加载。
+
+**影响范围**：`ToriiFontSetup.java`、`ToriiGameCompat.java`、`ToriiEnginePolicy.java`、`ToriiLaunchAlias.java`、`XServerDisplayActivity.java`。
+
+**验证方式**：`assembleRelease -PtoriiCodeOnly` 通过；真机（Xiaomi Pad 6S Pro 12.4，Android 16）实测：
+- #5《五彩斑斓的世界HD》/#6《五彩斑斓的曙光HD》：FAVORITE 汉化中文剧情正常，PASS；
+- #64《[机翻]天使纷扰 RE-BOOT!》：zh_CN 下标题/中文剧情正常，且修复了 `Malformed exe/dll detected: __torii_launch_*.exe`，PASS；
+- 全库 130 款真机逐款测试状态记录在 `.local-device/devtest/results/`：当前 PASS 44、源目录无中文补丁 2、其余为黑屏/闪退/输入无响应/特殊补丁编码等未解决项（#8 同 #7 的 FONTCHANGER 补丁问题未单独测）。所有测试游戏均已从设备移除并删除副本。
+
+
+## 78. 2026-12-25：真机补测修复（字体根目录、CATSYSTEM2 区域、DXVK 自检）
+
+**问题**：
+1. 部分汉化补丁把字体放在游戏根目录或 `字体/` 目录（#41、#43、#47 等），`ToriiFontSetup` 只扫描 `font/Fonts/fonts/Font` 子目录，字体未注册进 Wine。
+2. #41《kokonatsu》按文档需要日文区域运行，但 exe 名 `cs2_chs.exe` 被 `looksChinesePatched()` 判成中文补丁，使用 `zh_CN.UTF-8` 导致错误框/黑屏。
+3. 诊断发现部分容器 `dxwrapper` 缓存与磁盘上的 DXVK DLL 不一致时不会重装 DXVK；同时 `user.reg` 的 DllOverrides 在部分 prefix 不生效，需要环境变量兜底。
+
+**做法**：
+- `ToriiFontSetup.ensureGameFonts()` 额外扫描游戏根目录与 `字体/` 下的 TTF/OTF/TTC（跳过 >40MB 的字体资源），复制并注册到 Wine `Fonts`。
+- `ToriiEnginePolicy.localeForGame()` 对 `EngineType.CATSYSTEM2` 固定返回 `ja_JP.UTF-8`。
+- `XServerDisplayActivity.extractDXWrapperFiles()` 校验 `syswow64/d3d9.dll` 是否为 DXVK 大小（>2MB），缺失则强制重新解压 DXVK；日志 `ToriiDX` 记录 dxwrapper/cached/d3d9Len。
+- 当容器使用 DXVK 时，在 `WINEDLLOVERRIDES` 增加 `d3d8/d3d9/d3d10core/d3d11/dxgi=n,b`，避免注册表失效退回内置 d3d9→wined3d。
+- 真机补测 staging 修复：`prepare_stage.py` 支持 `@stage/` 相对路径（#83 补丁 zip 解压后合并）、#47 补丁 `anipani.chs.dat` 合并、#29 改用 `yorino_chs（win10启动）.exe` + Win10 乱码修复、#24 改用 1CH `perseus_cn.exe`、#130 复制汉化补全 xp3；`run_one.py` 增加免责声明/设置页忽略词，避免中文声明页误判 PASS。
+
+**验证方式**：`assembleRelease -PtoriiCodeOnly` 通过；真机（Xiaomi Pad 6S Pro，Android 16）补测新增 PASS：
+- #29（Win10 启动器）、#24（1CH 补丁）、#59、#71、#40、#60、#125、#66（手动点击标题/设置后中文剧情可见）；当前 PASS 52 款。
+- #47/#43/#41/#130 加上对应文件/字体后仍黑屏（Wine 日志停在 D3D/GL 初始化，待继续排查）；#58/#25/#49/#51/#87 为输入无响应；#56 汉化补丁为未运行的自解压安装器。
+
+
+## 79. 2026-12-25：AI 机翻 exe 区域识别与追加真机通过
+
+**问题**：AI 机翻补丁常用 `*_ai.exe`、`*_gpt*.exe`、`*claude*/*sonnet*/*deepseek*` 命名，目录名却是日文原名；原 `looksChinesePatched` 只认 chs/cn/汉化/中文，这些游戏被按日文区域启动，文本/标题出现日文或黑屏（#27、#26、#77）。
+
+**做法**：`ToriiEnginePolicy.looksChinesePatched()` 增加 `_ai` 后缀及 `gpt/gpt4o/claude/sonnet/deepseek` 文件名识别为中文区域。
+另外 `prepare_stage.py` 为 #72 切换备用汉化 exe `SPIRAL_CHS.EXE`；`run_one.py` 的免责声明忽略继续补充“现实实体/无关/任何/严禁/转载”等词。
+
+**影响范围**：`ToriiEnginePolicy.java`、测试脚本 `prepare_stage.py`/`run_one.py`。
+
+**验证方式**：`assembleRelease -PtoriiCodeOnly` 通过；真机补测新增 PASS：#72（备用 exe）、#27（AI 补丁中文对白可见）、#26（标题中文可见但点击无响应，未通过）、#77（标题可显示但点击无响应，未通过）；当前累计 PASS 63、NO_CN 3（#4/#21/#16）、其余 FAIL，#8 未单独测试。
+
+
+## 80. 2026-12-25：BGI 常见字库文件名别名
+
+**问题**：#92/#54 等 BGI 引擎在字体目录只有 Noto 文件名时，`msgwndctrl._bp` 报错（Instruction $9188）。
+
+**做法**：`ToriiFontSetup` 在链接 Noto Sans CJK / DroidSansFallback 后，额外创建 `msgothic.ttc/.ttf`、`msmincho.ttc`、`simsun.ttc`、`simhei.ttf`、`msyh.ttc`、`mingliu.ttc` 等常见 Windows 字体文件名符号链接指向同一 CJK 字体。
+
+**验证方式**：`assembleRelease -PtoriiCodeOnly` 通过；#92 的 `msgwndctrl._bp` 错误框消失，但随后黑屏（未通过）；#54 仍报 `msgwndctrl._bp`（未通过）。当前累计 PASS 63、NO_CN 3、FAIL 62、ERROR 1，#8 未单独测试。
+
+
+## 81. 2026-12-25：点击时刷新指针窗口，D.C.4 输入验证
+
+**问题**：诊断日志显示部分游戏按下时 `InputDeviceManager.pointWindow` 仍是旧窗口/根窗口，导致 `getAncestorWithEventId(BUTTON_PRESS)` 找不到投递窗口；同时重新核对发现 #49 的 START 实际屏幕坐标与之前手动坐标不一致，修正坐标后点击有效。
+
+**做法**：`InputDeviceManager.onPointerButtonPress()` / `onPointerButtonRelease()` 开头先 `updatePointWindow()`，保证按下时按当前指针位置命中窗口；移除临时 `ToriiInput` 诊断日志。
+
+**验证方式**：`assembleRelease -PtoriiCodeOnly` 通过；真机 #49 点击 START 能进入女主角书籍选择界面，但选择路线后报 `start.ks:17 4fd_sor191108d.ks.scn:invalidpsbfile`（补丁/数据文件问题，未通过）。
+
+
+## 82. 2026-12-26：D.C.4 Plus Harmony / Amairo Chocolate 2 真机补测通过
+
+**问题/做法**：
+- #48《D.C.4 Plus Harmony》此前记录为“启动后立即回主界面”，复测发现是首次启动瞬态；重新从库中启动后标题正常，点击 PROLOGUE 打开中文剧情（「一直以來只能透過螢幕看到的她…」）。
+- #63《Amairo Chocolate 2》启动后是语言选择界面，手动点击「玩简体中文游戏」后中文旁白正常。
+- #116《爱因斯坦携爱敬上 APOLLOCRISIS》复测能到 Siglus 字体提示并选 はい、MS Gothic，但字体设定窗口的「決定」按钮/键盘无响应，未通过。
+- #115 复测标题/PROLOGUE 可进教室场景但无后续文字，未通过。
+
+**验证方式**：真机（Xiaomi Pad 6S Pro）手动点击截图确认；当前累计 PASS 65、NO_CN 3、FAIL 60、ERROR 1，#8 未单独测试。
+
+
+## 83. 2026-12-26：越界窗口配置修正、窗口几何回拉与鼠标松开投递
+
+**问题**：
+- #25《废村少女》标题菜单点击无反应。根因是汉化补丁自带的 `config_cn.cfg` 把窗口位置存成 PC 大桌面坐标（`WindowLeft=308` / `WindowTop=161`、`1280x720`），在 1280×720 容器桌面里窗口越界，Wine 把客户区裁到可见范围并按裁剪后的尺寸钳制鼠标坐标，右侧菜单点不到。
+- #58《NUKITASHI2》/ #69《UNLESS TERMINALIA》的窗口在 map 之后才被引擎挪到屏幕外（如 450,235），只在 `onMapWindow` 调一次 `moveIntoView` 会漏掉。
+- `InputDeviceManager.onPointerButtonRelease()` 在 `ownerEvents=false` 抓取时用 `PointerMotion` 掩码判断监听者是否感兴趣，部分窗口会丢掉 `ButtonRelease`。
+
+**做法**：
+- 新增 `ToriiWindowConfig.sanitize()`：启动前扫描游戏目录（含一层子目录）的 `.cfg/.ini/.conf`，发现 `WindowLeft/WindowTop/WindowWidth/WindowHeight` 越出容器屏幕时把 Left/Top 拉回屏幕内（尺寸不变，ISO-8859-1 原样写回），在 `ToriiGameCompat.prepare()` 调用。
+- `GameWindowMaximizer.moveIntoView()` 在窗口已位于屏幕内时提前返回，避免递归；`XServerDisplayActivity` 的窗口监听器增加 `onUpdateWindowGeometry()` 调用它，处理 map 后再定位的窗口。
+- `InputDeviceManager` 松开改为按 `Event.BUTTON_RELEASE` 事件 ID 投递给抓取监听者/指针下窗口；移除临时 `ToriiInput` 诊断日志。
+- `ToriiFontSetup.linkCjkAliases()` 若别名文件是普通文件则先删除再建符号链接；新增 `removeAliasFontRegistrations()` 清理别名文件名对应的 Fonts 注册（`ToriiRegistryFile.removeStringValuesByData()`）。
+
+**影响范围**：`ToriiWindowConfig.java`（新增）、`ToriiGameCompat.java`、`ToriiFontSetup.java`、`ToriiRegistryFile.java`、`GameWindowMaximizer.java`、`XServerDisplayActivity.java`、`InputDeviceManager.java`。
+
+**验证方式**：`assembleRelease -PtoriiCodeOnly` 通过并真机安装；#25 修正配置后 NEW GAME 进入中文剧情（PASS）、#26 修正坐标后 NEW GAME 进入中文剧情（PASS）、#87 修正 START 坐标后中文对白（PASS）；#63 回归复测点击语言按钮进入中文剧情（PASS）；#69 标题画面恢复渲染（输入仍未响应）。
+
+
+## 84. 2026-12-26：SetInputFocus 修复回退与 BGI/轮询引擎结论
+
+**问题**：尝试按 X11 协议修正 `WindowRequests.setInputFocus()`（原实现把请求头 pad 字节当 revert_to，焦点被设成 null/root）。修正后 Wine 能收到 FocusIn 并触发 `WM_ACTIVATE`，但真机 Wine 10 下 #54/#56/#63/#75/#77 等 BGI/Ethornell 游戏在字体枚举阶段死锁、不创建窗口；回退后 #63 立即恢复正常、#56 能渲染中文姓名输入框、#69 能渲染标题画面。
+
+**结论/做法**：回退 `setInputFocus()` 到原实现，保留现有兼容行为。记录：设备 rootfs 自带真实 `msgothic.ttc`/`simhei.ttf`，WSL Wine 9 下旧 BGI 游戏可运行，真机 Wine 10 在 FocusIn/激活后会在 BGI 字体初始化处卡死；#58/#56/#69 等轮询输入引擎（GetAsyncKeyState/GetCursorPos）点击无响应与窗口大于 1280×720 时 Wine 裁剪客户区有关。
+
+**验证方式**：真机复测 #63 PASS、#56 姓名输入框可见但点击无响应（FAIL）、#69 标题可见但点击无响应（FAIL）；当前累计 PASS 69、FAIL 57、NO_CN 2（#16/#21）、ERROR 1（#23）、#8 未测试。
+
+
+## 85. 2026-12-26：停用伪造 CJK 字体别名与 MS Gothic 字体替换
+
+**问题**：真机 RuntimePack 的 `/usr/share/fonts` 已自带真实 `msgothic.ttc`、`simhei.ttf`；此前在 `drive_c/windows/Fonts` 用 Noto CJK 符号链接冒充 `msgothic.ttc/MS Gothic.ttf`，并在 FontSubstitutes 把 `MS Gothic/ＭＳ ゴシック` 指到 Noto Sans CJK JP，会抢走真实字体的匹配，BGI/Ethornell 引擎在字体枚举阶段报 `msgwndctrl._bp` 或卡死。
+
+**做法**：
+- `ToriiFontSetup` 不再创建 `CJK_FONT_ALIASES` 同名符号链接，改为 `removeCjkAliasLinks()` 清理历史残留（含普通文件）；`FONT_SUBSTITUTES` 移除 MS Gothic / MS UI Gothic / MS Mincho / ＭＳ ゴシック / ＭＳ 明朝，并在 `ensureFontSubstitutes()` 中通过 `ToriiRegistryFile.removeStringValuesByName()` 清掉旧注册表替换项。
+- 回退 `WindowRequests.setInputFocus()` 后重新验证 #63：仍可正常进入中文剧情（PASS）。
+
+**影响范围**：`ToriiFontSetup.java`、`ToriiRegistryFile.java`。
+
+**验证方式**：`assembleRelease -PtoriiCodeOnly` 通过并安装；#63 手动点击「玩简体中文游戏」后中文剧情正常（PASS）；#54 不再 0% CPU 死锁（约 48% CPU 但仍黑屏）；#75 仍报 GetFileVersionInfoByHandle（游戏自带 version.dll 代理遮挡 syswow64 原生 version.dll）。当前累计 PASS 69、FAIL 57、NO_CN 2、ERROR 1、#8 未测。
+
+
+## 86. 2026-12-26：#8 星辰恋曲的白色永恒 Finale 真机补测通过
+
+**问题**：#8 此前未测；旧记录提示启动后需要更长等待。
+
+**做法**：`run_one.py 8` 真机推送/导入 `WhiteEternityFD_CHS.exe`，等待 80 秒后进入标题画面；手动点击 NEWGAME（触摸坐标约 792,1013）→ 选择「YUKI Grand Story」卡片 → 显示中文旁白「这世上不存在两片完全相同的雪之结晶。」，记录 PASS。
+
+**附带验证**：#7《星辰恋曲的白色永恒》在同一字体策略下能启动并进入星空标题，但正文仍为半角假名乱码（FONTCHANGER 未生效），维持 FAIL。
+
+**验证方式**：真机截图与 OCR 确认；当前 130 个游戏均有记录：PASS 70、FAIL 57、NO_CN 2（#16/#21）、ERROR 1（#23），#8 已补测通过。
+
+
+## 87. 2026-12-26：#23 ワンナイトアフター 补测通过（原 ERROR 记录）
+
+**问题**：#23 之前因 `PermissionError` 记录为 ERROR，未真正验证；本轮重新执行 `prepare_stage.py` 解压 `补丁存档/ワンナイトアフター 一夜之后 中文补丁.zip` 正常，推送导入 `一夜之后.exe` 后启动。
+
+**做法/验证**：真机从库启动，进入日文姓名确认框（默认 桂木 正臣），手动点击「入力終了」（触摸约 1814,1532）→ 进入中文对白，角色「娜娜」台词「……一时冲动，不知不觉就坐了这么远啊」可见，记录 PASS。
+
+**结果**：当前 130 个游戏全部有记录：PASS 71、FAIL 57、NO_CN 2（#16/#21）、ERROR 0；#8/#23 均已补测通过。
+
+
+## 88. 2026-12-26：字体/焦点修正后批量复测，新增 8 款通过
+
+**背景**：第 84/85 节回退 `setInputFocus()` 并停用伪造 CJK 字体别名/MS Gothic 替换后，之前因焦点/字体问题黑屏或卡死的多款游戏恢复正常。本轮重新真机逐个复测：
+
+- **#93《巧可甜恋3》PASS**：标题「从头开始」(1734,1703) → 剧情选择首张卡片 (1105,572) → 中文旁白「她的尾巴被柔软的毛发包裹着，此刻正在开心地摇晃。」。
+- **#95《恋愛、はじめまして》PASS**：启动后自动进入中文对白「同班同学」「嗯？啊～，是啊」。
+- **#106《放課後シンデレラ本体》PASS**：序章选择「进入序章」(1124,793) → 中文对白「阳佳「衣服上都是纳豆味」」。
+- **#127《王様恋愛》PASS**：启动后直接进入中文对白「【壁】「别指望我夸你」」。
+- **#130《纯白交响曲 SANA EDITION》PASS**：自动识别中文剧情「…別碰我的美羽學姐!」。
+- **#129《纯白交响曲 Remake for FHD》PASS**：标题 New Game (2438,914) → 中文旁白「——女孩是什么颜色，男孩又是什么颜色呢？天空是蓝色。青山是绿色。」。
+- **#117《玉响未来》PASS**：标题「从头开始」(560,1741) → 中文旁白「但是，如果有旅人到访这片土地，一定能感觉到山下所没有的异乡气息。」。
+- **#126《流景之海的艾佩理雅》PASS**：测试脚本 `prepare_stage.py` 的 `EXCLUDE_SUBSTRS` 误排除了必需的 `save_cn` 空存档目录导致启动即退；移除该排除后启动，标题 `>start_` (190,1227) → 中文旁白「雪安静地下着。好像要把一切都染上自己的颜色。」。
+
+**复测仍未通过**：#100（启动汉化声明框乱码，勾选并点 OK 后黑屏）、#120（分辨率不足提示后点 OK 退出）、#92（黑屏）、#96（启动即退）、#7（FONTCHANGER 乱码）、#65（KiriKiri 黑屏）、#110（StringReloads/.NET 包装）、#116（字体设置按钮无响应）。
+
+**验证方式**：真机截图/OCR 手动确认；当前 130 款全部有记录：PASS 79、FAIL 49、NO_CN 2（#16/#21）、ERROR 0。
+
+
+## 89. 2026-12-26：继续复测新增 #43/#67/#91 通过，#76 标为 NO_CN
+
+- **#91《将军大人芳华正茂》PASS**：标题 GAME START (686,1036) → SCENARIO SELECT「PROLOGUE」(457,552) → 中文旁白「夜风伴着湿气抚过脸颊，带走浮在河面上的樱花。」。
+- **#67《genesis》PASS**：当前构建直接启动到中文对白「舜「早上好」」（此前黑屏）。
+- **#43《向日葵的教会与长长的暑假》PASS**：当前构建直接进入中文旁白「『胧白教会即将到站』，车上的广播这么播报着。不久之后，响起了到站铃。」。
+- **#76《サクラノ刻》→ NO_CN**：目录中只有日文原版（sakuranotoki.exe + iarsys.dll），全盘未找到中文补丁；复测标题 Start 后为日文开场（Opera semiseria），按中文版测试规则标为 NO_CN。
+- 复测仍 FAIL：#73/#68/#30/#92/#96/#100/#120/#22/#28 等仍黑屏/退出/输入无响应；#47 可运行但仍是日文原版（anipani.chs.exe 未加载中文 DLL/DAT，ja_JP 下黑屏）；#94 白屏；#76 已改 NO_CN。
+
+**结果**：130 款全部有记录：PASS 82、FAIL 45、NO_CN 3（#16/#21/#76）、ERROR 0。
+
+
+## 90. 2026-12-26：新增 #119/#122 通过，#109/#113 复测仍为日文/黑屏
+
+- **#122《金辉恋曲四重奏》PASS**：标题 START (960,1764) → SCENARIO SELECT 第一张女主卡 (648,1029) → 中文旁白「可我记得过去——」。
+- **#119《虹彩都市》PASS**：Siglus 启动 logo 点击 → 菜单「最初から」(1532,1052) → 中文旁白「我猶如受到吸引般,有登上山徑。」。（注意：run_one 自动检测曾把启动声明「且使用了部分台灣在地用語」误判为剧情，已手动验证并更正。）
+- **#109《樱之诗》FAIL**：BGI.chs.exe + data01098/02098.arc 可运行，但开场与对白仍为日文（だから、俺は泣かなかったのだろうか？），汉化未生效。
+- **#113《灰色的迷宫》FAIL**：黑屏 98%，约 11% CPU。
+- **#112《灰色的果实》**：源目录内 `灰色的果实_汉化补丁.exe` 为 WinRAR SFX，解压仅得空 `save` 目录；且为 CATSYSTEM2 引擎，与 #41/#111 同类黑屏。
+
+**结果**：130 款全部有记录：PASS 84、FAIL 43、NO_CN 3（#16/#21/#76）、ERROR 0。
+
+
+## 91. 2026-12-26：#10 樱花、萌放 通过（需日文区域）
+
+- **#10《樱花、萌放》PASS**：`SakuraChs.exe` 在 zh_CN 区域下启动即退；强制 `ja_JP.UTF-8`（`/sdcard/torii_locale.txt`）后标题正常显示，点击 NEW GAME (2713,465) → 中文旁白「世界于此，暂且叹息——」。说明 FAVORITE 汉化补丁虽 exe 名带 chs，实际仍需日文区域。
+- **#3《星空のメモリアEH_HD》复测 FAIL**：ja_JP 区域仍半角假名乱码；修改 `save/save.bin` 将字体选为 Sarasa Gothic SC 后文字变化但仍乱码，未解决。
+- **#94《常轨脱离creative》复测 FAIL**：把 `mistakey.kf` 复制到 `ハミダシクリエイティブ/` 后启动即退回 Torii 主界面（白屏）。
+- **#86《喜欢我的话就要说出来！》复测 FAIL**：DirectShow 警告 → 字体警告 → 确定后纯白/灰屏（mean 213）。
+- **#1《DRACU-RIOT!》/#97/#113**：复测仍黑屏或启动即退。
+- **#109《樱之诗》**：BGI.chs.exe 可运行但正文日文，汉化未生效。
+
+**结果**：130 款全部有记录：PASS 85、FAIL 42、NO_CN 3（#16/#21/#76）、ERROR 0。
+
+
+## 92. 2026-12-26：继续复测（暂无新增通过）与几项定位进展
+
+- **#22《ライムライト・レモネードジャム》**：把游戏自带的 `Version.dll` 代理替换为原生 syswow64 `version.dll` 后，`GetProcAddress Failed!` 对话框消失；用原版 `limelight_lj.exe` + `tran.xp3` 改名 `patch.xp3` 能进标题/剧情，但文本仍为日文（「そこは熱気に満ちあふれていた。」）；`limelight_lj_Crack.exe` 会报 `Malformed exe/dll detected`。中文补丁仍未生效。
+- **#115《爱因斯坦携爱敬上》**：保留 `补丁/` 子目录 + `SiglusEngine.exe` 走 `ToriiSiglusCompat` 注入路径，中文标题画面正常（「爱因斯坦携爱敬上 / 绿茶汉化组」），点击 PROLOGUE (278,918) 进入教室场景且有中文 UI，但仍无正文文字、点击不推进（疑似隐藏的字体选择弹窗）。
+- **#65《cloverdays plus》**：补 `video_cn.xp3` 后仍 KiriKiri 中文菜单栏 + 黑屏 93%。
+- **#123《闪耀青春追逐记》**：标题画面可见但无菜单，点击画面后进程退出。
+- **#70《牵绊闪耀的恋之伊吕波》**：GAME START (354,590) → 路线锁定提示 → 正文全部 `?????`（游戏字体缺中文字形）。
+- **#4《星空のメモリア_HD》**：当前构建能渲染标题/制作名单但半角假名乱码（同 #3 FAVORITE HD 问题）。
+
+**结果**：130 款全部有记录：PASS 85、FAIL 42、NO_CN 3（#16/#21/#76）、ERROR 0。
+
+
+## 93. 2026-12-26：ToriiFontSetup 扫描 dat 字体目录；#116 字体告警绕过
+
+**问题**：Siglus 游戏把随包字体放在 `dat/font01.ttf`、`dat/font02.ttf`、`dat/*.otf`，`ToriiFontSetup.ensureGameFonts()` 只扫描根目录与 font/Fonts/fonts/Font/字体，导致 #116《爱因斯坦携爱敬上 APOLLOCRISIS》启动出现「フォントが見つかりません（当前字体：モトヤLマルベ）」字体告警，#115 同类。
+
+**做法**：`ensureGameFonts()` 的扫描目录增加 `dat`。真机日志确认 `font01.ttf -> [MotoyaLMaru, MotoyaLMaru W3 mono]`、`font02.ttf -> [MotoyaLCedar, MotoyaLCedar W3 mono]` 与 `KaiGenSP.ttf`、`QingYuanSP.ttf` 均复制并注册成功。
+
+**验证方式**：`assembleRelease -PtoriiCodeOnly` 通过并安装。复测 #116：中文标题正常，点击 APOLLOCRISIS 后字体告警的「いいえ」可绕过字体设置进入游戏场景，但场景仅显示天空与 UI、无正文且点击不推进（仍 FAIL，疑似开场动画/焦点问题）；#115 未变（PROLOGUE 教室无正文）。当前 PASS 85、FAIL 42、NO_CN 3（#16/#21/#76）、ERROR 0。
+
+
+## 94. 2026-12-26：#116 字体告警深入排查与回退
+
+**尝试**：
+- `ToriiFontSetup.ensureGameFonts()` 增加扫描 `dat` 目录，真机确认 #116 的 `dat/font01.ttf`（MotoyaLMaru）、`font02.ttf`（MotoyaLCedar）、`KaiGenSP.ttf`、`QingYuanSP.ttf` 被复制注册。
+- 用 fontTools 把 font01/02 的 name 表 family/full 改成日文名「モトヤLマルベリ3等幅 / モトヤLシータ゛3等幅」，并加入 FontSubstitutes 映射回英文名；字体告警仍显示「現在のフォント: モトヤLマルベリ3等幅」，点「いいえ」可进入游戏场景（房间/天空背景 + UI），但始终无正文文字、点击不推进。
+
+**处理**：这些改动未带来通过且可能影响已通过游戏（#119/#122 也带 dat 字体），已全部回退（恢复 `dat` 扫描前的 FONT_SUBSTITUTES/目录列表与 SPECIAL 116），重新构建安装已知可用 APK。
+
+**结果**：PASS 85、FAIL 42、NO_CN 3（#16/#21/#76）、ERROR 0。
+
+
+## 95. 2026-12-26：#114 wined3d 对照、#90 ja 区域、#49 GPT4o exe 复测
+
+- **#114《灵感满溢的甜蜜创想凸》**：临时加入 `/sdcard/torii_dxwrapper` 调试开关强制 wined3d，结果标题/STORY SELECT 都不再渲染（黑屏 98%），DXVK 下至少能显示标题与剧情选择；调试开关与 wined3d 改动已回退并恢复已知可用 APK。
+- **#90《将军大人正值妙龄FD》**：强制 ja_JP 区域后补丁 exe 仍直接退回主界面。
+- **#49《D.C.4 Sweet Harmony》**：改用 `DC4_SH-GPT4o.exe` 启动，标题正常，START → 女主角书籍选择；点击书后进入黑屏 99%（约 11% CPU），仍未解决。
+- 其余 #115/#116/#22/#65/#70/#123/#4 等维持 FAIL。
+
+**结果**：PASS 85、FAIL 42、NO_CN 3（#16/#21/#76）、ERROR 0。
+
+
+## 96. 2026-12-26：FAVORITE HD 三款通过（#3/#4/#9）——FVPLoaderGui 包装器 + Sarasa 存档
+
+**问题**：#3《星空のメモリアEH_HD》、#4《星空のメモリア_HD》、#9《映入红瞳的世界 HD》此前直接启动 `*_HD.exe` 时正文为半角假名乱码或黑屏。补丁说明要求运行 `_StartGameZH.bat`（`FVPLoaderGui.exe <exe>`）并在游戏设置选择 Sarasa Gothic 字体。
+
+**做法（测试脚本 staging）**：
+- #3/#4：把 `save/save.bin` 末尾字体名从 `ＭＳ ゴシック`（CP932，长度 14）替换为 `Sarasa Gothic SC`（长度 16），并改由 `FVPLoaderGui.exe` 启动（`FVPLOG.ini` 中已有目标 exe）；保持 zh_CN locale。
+- #9：其 `save.bin` 已选 `メイリオ`，仅改为 `FVPLoaderGui.exe` 启动即可。
+
+**验证方式**：真机手动确认：
+- #3：显示中文旁白「那一夜，我和他许下了约定。」→ PASS。
+- #4：标题 GAME START (2248,1638) → 中文旁白可见（「如果要找出我们……那就是当时……的初吻」）→ PASS。
+- #9：启动后直接显示中文旁白「海风拂过。」→ PASS。
+- #7 仍 FAIL：LE=0+删 LocaleEmulator.dll 启动器直接退出；保留 stub 并强制 zh_CN 时 loader 停在 0% CPU 不拉起子进程；ja_JP 下子进程可启动但正文仍乱码。为排查给 `resolveLaunchLocale()`/envVars 增加「torii_locale.txt 调试 locale 可覆盖 LocaleEmulator 强制 ja_JP」的行为。
+
+**结果**：130 款全部有记录：PASS 88、FAIL 39、NO_CN 3（#16/#21/#76）、ERROR 0。
+
+
+## 97. 2026-12-26：#7 星辰恋曲的白色永恒 深入排查（仍未通过）
+
+**尝试**：
+- 加 +loaddll/+seh 日志：确认 `WhiteEternityCHS.exe` 加载 `FONTCHANGER.dll` 并拉起 `WhiteEternity_FHD.exe`；但即使 hook.ini `DEBUG=1`，日志中没有任何 FONTCHANGER 的 OutputDebugString 输出。
+- 加 +font 日志：`snow.ttf` 已注册为 family `snow`，但游戏进程只选择 `System`/`Tahoma`，从未请求 `snow`，说明 FONTCHANGER 的字体钩子没有生效或配置未读到。
+- 修改 hook.ini：`FONTFILENAME=C:\windows\Fonts\snow.ttf`、`CHANGECHARSET=134` 均无变化；`LE=0` 并删除 `LocaleEmulator.dll` 启动器直接退回主界面；保留 stub 且强制 zh_CN 时 loader 停在 0% CPU 循环拉起自身、不启动子进程。
+- 用 `torii_inject.exe` 直接注入 `WhiteEternity_FHD.exe + FONTCHANGER.dll`：子进程启动但黑屏（可能缺少 loader 的环境/参数）。
+- 删除从 #3 混入的 `HoshimemoEH_HD.*`、`FVPLoaderGui.exe`、`FVPLOADER/FVPKernel/FVPLOG.ini` 后子进程可启动但黑屏 96%，说明 FVPKernel 等文件是必要的；已恢复原始 staging。
+- 期间给 `resolveLaunchLocale()`/envVars 增加了「torii_locale.txt 调试 locale 覆盖 LocaleEmulator 强制 ja_JP」的行为（仅调试开关触发）。
+
+**结果**：PASS 88、FAIL 39、NO_CN 3（#16/#21/#76）、ERROR 0。
+
+
+## 98. 2026-12-26：#116 / #86 尝试 torii_nomovie 禁用 DirectShow
+
+- **#116《APOLLOCRISIS》**：加 `/sdcard/torii_nomovie`（quartz/amstream/mciqtz32 禁用）后，字体告警 →「いいえ」仍进入房间场景但无正文、点击不推进，无变化。
+- **#86《喜欢我的话就要说出来！》**：加 torii_nomovie 后直接退回 Torii 主界面（不再弹 DirectShow 警告），仍未通过。
+- 两个调试文件均已清理，设备回到主界面。
+
+**结果**：PASS 88、FAIL 39、NO_CN 3（#16/#21/#76）、ERROR 0。
+
+
+## 99. 2026-12-26：#47 AnimalxPanic 直接注入 anipani.chs.dll 尝试
+
+**尝试**：为 `anipani.chs.exe` Loader 增加 `torii_inject.exe` 包装（直接 `anipani.exe + anipani.chs.dll` 注入），真机确认 `chs dll injector: anipani.exe + anipani.chs.dll` 生效、`anipani.exe` 被拉起，但标题/免责声明/剧情仍是日文原版；说明该汉化 DLL 需要 Loader 额外初始化/参数，单纯 LoadLibrary 不够。未验证有效的包装代码已回退并恢复已知可用 APK。
+
+**结果**：PASS 88、FAIL 39、NO_CN 3（#16/#21/#76）、ERROR 0。
+
+
+## 100. 2026-12-26：#79 ラブピカルポッピー！ 标为 NO_CN
+
+**核实**：源目录内没有任何中文补丁文件（仅日文原版 `ラブピカルポッピー！.exe`、SoftDenchi 破解 `_Crack.exe`、`winmm.dll` 及大量 BGI 脚本/资源）。用 `_Crack.exe` 启动可正常进入日文标题与姓名输入框，但无中文版本可用，按中文版测试规则改为 NO_CN。
+
+**结果**：130 款全部有记录：PASS 88、FAIL 38、NO_CN 4（#16/#21/#76/#79）、ERROR 0。
+
+
+## 101. 2026-12-26：Artemis 引擎默认 1920×1080 虚拟桌面；#58 NUKITASHI2 通过
+
+**问题**：#58《NUKITASHI2》标题画面能显示，但点击 NEWGAME/CONFIG/EXIT 全部无反应。窗口日志显示游戏窗口建在 450,235、尺寸 1292×732，比 1280×720 的虚拟桌面还大；Wine 会把客户区裁到桌面范围，鼠标坐标被钳制，按钮永远点不到。把 X 窗口挪到 0,0 或缩到 1280×720 都不能解决（Wine 不接受越界/缩小的窗口几何）。
+
+**做法**：
+- 引擎识别：Artemis 特征从「`system.ini` + `.pfs`」放宽为存在 `.pfs`（全库 10 个带 `.pfs` 的游戏均为 Artemis）；`ToriiEngineDetector.ensure()` 对缓存为兜底值 `PC` 的条目重新检测并回写，老用户无需重新导入即可自愈。
+- 屏幕尺寸：`XServerDisplayActivity.resolveDefaultScreenSize()` 对 `EngineType.ARTEMIS` 返回 `1920x1080`；Artemis 不读取也不写入「学到的窗口尺寸」（窗口尺寸随桌面变化，学了会互相打架）。显式单游戏分辨率覆盖仍优先。
+- 调试开关 `/sdcard/torii_screensize` 保留，便于后续排查分辨率问题。
+
+**验证方式**：真机默认配置（无调试文件）重新启动已缓存为 PC 的 #58：日志 `engine=ARTEMIS`，桌面 1920×1080，窗口 1695×976 正常落入桌面；NEWGAME (552,1715) → SCENARIOS → 奈奈濑后记 (1478,952) → 牢房场景 → 中文对话「假面舞会·S：所以说——之前那个“作战”进展得顺利吗？」→ PASS。
+
+**结果**：PASS 89、FAIL 37、NO_CN 4（#16/#21/#76/#79）、ERROR 0。
+
+
+## 102. 2026-12-26：#114 灵感满溢的甜蜜创想凸 通过 —— 跳过 EVR 动画 + 自动 Alt+Enter 全屏渲染
+
+**问题**：#114（Artemis 64 位，D3D11）启动后卡在灰/白屏，标题与菜单都不渲染。用 `torii_file_trace` + `WINEDEBUG` 定位到两个问题：
+1. 启动时播 `movie/logo.wmv`，Wine 的 EVR 滤镜（`evr.dll` + `quartz.dll`）无限循环 `filter_media_event_sink_Notify`，画面一直停在灰屏；`torii_nomovie`（禁用 quartz）会让游戏直接退出。
+2. 隐藏 movie 目录后能推进到标题，但窗口模式画面仍是纯白（窗口实际为 1920×1080 桌面 + 12px 边框 = 1932×1092）；按 Alt+Enter 切到真正的 1920×1080 全屏后，中文标题、STORY SELECT、正文全部正常渲染。
+
+**做法**：
+- `ToriiGameCompat.prepare()` 新增 `prepareArtemisMovie()`：Artemis 引擎且 `movie*/` 目录里含 `.wmv` 时，把 `movie` 改名为 `movie_torii_disabled`（引擎按「没有动画」跳过），并在 `Result` 标记 `needsFullscreenToggle`。
+- `XServerDisplayActivity`：带该标记时在窗口 map 后按 20s/30s/…/110s 多个时间点检查主窗口，只要窗口仍比桌面大（1932×1092）就注入 Alt+Enter；切成 1920×1080 后自动停止，不再重复发送。
+- 移除排查期间加的临时调试开关（torii_hide_movie / torii_save114 / torii_listdir / torii_dxvk / torii_dxvk_log / torii_ascii_alias）。
+
+**验证方式**：真机默认配置（ARTEMIS 默认 1920×1080、zh_CN、无任何调试文件）重新启动 #114：20s 日志 `forced fullscreen Alt+Enter win=1932x1092`，标题正常；START (168,457) → STORY SELECT → AMERI RYUUKAN (400,1143) → 选项 (1486,1124) → 中文旁白「志愿活动的合宿结束后，经过不眠不休的努力，我在蚁营里的「总国力」总算恢复到了一定程度。」→ PASS。
+
+**结果**：PASS 91、FAIL 35、NO_CN 4（#16/#21/#76/#79）、ERROR 0。
+
+
+## 103. 2026-12-26：#70 牵绊闪耀的恋之伊吕波 v2.0 通过 —— 中文游戏名 exe 的 locale 识别
+
+**问题**：#70 标题正常，但 GAME START 后正文全部渲染成 `????????`。日志显示 `locale=ja_JP.UTF-8 engine=PC`：汉化补丁把 exe 改名成简体中文游戏名 `牵绊闪耀的恋之伊吕波.exe`（原名 `mekuiro.exe`），`ToriiEnginePolicy.looksChinesePatched()` 只认 `chs/cn/汉化/中文/gpt` 等后缀和 PE 版本信息，没有识别出这是中文补丁 exe，于是按 CP932 启动，补丁文本里的简体字被转成 `?`。用 `/sdcard/torii_locale.txt` 强制 `zh_CN.UTF-8` 后正文立刻正常显示中文。
+
+**做法**：`ToriiEnginePolicy.looksChinesePatched()` 增加对 exe 文件名（不含扩展名）的检查：文件名里出现简体专用字（`SIMPLIFIED_MARKERS`，补充了「牵绊闪吕纸术华龙图线战云」等，排除中日同形的「体」）即判定为中文补丁 exe，使用 `zh_CN.UTF-8`。
+
+**验证方式**：`assembleRelease -PtoriiCodeOnly` 通过并安装；真机默认配置（无调试 locale）重新启动 #70，日志 `locale=zh_CN.UTF-8`；CAUTION 画面点击 → CRYSTALiA splash → 标题 GAME START (362,590) → 中文旁白「新渡户稻造在他的著作中这么写道：」→ PASS。
+
+**结果**：PASS 92、FAIL 34、NO_CN 4（#16/#21/#76/#79）、ERROR 0。
+
+
+## 104. 2026-12-26：#100 / #1 / #31 排查记录（仍未通过）
+
+- **#100《想要传达给你的爱恋》**：X'moe 汉化补丁 `Koikake_chs.exe` 启动后会拉起 `Koikake.exe`，黑屏且进程 0% CPU；按旧记录的坐标盲点公告框「复选框 (392,983) + OK (1554,1436)」后进程退出。`torii_file_trace` 显示游戏从 `.torii_run` ASCII 别名目录能读到 `Config.int`/`sena.moe`/dll 并创建 `Documents\Us_track\Koikake_chs\save\`，但随后不再有文件访问。强制 ASCII 别名（zh_CN）也会在数秒内退出。未解决。
+- **#1《DRACU-RIOT!》/#31《纸上魔法使》**：KiriKiri 2 旧引擎，窗口标题/中文菜单栏正常但客户区全黑；`torii_file_trace` 显示游戏加载 `syswow64/ddraw.dll` 后走 `wined3d.dll` + `opengl32.dll`（`fixme:ddraw:DirectDrawEnumerateExA`）。真机无桌面 GL，DirectDraw→wined3d→OpenGL 路径无法出画面。尝试用调试开关把 `ddrawWrapper` 切到 `cnc-ddraw`（提取 `syswow64/ddraw.dll`），窗口尺寸有变化但客户区仍黑，未确认 cnc-ddraw 是否真正被加载。临时调试开关已移除。
+- 其余未通过项保持 FAIL；本轮结束状态：PASS 92、FAIL 34、NO_CN 4（#16/#21/#76/#79）、ERROR 0。
+
+
+## 105. 2026-12-26：构建降载 + wined3d 渲染器注册表自检
+
+- **build.ps1**：本机构建改用 `--no-parallel --max-workers=1`、`-Dorg.gradle.jvmargs=-Xmx3g`、Kotlin 编译器 in-process，并以 BelowNormal 优先级运行，避免构建把用户电脑拖卡（CI 不受影响）。
+- **forceWined3dSoftwareRenderer()**：不再只信任容器 extra 缓存，改为直接检查 `user.reg` 里 `Software\Wine\Direct3D\renderer` 的实际值，缺失/不一致时补写。真机确认当前已是 `vulkan`；#30《求神太多我的未来糟糕了》复测仍黑屏并退出（KiriKiri 旧引擎 ddraw 渲染问题未解）。PASS 92、FAIL 34、NO_CN 4。
+
+
+## 106. 2026-12-26：BGI/Ethornell 默认 1920×1080 + 自动 Alt+Enter 全屏；#56 Making Lovers FD 通过
+
+**问题**：#56 在 1280×720 桌面上能渲染中文姓名输入框，但点击「输入完了」/Enter 全无反应。日志显示 BGI 窗口固定约 1286×745（1280×720 客户区 + 边框），比桌面大，Wine 裁剪客户区/挪窗后输入坐标错位；把桌面改大后窗口能完整放下且点击恢复，但窗口只占桌面一角（且贴着右下边缘时点击仍会失效），需要 Alt+Enter 切到 1920×1080 全屏才铺满并稳定响应。
+
+**做法**：
+- `resolveDefaultScreenSize()` 对 `EngineType.ETHORNELL` 返回 `1920x1080`；ETHORNELL 不读也不写「学到的窗口尺寸」。
+- `ToriiGameCompat.prepare()` 对 ETHORNELL 设置 `needsFullscreenToggle = true`，复用 #114 的定时 Alt+Enter：条件改为「窗口比桌面大」或「主窗口还没铺满桌面」时发送，切到全屏（1920×1080）后自动停止。
+- `forceWined3dSoftwareRenderer()` 改为直接校验 `user.reg` 里 `renderer` 实际值（见 105）。
+
+**验证方式**：真机默认配置（无调试文件）启动 #56：日志 `engine=ETHORNELL`、20s 时 `forced fullscreen Alt+Enter win=1286x745`，标题全屏铺满；StartGame (2096,800) → 姓名输入「输入完了」(2286,1493) → 「好的」(1276,1086) → 选女主 (876,1067) → 发型「正常的发型」(945,1448) → 中文旁白「玲奈：前辈，虽然我总是在说我这样那样不行什么的，但我也……」→ PASS。
+
+**结果**：PASS 93、FAIL 33、NO_CN 4（#16/#21/#76/#79）、ERROR 0。
+
+
+## 107. 2026-12-26：#69 unless_terminalia 复测（YU-RIS 引擎，仍未通过）
+
+- 引擎识别为 `YURIS`（根目录有 `yscfg.dat`/`YSPNG.DLL`/`unless_terminalia.exe`，与 BGI 无关；BGI 子目录是附带的另一款游戏）。
+- 默认 1280×720 桌面：窗口 1245×723（高度超出 3px），标题可渲染但点击/键盘无响应。
+- 用调试分辨率 1920×1080：窗口约 1295×745 黑屏；1280×724：窗口贴合桌面但同样黑屏。三种分辨率均无法进入标题菜单，维持 FAIL，设备已清理。
+- 当前累计：PASS 93、FAIL 33、NO_CN 4（#16/#21/#76/#79）、ERROR 0。
+
+
+## 108. 2026-12-26：#92 / #109 复测（仍未通过）
+
+- **#92《巧克甜恋》**：新 ETHORNELL 默认 1920×1080 + 自动 Alt+Enter 后窗口能全屏，但 ja_JP 下进程直接退回主界面；强制 zh_CN 后弹出 BGI 脚本错误框 `msgwndctrl._bp IP $000002F3 Instruction $9188`（老 BGI 字体/脚本兼容问题），未解决。测试脚本未保留特殊 staging。
+- **#109《樱之诗》**：在 `prepare_stage.py` 增加 SPECIAL 109，复制汉化补丁测试 1.1 的 `BGI.chs.exe` + `data01098.arc` + `data02098.260`（02098.arc）；真机全屏后开场樱花场景正常、点击可推进，但正文仍是日文（「ただ、舞い散る桜を見ている。」）。补丁 exe 为加壳 32MB（非 Enigma Virtual Box），汉化 arc 未生效，未解决。
+- 当前累计：PASS 93、FAIL 33、NO_CN 4（#16/#21/#76/#79）、ERROR 0。
+
+
+## 109. 2026-12-26：#75 オトメ世界の歩き方 version.dll 代理实验（已回退，仍未通过）
+
+- **尝试**：游戏目录自带 37KB AheadLib 风格 `version.dll` 代理（导出 GetFileVersionInfoByHandle 等并转发到系统 version.dll）。尝试在 `ToriiGameCompat` 里用内置原生 Windows `runtimes/syswow64/version.dll` 替换它（原文件备份为 `version.dll.torii_bak`）。
+- **结果**：真机确认替换生效（`replaced version.dll proxy with native version.dll`），`无法找到函数 GetFileVersionInfoByHandle` 对话框不再出现，但游戏（KiriKiri，`otomeki.exe`）改为静默退出（ja_JP / zh_CN 均如此）——该代理同时承担补丁加载器职责（hook.ini → FONTCHANGER.dll / unencrypted.dll），替换后补丁/破解链路失效。
+- **处理**：已回退替换逻辑并重新构建安装；#75 维持 FAIL，设备已清理。当前累计：PASS 93、FAIL 33、NO_CN 4（#16/#21/#76/#79）、ERROR 0。
+
+
+## 110. 2026-12-27：#90 将军大人正值妙龄FD EVB 解包实验（已回退，仍未通过）
+
+- 发现补丁 `shogun_fd_cn.exe`（170MB）是 Enigma Virtual Box 加壳，`.enigma1` 里带 811 个虚拟文件（`shogun_fd_cn/` 下的中文 `.ks.scn` 脚本、字体、标题图、`ed_mit.wmv` 等共 165MB）。用 WSL evbunpack 解包后放进测试 staging 的 `shogun_fd_cn/` 目录重测。
+- 结果：补丁 exe 能加载 `shogun_fd_cn.dll` 与插件（PackinOne.dll / KAGParserEx.dll），随后在 kernel32 内 `EXCEPTION_ACCESS_VIOLATION`（读 0x35E0A44）崩溃退出；游戏仍退回主界面。
+- 临时把 `ToriiEnigmaCompat.MAX_EXE_BYTES` 调到 256MB 也未在真机触发解包（EVB VFS 解析不兼容该版本），已回退为 128MB 并重新构建安装；SPECIAL 90 保留了解包文件复制（测试脚本）。当前累计：PASS 93、FAIL 33、NO_CN 4、ERROR 0。
+
+
+## 111. 2026-12-27：#97 恋慕之心的交织方式 ～愿交织的思念永恒～ 复测（仍未通过）
+
+- `ToriiEnginePolicy` 简体字标记补充「愿/织」：中文 exe 名现在能自动识别为 `zh_CN.UTF-8`，不再走 ASCII 别名改名；#97 从「立即退出」变为进程存活（约 7–11% CPU）但黑屏。
+- `+file` 日志显示 exe 加载 `d3d9.dll`(DXVK)、`d3dx9_43.dll`、`ddraw.dll → wined3d.dll → opengl32.dll`；尝试调试开关 `ddrawWrapper=cnc-ddraw` 后仍黑屏（`/sdcard/torii_ddraw` 调试开关保留）。
+- 设备已清理；当前累计：PASS 93、FAIL 33、NO_CN 4（#16/#21/#76/#79）、ERROR 0。
+
+
+## 112. 2026-12-27：#123 闪耀青春追逐记 EVB 解包实验（已回退，仍未通过）
+
+- 发现中文补丁 `闪耀青春追逐记.exe`（87MB）是 Enigma Virtual Box 加壳（`.enigma1`），VFS 共 1516 个文件 / 187MB：`Project/`（中文脚本、AppConfig.tjs、字体等）、`addition/staff.png`、`krkrpatch.dll`。
+- 真机启动时 `ToriiEnigmaCompat` 成功解出 1515 个非 dll 文件（日志 `extracted 1515 Enigma virtual file(s)`）；临时放开 `.dll` 限制后补解出 `krkrpatch.dll`（`extracted 1`）。
+- 结果：补丁文件解出后游戏进程 92% CPU 运行十几秒后以 C++ 异常（`e06d7363`）退出；未解包前则是「标题画面可见但无菜单，点击退出」。`.dll` 提取放开未带来通过且可能影响其他 EVB 游戏，已回退为跳过 exe/dll 并重新构建安装。设备已清理；当前累计：PASS 93、FAIL 33、NO_CN 4、ERROR 0。
+
+
+## 113. 2026-12-27：发现 cnc-ddraw 在精简 APK 中从未真正生效（#31 复测仍黑）
+
+- 精简 APK（`-PtoriiCodeOnly`）会剔掉 `*.tzst`，`dxwrapper/cnc-ddraw-6.6/ddraw.tzst` 只存在于 RuntimePack；真机 RuntimePack 的 `dxwrapper/` 里只有 d7vk/d8vk/dxvk/vkd3d，**没有 cnc-ddraw-6.6**。因此 `ddrawWrapper=cnc-ddraw` 时 `ddraw.tzst` 提取静默失败，syswow64/ddraw.dll 一直是 Wine 内置版（466944 字节），此前 cnc-ddraw 测试全部无效。
+- 手动把 `cnc-ddraw-6.6`（ddraw.tzst/ini/Shaders）推进 RuntimePack 后复测 #31：`ddrawLen=378880`（cnc-ddraw 真正装上），但 KiriKiri 窗口仍只有中文菜单栏、客户区全黑（进程 0% CPU），说明 #31 的黑屏不只是 ddraw 渲染问题。
+- 测试用的 `/sdcard/torii_ddraw` 调试开关、ddraw 长度日志、marker 重试逻辑与 RuntimePack 临时文件均已清理/回退，APK 已重新构建安装。当前累计：PASS 93、FAIL 33、NO_CN 4、ERROR 0。
+
+
+## 114. 2026-12-27：#41 kokonatsu 在 cnc-ddraw 真正生效下复测（仍黑屏）
+
+- 把 `cnc-ddraw-6.6` 推进 RuntimePack 并确认容器里 `syswow64/ddraw.dll` 已是 cnc-ddraw（cacheId `...-cnc-ddraw`，`changed=false`）后复测 #41《kokonatsu》（CATSYSTEM2，ja_JP）：进程存活（约 7–11% CPU，256MB 内存）但画面仍全黑，无窗口内容。
+- 结论：CATSYSTEM2 黑屏也不是单纯 DirectDraw→wined3d GL 的问题，cnc-ddraw 不能解决；临时调试开关、RuntimePack 临时文件已清理，APK 重新构建安装。当前累计：PASS 93、FAIL 33、NO_CN 4、ERROR 0。
+
+
+## 115. 2026-12-27：#116 爱因斯坦携爱敬上 APOLLOCRISIS 复测（Siglus，仍黑屏）
+
+- 汉化补丁 004_220428 自带 `SiglusEngine_cn_220428.exe` + `Scene.cpk`/`Gameexe.cpk`/`einsteinAP.cpk`/`dat/`，不是 SiglusUniversalPatch 注入路径（根目录没有该 DLL，ToriiSiglusCompat 不介入）。
+- 真机启动后窗口黑屏、进程约 11% CPU；`torii_file_trace` 12 秒写了 37.9 万行，绝大多数是反复打开 `\??\NUL`，末尾才读到 `einsteinap.cpk`/`Scene.cpk`/`dat/mode.cgm`/`tcdata.tcr`/`savedata/*.sav`；缺失文件里有 `SiglusDebugger3.dll` 和 `SiglusEngine_cn_220428.JPN/.JP`。疑似引擎卡在 NUL 循环里，未解决，设备已清理。
+- 当前累计：PASS 93、FAIL 33、NO_CN 4、ERROR 0。
+
+
+## 116. 2026-12-27：#100 想要传达给你的爱恋 ja_JP 复测（仍黑屏）
+
+- 强制 `ja_JP.UTF-8` 后 `Koikake_chs.exe` 直接退出（无 Koikake.exe 进程），黑屏；此前记录的「可见的乱码公告框」在当前精简包 + RuntimePack 环境下无法复现。未解决，设备已清理。当前累计：PASS 93、FAIL 33、NO_CN 4、ERROR 0。
+
+
+## 117. 2026-12-27：#115 爱因斯坦携爱敬上 zh_CN 复测（更差，仍黑屏）
+
+- ToriiSiglusCompat 合并 `补丁/Einstein Final Patch` 并注入 `SiglusEngine.exe` 成功，但强制 `zh_CN.UTF-8` 后直接黑屏（ja_JP 下至少能显示中文标题与 PROLOGUE 教室）。说明 Siglus 补丁仍依赖日文区域，之前「无正文」问题不是 locale 引起。未解决，设备已清理。当前累计：PASS 93、FAIL 33、NO_CN 4、ERROR 0。
+
+
+## 118. 2026-12-27：#86 喜欢我的话就要说出来！ 跳过 movie 复测（仍黑屏）
+
+- `applyMovieSkipSwitch()` 之前只认大写的 `MOVIE` 目录，#86 的视频在 `movie/`（58 个 mpg/wmv）导致 `torii_skip_movie` 无效；已改为大小写不敏感匹配 gameDir 下的 `movie` 目录。
+- 真机带 `/sdcard/torii_skip_movie` 启动 #86：日志 `skipped 58 movie files in .../movie`，进程存活但 0% CPU 全黑（此前是 DirectShow 警告 → 字体警告 → 白屏）；仍未通过，设备已清理。
+- 当前累计：PASS 93、FAIL 33、NO_CN 4、ERROR 0。
+
+
+## 119. 2026-12-27：#68 otorena AI 补丁复测（仍黑屏）
+
+- 之前 staging 选的是原版 `otorena.exe`（`locale=ja_JP`）。改为 AI 补丁的 `otoren_sonnet.exe`（文件名含 sonnet，自动识别 `zh_CN.UTF-8`），并去掉 `patch.tjs` 里引用的不存在插件 `layerExMovie.dll`（原版插件目录只有 csvParser/extrans/fstat/layerExImage/layerExSave/windowEx/krmovie/wumsadp/wuvorbis）。
+- 真机结果：窗口标题变成中文补丁标题「★大小姐的居家辅导教室 claude-3.7-sonnet by 御爱同萌★」，但客户区仍全黑、进程存活，wine err 日志无脚本异常。未解决，设备已清理。当前累计：PASS 93、FAIL 33、NO_CN 4、ERROR 0。
+
+
+## 120. 2026-12-27：#68 otorena 1920×1080 复测（仍黑屏）
+
+- 用 `/sdcard/torii_screensize=1920x1080` 复测 #68（otoren_sonnet.exe + 去掉 layerExMovie 的 patch.tjs，zh_CN）：窗口按 1600×900 级别铺到桌面宽度，但客户区仍全黑，进程运行。1920 桌面不能解决。设备已清理。当前累计：PASS 93、FAIL 33、NO_CN 4、ERROR 0。
+
+
+## 121. 2026-12-27：#54 Magical_Charming 在 Ethornell 1920+自动全屏下复测（仍黑屏）
+
+- 新 ETHORNELL 默认 1920×1080 + 定时 Alt+Enter 已生效（日志多次 `forced fullscreen Alt+Enter win=1286x745`，20/30/40s 三次），但游戏不响应 Alt+Enter（窗口始终 1286×745），进程约 52% CPU 持续空转、画面全黑，仍卡在 BGI 字体/初始化阶段。未解决，设备已清理。当前累计：PASS 93、FAIL 33、NO_CN 4、ERROR 0。
+
+
+## 122. 2026-12-27：清理共享 prefix 里残留的其他游戏字体（#54 复测仍黑）
+
+- **发现**：Torii 所有游戏共用一个 Wine prefix，`ToriiFontSetup.ensureGameFonts()` 会把各游戏目录里的字体复制进 `drive_c/windows/Fonts` 并写注册表，但从不清理；之前测试 #41 留下的 `MSGothic_SimHei_cnjp.ttf`（family 也叫 MS Gothic/ＭＳ ゴシック）等 42 个游戏字体一直残留在 prefix 里，可能污染后面游戏的字体匹配。
+- **做法**：`ensureGameFonts()` 改为先收集当前游戏字体名，把 Fonts 目录里不属于当前游戏的普通字体文件（rootfs/系统字体都是符号链接，不受影响）删掉，并用 `ToriiRegistryFile.removeStringValuesByData()` 清理 system.reg/user.reg 的 Fonts 注册，再调用 `ensureSystemFonts()` 补回系统字体链接。
+- **验证**：#54 启动日志 `removed stale game font(s): [couri.ttf, ..., MSGothic_SimHei_cnjp.ttf, ...]`（42 个）；但 #54 仍黑屏、约 55% CPU 空转，未解决。设备已清理。当前累计：PASS 93、FAIL 33、NO_CN 4、ERROR 0。
+
+
+## 123. 2026-12-27：#92 巧克甜恋 在字体清理后复测（仍 BGI 错误）
+
+- 默认（ja_JP，`ac_chinese.exe` 未命中中文标记）直接退回主界面；强制 `zh_CN.UTF-8` 后仍弹 BGI 错误框 `msgwndctrl._bp IP $000002F3 Instruction $9188`（与清理共享 prefix 残留字体前一致）。说明该错误不是别的游戏残留字体污染导致。未解决，设备已清理。
+- 当前累计：PASS 93、FAIL 33、NO_CN 4、ERROR 0。
+
+
+## 124. 2026-12-27：#7 星辰恋曲的白色永恒 save.bin 字体 + 直启 FHD 实验（已回退，仍未通过）
+
+- 查到原补丁备份 `汉化补丁备份/` 里有 `snow.ttf`、`WhiteEternity.hcb`、`LoaderDll.dll`、`LocaleEmulator.dll`、`hook.ini`（与根目录一致），并参考 #3/#4 的做法把 `save/save.bin` 末尾字体从 `ＭＳ ゴシック` 改成 `Sarasa Gothic SC`（`\x10\x00Sarasa Gothic SC\x00`），试了直接启动 `WhiteEternity_FHD.exe` 与经 `WhiteEternityCHS.exe`（zh_CN / ja_JP）三种方式。
+- 结果均黑屏（`WhiteEternity_FHD.exe` 存活、约 4% CPU），wine err 日志无异常；`snow.ttf` 注册返回 false、`Sarasa Gothic SC` 注册成功。未解决，SPECIAL 7 已恢复原样，设备已清理。
+- 当前累计：PASS 93、FAIL 33、NO_CN 4、ERROR 0。
+
+
+## 125. 2026-12-27：#47 AnimalxPanic 加载细节（原生 version.dll / 补丁 DLL / 日文标题）
+
+- 带 `+file,+loaddll` 追踪 #47：`anipani.chs.exe`（Loader）先后加载 `anipani.chs.dat`（作为主镜像映射到 0x400000）与 `anipani.chs.dll`（native），但 `VERSION.dll` 走的是 Wine builtin；标题画面已经是中文视口全屏，但菜单文字仍是日文（前回の続きから / 最初から始める…）。
+- 试把内置原生 `runtimes/syswow64/version.dll` 复制到游戏目录（调试开关 `torii_native_version`）：确认 `Loaded C:\Galgame\AnimalxPanic\VERSION.dll: native` 成功，但标题仍是日文，说明补丁 DLL 失效原因不在 version.dll。调试开关已移除，APK 重新构建安装，设备已清理。
+- 另发现 `RuntimeDllInstaller.install()` 每次启动都有 4 个文件复制失败日志（syswow64/mfc42.dll、mfc42u.dll、mfc71.dll、vccorlib120.dll），后续可单独排查。
+- 当前累计：PASS 93、FAIL 33、NO_CN 4、ERROR 0。
+
+
+## 126. 2026-12-27：修复 RuntimeDllInstaller 资产路径 bug（mfc42/mfc42u/mfc71/vccorlib120 一直装不上）
+
+- **根因**：`RuntimeDllInstaller.install()` 调用 `assetLength()`/`copyAsset()` 时传的是 `dir + "/" + name`（如 `syswow64/mfc42.dll`），少了 `runtimes/` 前缀，`AssetManager.open()` 抛 `FileNotFoundException`；已有旧文件因 `assetSize <= 0` 被跳过才没暴露，后来新增的 4 个 DLL（mfc42.dll/mfc42u.dll/mfc71.dll/vccorlib120.dll）每次启动都复制失败。
+- **修复**：改用 `ASSET_ROOT + "/" + dir + "/" + name`；`copyAsset()` 增加失败日志、先清理残留 `.torii_part`、rename 失败也记录。
+- **验证**：真机日志 `runtime dlls installed into .../drive_windows`，4 个 DLL 安装成功；#92 复测仍为 BGI `msgwndctrl._bp IP $000002F3 Instruction $9188` 错误框（与 mfc42 无关）。设备已清理。当前累计：PASS 93、FAIL 33、NO_CN 4、ERROR 0。
+
+
+## 127. 2026-12-27：#110 添いカノ 去掉 StringReloads d3d9 代理复测（仍黑屏 100% CPU）
+
+- 猜测补丁的 `d3d9.dll`（StringReloads .NET 代理）在无 Wine Mono 时让游戏黑屏；staging 删除 `d3d9.dll` 后改用 DXVK 测试：Soikano.exe 仍 100% CPU、黑屏（与前次一致），说明卡死不在 SRL 的 d3d9 代理。SPECIAL 110 已恢复原样，设备已清理。
+- 当前累计：PASS 93、FAIL 33、NO_CN 4、ERROR 0。
+
+
+## 128. 2026-12-27：#94 常轨脱离creative 用未加壳备份 exe 复测（仍退出）
+
+- 发现补丁的 `hamidashi.exe`（196MB）是 Themida 加壳（`.themida/.boot`），`hamidashi.exe.backup`（5.15MB）是未加壳原版 exe。staging 复制 backup 为 `hamidashi_orig.exe` 启动（新 ARTEMIS 识别 + 1920×1080 已生效，日志 `engine=ARTEMIS`）。
+- 真机：`hamidashi_orig.exe` 启动约数秒后静默退出（wine err/seh 无异常记录，经 `.torii_run` 别名目录启动），未进入画面。未解决，SPECIAL 94 已移除，设备已清理。当前累计：PASS 93、FAIL 33、NO_CN 4、ERROR 0。
+
+
+## 129. 2026-12-27：#49 D.C.4 Sweet Harmony 禁 DirectShow 复测（更差，退出）
+
+- 假设选完女主后的黑屏是过场视频卡死，尝试 `/sdcard/torii_nomovie`（quartz=d;amstream=d;mciqtz32=d）启动：原版 `DC4_SH.exe`（ja_JP）与中文补丁 `DC4_SH-GPT4o.exe`（zh_CN）都直接退出无窗口，说明该游戏启动阶段依赖 DirectShow/quartz，禁用不可行。未解决，设备已清理。当前累计：PASS 93、FAIL 33、NO_CN 4、ERROR 0。
+
+
+## 130. 2026-12-27：#47 AnimalxPanic ja_JP 复测（补丁仍未生效）
+
+- 之前已确认 ETHORNELL 1920+自动全屏能让 #47 全屏显示标题（日文）。本轮强制 `ja_JP.UTF-8` 再测：引擎 ETHORNELL、locale=ja_JP，标题仍为日文（前回の続きから/最初から始める…），anipani 进程约 70% CPU。说明补丁失效与 locale（zh_CN/ja_JP）无关。未解决，设备已清理。当前累计：PASS 93、FAIL 33、NO_CN 4、ERROR 0。
+
+
+## 131. 2026-12-27：#86 喜欢我的话就要说出来！ 清理残留字体后复测（退出，仍未通过）
+
+- 日志确认共享 prefix 残留字体清理生效（`removed stale game font(s): [NotoSansSC-Bold.otf]`），但 #86 启动后进程退出、黑屏（未再出现之前的 DirectShow/字体告警），仍未通过。设备已清理。当前累计：PASS 93、FAIL 33、NO_CN 4、ERROR 0。
+
+
+## 132. 2026-12-27：#31 纸上魔法使 改 d7vk（DirectDraw→Vulkan）复测（仍黑屏）
+
+- RuntimePack 里有 `d7vk-2.1.tzst`（syswow64/ddraw.dll），用 `/sdcard/torii_ddraw=d7vk` 调试开关走 D7VK 分支复测 #31：确认 `ddrawWrapper=d7vk`、dxwrapper changed=true 并提取 d7vk；画面仍只有中文菜单栏、客户区全黑，进程随后退出。说明 KiriKiri 2 旧引擎黑屏也不是 ddraw 渲染后端问题。调试开关已移除，APK 重新构建安装，设备已清理。
+- 当前累计：PASS 93、FAIL 33、NO_CN 4、ERROR 0。
+
+
+## 133. 2026-12-27：#31 纸上魔法使 原版 exe 复测（仍失败）
+
+- 尝试绕开加顶栏的 `紙の上の魔法使い_cn.exe`，用原版 `紙の上の魔法使い.exe` + `dtcn.xp3`/`patch.xp3` 启动（ja_JP 与 zh_CN 都试）：进程启动后很快退出、画面全黑（zh_CN 下画面 12541 字节仍无内容），未能进入标题。说明原版 exe 也跑不起来，问题不在 `_cn.exe` 顶栏补丁。SPECIAL 31 已移除，设备已清理。当前累计：PASS 93、FAIL 33、NO_CN 4、ERROR 0。
+
+
+## 134. 2026-12-27：#31 纸上魔法使 改 wined3d GL 渲染器 + EGL 桥复测（仍黑屏）
+
+- 用 `/sdcard/torii_ddraw_gl` 把 wined3d renderer 从 vulkan 切到 gl（配合 rootfs 里的 libEGL 桥）复测 #31：日志确认 `wined3d renderer vulkan -> gl`；画面仍只有中文菜单栏、客户区全黑，进程随后退出。未解决，调试文件已清理，设备已清理。
+- 当前累计：PASS 93、FAIL 33、NO_CN 4、ERROR 0。
+
+
+## 135. 2026-12-27：#97 恋慕之心的交织方式 FD 在 cnc-ddraw 真正生效下复测（仍黑屏）
+
+- 此前 #97 的 cnc-ddraw 测试发生在 RuntimePack 还没有 cnc-ddraw 的时候（无效）；本轮把 cnc-ddraw-6.6 推进 RuntimePack、设置 `/sdcard/torii_ddraw=cnc-ddraw` 后复测：日志 `ddrawWrapper=cnc-ddraw`、缓存重建、提取成功；画面仍全黑，进程存活约 7% CPU。说明 Emote 引擎黑屏也不是 ddraw 后端问题。调试开关/RuntimePack 临时文件已清理，APK 重新构建安装，设备已清理。
+- 当前累计：PASS 93、FAIL 33、NO_CN 4、ERROR 0。
+
+
+## 136. 2026-12-27：Windows 版本（win7/winxp）假设复测 #92 / #54（无效，开关已移除）
+
+- **假设**：默认 `win10` 可能让老 BGI/Ethornell 引擎（#92 巧克甜恋的 `msgwndctrl._bp` 错误、#54 Magical_Charming 黑屏）走错系统分支。
+- **做法**：加临时调试开关 `/sdcard/torii_winver.txt`（写 `HKCU\Software\Wine` 的 `Version`）复测：#92 在 `win7`、`winxp` 下仍失败（与之前一致）；#54 在 `win7` 下仍黑屏无中文。无效。
+- **收尾**：调试开关已从 `XServerDisplayActivity` 移除，APK 重新构建安装，设备调试文件已清理。
+- 当前累计：PASS 93、FAIL 33、NO_CN 4、ERROR 0。
+
+
+## 137. 2026-12-27：DirectDraw→wined3d→GL 黑屏根因证据链；清理诊断残留（win7 注册表）
+
+- **顺带修复**：之前测 `torii_winver` 后共享 prefix 里残留了 `HKCU\\Software\\Wine\\Version=win7`，导致 #58/#70 一度变成黑屏/乱码假失败。临时加代码把它恢复成 `win10` 并写完即删；#58（标题中文菜单 → NEWGAME → SCENARIOS → 牢房剧情画面）与 #70（中文标题 / 从头开始）经截图复核恢复 PASS。
+- **#41/#128/#113 等 DirectDraw 黑屏的明确根因**：`WINEDEBUG=+wgl,+err,+d3d,+ddraw` 日志显示 `wined3d_caps_gl_ctx_create getting context...` 后卡在 win32u `display_funcs_init` → winex11 `X11DRV_WineGL_InitOpenglInfo`（GLX 查询阶段），X 连接被关闭后才打印 `Failed to find a suitable pixel format`；EGL 桥的 eglChooseConfig 从未被调用（`init_egl_platform` 要等 drink pOpenGLInit 成功才拿到 `p_init_egl_platform`）。临时给 `libEGL.so.1` 加日志/自测确认：XOpenDisplay/glXQueryVersion/glXChooseVisual/glXCreateContext/glXMakeCurrent 单独调用都能返回，但通过 x86_64 winex11 走 GLX 时会卡住；glXMakeCurrent 用真实窗口后 gladio libGL 后续 GLX 查询返回 NULL，疑似 GLX/X11 协议状态问题。未解。
+- **WINE_D3D_CONFIG 实验**：注册表 `Software\\Wine\\Direct3D\\renderer` 并不决定渲染器，真正生效的是环境变量 `WINE_D3D_CONFIG=renderer=vulkan`。切到 wined3d Vulkan 后 #41 不再卡 GL 上下文，但 ddraw 交换链失败：`Image count 1 is not supported (3-16)`、`Unsupported alpha mode, 0xa`（`Failed to create a Vulkan swapchain`），仍黑屏；且 #128 也因同一路径失败。实验代码已回退。
+- **清理**：`libEGL.c` 诊断改动与 `libEGL.so.1` 资产已 `git checkout` 还原（87680 字节），`WINE_D3D_CONFIG`、winver、临时注册表恢复代码全部移除；APK 重新构建安装，设备 `/sdcard` 调试文件与 Galgame 目录已清理。`#128`（突然之间发现我已恋上你）在干净构建下复测为黑屏，移回 FAIL 列表。
+- 当前累计：PASS 91、FAIL 35、NO_CN 4（#16/#21/#76/#79）、ERROR 0。剩余 FAIL：1、7、22、28、30、31、41、47、49、54、65、68、69、73、75、77、83、86、90、92、94、96、97、100、109、110、111、112、113、115、116、120、121、123、128。
+
+
+## 138. 2026-12-27：cnc-ddraw 真正以 native 加载（system32）后 #41/#31 仍黑屏
+
+- **发现**：实验性 wow64 下 32 位游戏实际从 `C:\windows\system32` 加载 `ddraw.dll`（日志 `Loaded ... system32\ddraw.dll ...: builtin`）。cnc-ddraw 的 `ddraw.tzst` 只解到 `syswow64/ddraw.dll`，且没有 `ddraw=n,b` 覆盖，所以之前所有「cnc-ddraw 已生效」的测试其实加载的都是 Wine builtin ddraw；RuntimePack 的 `dxwrapper/cnc-ddraw-6.6/ddraw.tzst` 还需要放到对应子目录（`RuntimePack.open` 按完整 asset 路径映射，不是扁平名）。
+- **复测**：临时开关把 cnc-ddraw 解到 system32 + `WINEDLLOVERRIDES+=ddraw=n,b` + ddraw.ini `renderer=gdi, windowed=true`，日志确认 `Loaded L"C:\windows\system32\ddraw.dll" ...: native`；#41 kokonatsu 仍黑屏（仅侧栏），#31 纸上魔法使仍只有中文菜单栏 + 黑客户区。说明 DirectDraw 黑屏不只是 ddraw 渲染后端问题（GL/Vulkan/cnc-ddraw GDI 都黑）。临时开关、asset 改动、RuntimePack 测试文件全部回退/清理，APK 重装，设备已清理。当前累计不变：PASS 91、FAIL 35、NO_CN 4、ERROR 0。
+
+
+## 139. 2026-12-27：D7VK 真正以 native 加载（system32 + ddraw=n,b）后 #41/#31 仍走 wined3d GL 卡死
+
+- 用临时开关把 d7vk-2.1 解到 system32 并加 `WINEDLLOVERRIDES+=ddraw=n,b`。日志确认 `Loaded C:\windows\system32\ddraw.dll ...: native`、并加载了 vulkan-1/winevulkan/DXVK d3d9 native；但 d7vk 还会加载 `ddraw_.dll`（Wine builtin），随后 `opengl32.dll/wined3d.dll` 仍被载入，最终仍停在 `wined3d_caps_gl_ctx_create Failed to find a suitable pixel format`（GL 上下文阶段），#41 黑屏、#31 菜单栏+黑客户区不变。之前 D7VK/cnc-ddraw 测试的「无效」结论已修正为：现在确实 native 加载，但 ddraw 旧接口仍回落到 wined3d GL 路径。
+- 临时开关与代码全部回退，APK 重装干净，设备清理。当前累计：PASS 91、FAIL 35、NO_CN 4、ERROR 0。
+
+
+## 140. 2026-12-27：#83 八卦恋爱 ja_JP 复测（错误框消失但黑屏）
+
+- 用 `/sdcard/torii_locale.txt=ja_JP.UTF-8` 复测 #83：之前 zh_CN 下的「AXファイルが見つかりません」不再出现，但游戏窗口客户区纯黑（只显示侧栏），与 DirectDraw/GL 黑屏同类。未解。调试文件已清理，设备已清理。当前累计不变：PASS 91、FAIL 35、NO_CN 4、ERROR 0。
+
+
+## 141. 2026-12-27：wined3d GL 上下文卡死的更细证据（gladio GLX 能力缺陷）
+
+- 临时给 EGL 桥加自测（先撤掉）：`glXGetFBConfigs` 在 gladio libGL 上直接返回 `NULL`（n=-1），而 `glXChooseVisual/glXCreateContext/glXMakeCurrent/glXIsDirect` 能返回；但用真实 X 窗口 `glXMakeCurrent(win)` 成功后，后续 `glGetString/glXQueryExtensionsString/glXQueryServerString` 全返回 NULL（GLX 状态已损坏）。这解释了 winex11 `x11drv_init_pixel_formats` 依赖 `glXGetFBConfigs` 必然失败，也解释了原生 gladio GLX 无法给 wined3d 提供可用像素格式。
+- 尝试在 EGL 桥 `eglQueryString` 里预加载 libGL（绕过 box64 dlopen）：#41 日志仍停在 `display_funcs_init Initialized EGL library`，直到 X 关闭才打印 WineGL_InitOpenglInfo（GL version 空、GLX 0.0），说明卡点仍在 winex11 的 GLX 初始化调用本身，不是 dlopen。
+- 临时桥代码/资产已全部还原，APK 重装，设备清理。当前累计：PASS 91、FAIL 35、NO_CN 4、ERROR 0。
+
+
+## 142. 2026-12-27：换 zink（Mesa GL）后 wgl/wined3d 不再卡死，但 DirectDraw 仍黑屏
+
+- 临时调试开关 `/sdcard/torii_gldriver=zink` 把容器 OpenGL 驱动从 gladio 换成 RuntimePack 自带的 zink-22.2.5（`turnip,zink`）。#41 kokonatsu 日志实证：`X11DRV_WineGL_InitOpenglInfo` 成功，GL version 4.6 (Compatibility) / **GL renderer: zink (Turnip Adreno 740)**，GLX 1.4，Mesa 服务器 GLX；`x11drv_init_pixel_formats` 找到 FBConfig 0x1，`create_gl_drawable`/`wglCreateContext`/`MakeCurrent` 全部通过，wined3d 成功建 Direct3DDevice/swapchain 并正常销毁，不再卡在 `wined3d_caps_gl_ctx_create`。
+- 但 #41 / #128 / #100 画面仍纯黑：wined3d 日志有 `No window for the Direct3DDevice, created hidden window` 与 `Failed to create pbuffer for memory DC`，推测 ddraw 的隐藏渲染窗口经 zink→Vulkan/GLX present 到 XServer 的链路未被 Torii XServer 合成（gladio GLX 缺 `glXGetFBConfigs` 等能力问题与 zink 不同）。
+- 结论：wined3d GL 卡死可以通过 zink 绕过，但 ddraw 隐藏窗口呈现/合成仍是黑屏根因；#31 等 KiriKiri2 黑屏未进入 wgl，另有原因。临时开关已回退，APK 重装（自动恢复 gladio），设备清理。当前累计不变：PASS 91、FAIL 35、NO_CN 4、ERROR 0。
+
+
+## 143. 2026-12-27：zink 下 #41 全程没有 DRI3/Present/GLX SwapBuffers 请求 —— 黑屏根因锁定在「窗口化 ddraw 不 swap」
+
+- 给 XServer 的 `DRI3Extension.handleRequest/pixmapFromFd`、`PresentExtension.presentPixmap`、`GLXExtension` 未处理 opcode 加临时日志，并用 `/sdcard/torii_gldriver=zink` 复测 #41：logcat 中没有任何 ToriiX11 请求记录（DRI3、Present、GLX 未处理 opcode 均为 0），说明 Mesa zink 的 GL 渲染从未向 XServer 提交呈现。
+- 结合 wined3d 日志与 gladio 侧注释：窗口化 DirectDraw（`SetCooperativeLevel` flags 0x8）把 primary/front buffer 当绘制目标（FBO 0 + glFlush），**从不调用 glXSwapBuffers**。gladio 在 `gd_presentIfFrontBufferBound` 里专门在 flush/blit 边界把默认帧缓冲内容推给窗口 Drawable；Mesa zink 没有这个钩子，FBO 0 内容不会呈现到 XServer 的隐藏窗口 Drawable，于是 ddraw 复制出来仍是全黑。
+- 临时日志与开关已全部回退，APK 重装干净，设备清理。当前累计不变：PASS 91、FAIL 35、NO_CN 4、ERROR 0。
+
+
+## 144. 2026-12-27：virgl（Mesa virpipe）驱动复测 #41（仍黑屏）
+
+- 用临时 `/sdcard/torii_gldriver=virgl`（RuntimePack virgl-23.1.9 + VirGLRendererComponent）复测 #41：客户区仍纯黑。临时开关已回退，APK 重装并自动恢复 gladio，设备清理。当前累计不变：PASS 91、FAIL 35、NO_CN 4、ERROR 0。
+
+
+## 145. 2026-12-27：Wine 源码确认窗口化 ddraw 走「front buffer 直写」而非 SwapBuffers
+
+- 对照 Wine 10.10 源码 `dlls/ddraw/surface.c`：`ddraw_surface_Unlock()` 对 PRIMARYSURFACE 调 `ddraw_surface_update_frontbuffer(surface, ..., swap_interval=0)`；窗口化（非 EXCLUSIVE）路径直接 `wined3d_device_context_blt` 到 `wined3d_swapchain_get_front_buffer()`，因为 `swap_interval==0` **不会调用 `wined3d_swapchain_present()`**。只有 Flip（全屏独占）传非 0 swap_interval 才会走 `swapchain_gl_present → wglSwapBuffers`。
+- 因此窗口化 DirectDraw 依赖 GL 实现支持直接画 front buffer / 即时呈现：gladio 用 `gd_presentIfFrontBufferBound` 在 flush 边界手动推帧，Mesa zink 的 GLX 前端则没有这个能力（FBO 0 直写不会进 XServer），这就是 #41/#128/#100/#113 等在 zink 下仍黑屏的最终原因。
+- 当前累计不变：PASS 91、FAIL 35、NO_CN 4、ERROR 0。
+
+
+## 146. 2026-12-27：zink + 去掉 explorer 虚拟桌面复测 #41（仍黑屏）
+
+- 临时开关尝试 `wine winhandler.exe ...`（不经 `explorer /desktop=nogui` 虚拟桌面）+ zink 复测 #41：仍纯黑。临时开关全部回退，APK 重装并恢复 gladio，设备清理。当前累计不变：PASS 91、FAIL 35、NO_CN 4、ERROR 0。
+
+
+## 147. 2026-12-27：#120 近月 1920×1080 桌面复测（分辨率提示消失，弹起動設定空白框）
+
+- 用 `/sdcard/torii_screensize=1920x1080` 复测 #120：之前的「解像度が足りない…」提示框消失，但游戏弹出标题为「起動設定」的小对话框（内容空白、右下两个黑按钮），多次点击按钮无响应，游戏主窗口仍黑。临时开关/点击覆盖已清理，设备已清理。当前累计不变：PASS 91、FAIL 35、NO_CN 4、ERROR 0。
+
+
+## 148. 2026-12-27：#112 灰色的果实 确认 exe 是 Themida 加壳的 cs2.exe
+
+- 重新检查源目录：`グリザイアの果実/灰色的果实_汉化补丁.exe` 不是 WinRAR SFX，7z 识别其 PE 版本信息为 Cat System 2 的 `cs2.exe`（Ares inc.），并含 `.themida/.boot/.loadcon` 节区，即汉化补丁给 cs2.exe 套了 Themida；目录里没有其他可执行 exe，只有 `汉化补丁备份/UPDATE00.INT` 等数据文件。Themida 加壳 exe 在 Wine/box64 下无法正常启动（与 #94 同类），未解。当前累计不变：PASS 91、FAIL 35、NO_CN 4、ERROR 0。
+
+
+## 149. 2026-12-27：#22 ライムライト・レモネードジャム 汉化启动器崩溃与 KiriKiri Z D2D 黑屏
+
+- `+err,+seh,+loaddll` 复测 #22：`start_game_limelight_lj_cn.exe` 能拉起 `limelight_lj_Crack.exe`，KrkrPatch.dll/版本代理加载并解出临时 dll，随后加载 KiriKiri Z 的 `plugin/DrawDeviceD2D.dll`、DXVK d3d11/dxgi/d3d10core 与系统 `D2D1.DLL`，紧接着抛出 C++ 异常 `e06d7363` 退出。
+- 去掉全部汉化补丁文件只跑原版 `limelight_lj.exe`：同样纯黑不透画面（与 #83/#90 等 KiriKiri Z 类黑屏一致），说明除汉化 hook 抛异常外，KiriKiri Z 的 Direct2D 渲染路径在本机也不出画面。staging 已还原，设备清理。当前累计不变：PASS 91、FAIL 35、NO_CN 4、ERROR 0。
+
+
+## 150. 2026-12-27：#22 切 DXVK 2.4.1 复测（仍失败）
+
+- 用临时 `/sdcard/torii_dxvkver=2.4.1` 把 DXVK 从 1.10.3 换成 RuntimePack 的 2.4.1 后复测 #22：仍不进画面/无中文剧情。说明 KiriKiri Z DrawDeviceD2D 的失败与 DXVK 版本无关（仍指向 Wine 内置 D2D1 与 DXVK 组合问题）。开关已回退，APK 重装，设备清理。当前累计不变：PASS 91、FAIL 35、NO_CN 4、ERROR 0。
+
+
+## 151. 2026-12-27：#92 巧克甜恋 删除游戏自带 BGI.gdb 后可进标题（简体中文仍黑屏）
+
+- **发现**：#92 游戏目录自带的 185KB `BGI.gdb` 会导致启动报 `msgwndctrl._bp IP $000002F3 Instruction $9188` 错误框；在 staging 里删掉它，让 Torii `ToriiCompatAssets` 部署通用 `compat/BGI.gdb`（234KB，来自 #109 经验）后，错误框消失，正常显示标题画面、`最初から始める` → 语言选择菜单（簡體中文/繁體中文/日本語）→ 选任一语言后可进入剧情。
+- 但：选「日本語」进入剧情显示日文；选「繁體中文」会回到标题但剧情仍是日文；选「简体中文」后窗口变纯黑（进程存活、20%+ CPU），无法显示中文正文。推测简体/繁体语言资源或字体（如微软雅黑）在 Wine/当前 BGI.gdb 下加载异常，简体分支甚至卡死。
+- 临时 staging 修改（SPECIAL 92 删除 BGI.gdb）保留在本地测试配置中；临时点击覆盖/run_one 改动已清理，设备已清理。当前累计不变：PASS 91、FAIL 35、NO_CN 4、ERROR 0。
+
+
+## 152. 2026-12-27：#28 根暗なクラスメイト Nekura_CHS.dll loader_init 栈溢出诊断
+
+- `+loaddll,+err` 复测 #28：`根クラ_CHS.exe` 加载同目录 `Nekura_CHS.dll`（仅依赖 KERNEL32/USER32/GDI32）后，在 Wine loader 初始化 DllMain 阶段报 `RtlLeaveCriticalSection ... is not acquired`，随后 `loader_init "Nekura_CHS.dll" failed to initialize`，状态码 `c00000fd`（STATUS_STACK_OVERFLOW），进程退出。说明该 AI 汉化补丁 DLL 在 Wine/box64 下初始化即栈溢出，不是缺运行库（README 提到的 VC++ 运行库 Torii 已装齐，且 DLL 本身不导入 CRT）。未解。设备清理。当前累计不变：PASS 91、FAIL 35、NO_CN 4、ERROR 0。
+
+
+## 153. 2026-12-27：#75 オトメ世界の歩き方 补丁 DLL 的 VC 运行库诊断（仍 _invalid_parameter 崩溃）
+
+- `+loaddll,+err` 复测 #75：补丁 `VERSION.dll` 成功链式加载 `FONTCHANGER.dll` 与 `unencrypted.dll`，但当时 system32 里没有原生 VC 运行库，`vcruntime140.dll`/`MSVCP140.dll` 走的是 Wine builtin；随后 `err:msvcrt:_invalid_parameter` 并抛 `0xc0000417` 崩溃。
+- 尝试把 RuntimeDllInstaller 的 32 位运行库镜像进 system32 并对 VC DLL 加 `WINEDLLOVERRIDES=n,b`：日志确认 `system32\VCRUNTIME140.dll`/`MSVCP140.dll` 已按 native 加载，但仍在 ucrt API-set（`api-ms-win-crt-*` → builtin ucrtbase/msvcrt）里触发 `_invalid_parameter` 崩溃（补丁 DLL 依赖 `api-ms-win-crt-*`，本机没有原生 ucrtbase）。未解；临时改动已全部回退，APK 重装干净，设备清理。当前累计不变：PASS 91、FAIL 35、NO_CN 4、ERROR 0。
+
+
+## 154. 2026-12-27：#75 尝试验证原生 ucrtbase 方案（失败，已回退）
+
+- 尝试把 Windows 11 SysWOW64 的 native `ucrtbase.dll` 加进运行库并加 `ucrtbase=n,b` 覆盖：Wine 内置 `start.exe/sechost/advapi32` 等依赖 ucrtbase，加载该 native 版本报 `error c000007b`，连 wineboot/start 都起不来（native UCRT 与 Wine 内置 DLL 的 API/ABI 不兼容）。已移除该资产与覆盖、回退 RuntimeDllInstaller 镜像改动，APK 重装干净，设备清理。当前累计不变：PASS 91、FAIL 35、NO_CN 4、ERROR 0。
+
+
+## 155. 2026-12-27：#75 复测发现上次 ucrtbase 实验残留污染容器 system32（已清理）
+
+- 再次复测 #75 时发现 wineboot/start.exe 报 `Loading library ucrtbase.dll ... failed (error c000007b)`：上一轮测试复制进容器 `drive_c/windows/system32` 的原生 ucrtbase 等运行库残留，被 Wine 默认加载后破坏内置 DLL 依赖。
+- 已临时加清理代码从容器 system32 删除这批镜像文件并运行一次生效，随后移除临时代码、重装干净 APK、清理设备。当前累计不变：PASS 91、FAIL 35、NO_CN 4、ERROR 0。
+
+
+## 156. 2026-12-27：#75 二进制 NOP 掉三补丁 DLL 的 _invalid_parameter 调用（仍退出）
+
+- 反汇编定位 `version.dll` 18 处、`FONTCHANGER.dll` 67 处、`unencrypted.dll` 74 处 `_invalid_parameter_noinfo_noreturn` 调用（IAT 分别 0x10007154/0x10012264/0x1001114c），用二进制补丁 NOP 掉全部 159 处后复测 #75：仍启动即退出未进 XServer。实验补丁文件在 `.local-device/extras/75/`（未进仓库），staging 已还原，设备清理。当前累计不变：PASS 91、FAIL 35、NO_CN 4、ERROR 0。
+
+
+## 157. 2026-12-27：#92 巧克甜恋简体中文修复（字体别名）+ 子代理根因调查
+
+- 子代理反汇编确认 #92 简体分支黑屏根因：游戏自带 BGI.gdb 语言配置为简体(3)且字体校验和指向「微软雅黑」；BGI 的 `system/ipl._bp` 枚举字体后按名字找「微软雅黑/Microsoft YaHei」，找不到时 `grp2_window_font_set` 触发 `msgwndctrl._bp IP $2F3` 错误框/黑屏。Torii 的 FontSubstitutes 只影响 CreateFont 替换，不会进入 GDI 字体枚举，所以仅靠现有 Noto 替换无效。
+- 修复：用 OFL 许可的 Sarasa Gothic SC 生成 GB2312+t 假名/标点子集并改家族名为「微软雅黑」的 TTF（`android/app/src/main/assets/runtimes/fonts/msyh_alias.ttf`，约 2.1MB）；`ToriiFontSetup.ensureSystemFonts(context, container)` 每次启动把该字体装入 Wine Fonts 并注册 `微软雅黑 (TrueType)`，同时 `ensureGameFonts` 清理旧字体时豁免它。`ToriiGameCompat` 传入 Context。
+- 验证：真机使用 ToriiFontSetup 安装的别名字体 + #92 **原版自带 BGI.gdb**（staging 不再删除/替换任何字体文件）：启动正常，标题显示中文「巧可甜恋」，点「从最初」直接进入简体中文剧情（「在Setaria开完圣诞派对后，我一个人悠闲地呆着。」）。#92 记录为 PASS。
+- 另：子代理反汇编 #75 确认崩溃根因是 FONTCHANGER.dll 的 CreateWindowExA hook 在 ACP=936/932 下把 64/57 字节窗口标题写进 50 字节栈缓冲，被 Wine ucrtbase strcpy_s 拦截抛 0xc0000417；建议改 CHANGEWINDOW=0 或优先 `otomeki_ckr.exe`（真机复测 otomeki_ckr 在 ja_JP/zh_CN 仍黑屏，继续保留 FAIL）。
+- 当前累计：PASS 92、FAIL 34、NO_CN 4、ERROR 0。
+
+
+## 158. 2026-12-27：子代理并行调查 #1/#31/#65/#73、#22/#83/#90、#115/#116/#109 根因
+
+- 老 KiriKiri2（#1/#31/#65/#73/#68）：exe 含 `PassThroughDrawDevice`/`DirectDrawCreate` 无 `Direct3DCreate9`，默认 d3d/ddraw；WSL 9 下 `-dbstyle=gdi` 可走 GDI 渲染。真机接入 extraExecArgs 后命令确已带 `-dbstyle=gdi`，但 #31/#1 仍黑屏（#31 仍加载 ddraw/DirectDrawEnumerateExA），实验代码已回退。
+- KiriKiri Z：D2D1+DXVK 11_0 经 WSL 复现正常，e06d7363 是捕获异常；#22 真正阻碍是游戏本地 Version.dll 代理 (`Fuck_Cxdec_Check`) 在 Wine 报 Malformed exe；#83/#90 是 BasicDrawDevice d3d9/WSL 用 wined3d 通过。真机试 #22 原版 exe+tran.xp3→patch.xp3 仍退出，staging 已还原。
+- Siglus #115/#116：中文补丁数据正常，失败在引擎字体枚举（缺 dat 字体/本地化 family 名，字体告警无正文）；#109 补丁 arc 是 PackFile/PACKv1 且 loader 未读取 payload，按 BGI.chs.exe 覆盖 BGI.exe + 304KB gdb + zh_CN 复测仍日文，已还原。当前累计：PASS 92、FAIL 34、NO_CN 4、ERROR 0。
+
+
+## 159. 2026-12-27：#90 将军大人正值妙龄FD 改用原版 exe + 注入汉化 DLL（待真机验证）
+
+- 问题：补丁 `shogun_fd_cn.exe`（170MB）是 EVB 壳，真机点掉 `About.aym` 警告后进程 RSS 在 1.5s 内涨到约 2.06GB（≈ `data.xp3` 1.98GB + 基线），被 HyperSentinel 杀掉。反查确认 EVB 壳只比原版 exe 多 PE 头/壳节，VFS 810 个文件（`About.aym` + `shogun_fd_cn/` 共 166MB，均未压缩）可解出；真正补丁逻辑在同名 `shogun_fd_cn.dll`：DllMain 弹 `About.aym`，Detours 钩 `MultiByteToWideChar`（→932）和游戏 RVA `0xf3a0`（存储打开），把 `shogun_fd_cn\` 下存在的文件优先重定向。
+- 做法：`ToriiEnigmaCompat` 改为按 PE 头动态定位 `.enigma1`（#90 的 PE 头在 0x5000，旧代码只读前 4KB 识别不到），VFS 表与节点按需读取，未压缩节点流式拷贝（上限 512MB，不再把 170MB exe 读进内存）。`ToriiGameCompat` 识别「EVB 壳 exe + 同名 dll + 0x400 后字节一致的原版 exe」后，用 `torii_inject.exe` 注入同名 dll 启动原版 exe（非 ASCII exe 名硬链接为 `torii_orig.exe`，保持 winhandler ANSI 命令行可用）；原版 exe 缺失时记录日志并回退原 EVB 路径。
+- 影响范围：`ToriiEnigmaCompat.java`、`ToriiGameCompat.java`；不新增资源，不改签名/包名。#123 等普通 EVB 仍走原解包逻辑。
+- 验证：离线 javac 通过；独立运行新 `ToriiEnigmaCompat` 对 #90 EVB 解出 810 个文件 / 166,025,239 字节，与 `.local-device/extras/90` 逐文件一致；#123 EVB 解出 1515 个文件 / 187,069,363 字节。WSL Wine 9 + 原生 quartz（directshow.tzst）用 `torii_inject.exe` 注入原版 exe + `shogun_fd_cn.dll` 可过警告到中文标题，进程 RSS 约 550MB；同配置 EVB 壳也到标题但 WSL 未复现 2GB。WSL 验证 `/sdcard/torii_nomovie` 等效关闭 quartz 会报 `Cannot load krmovie.dll`（`custom.ks:78`），不能作为 #90 绕过方案。
+- 真机复测（2026-12-27，0.5.55）：logcat `ToriiGameCompat: EVB shell shogun_fd_cn.exe -> inject shogun_fd_cn.dll into 将軍様はお年頃ふぁんでぃすく.exe`；进程为 `torii_inject.exe` + `torii_orig.exe`（未启动 EVB 壳），RSS 117→309→388→488→~508MB 无 OOM；点掉 `About.aym` 警告后进中文标题，GAME START → 剧情选择 → 中文正文（「在夜深人静的丑时三刻……」「他的腰际挂着两把刀……」）。#90 记 PASS。
+
+## 160. 2026-12-27：#28 根暗なクラスメイト Nekura_CHS.dll 栈溢出修复 + X SetInputFocus 协议错位修复
+
+- 问题：`根クラ_CHS.exe` 加载的 `Nekura_CHS.dll` 同时 hook gdi32 `CreateFontIndirectW`/`CreateFontW`，Wine builtin `CreateFontW` 再调 `CreateFontIndirectW`，DllMain 无限递归，`loader_init` 以 `c00000fd`（栈溢出）失败。打上 DLL 补丁后真机已能创建「信息」MessageBox，但 Torii XServer 收不到后续映射窗口的请求：`WindowRequests.setInputFocus` 的 `honorSetInputFocus=true` 分支把请求头第 2 字节的 `revert_to` 又当数据读了一次，多读 4 字节，整个客户端 X 请求流从该请求起错位，后续建窗/MapWindow 全部丢失，画面全黑。
+- 做法：新增 `ToriiNekuraCompat`：对 SHA-256 匹配的已知 `Nekura_CHS.dll`（272384 字节）在文件偏移 0x92FF 把 `E8 7C 46 00 00` 改为 `83 C4 08 90 90`（跳过第 4 个 Detours hook，保留前面两个 push），写前备份到 `.torii_backup/`、原子替换、幂等，由 `ToriiGameCompat.prepare()` 调用。修复 `WindowRequests.setInputFocus`：请求头后只读 `focus(4)+time(4)`，`revert_to` 取 `client.getRequestData()`。
+- 影响范围：`ToriiNekuraCompat.java`（新增）、`ToriiGameCompat.java`、`WindowRequests.java`；不改签名/包名/资源。
+- 验证：真机 `ToriiNekura: patched Nekura_CHS.dll @0x92ff`，加载 DLL 后不再 `loader_init failed`，进程存活；修复 SetInputFocus 后中文提示框（「本补丁由jyxjyx1234制作…」）正常渲染且可点击。受时间盒限制，自动化 `run_one` 未点掉提示框（点击覆盖坐标偏差），#28 仍记 FAIL；最小目录手工点掉提示框后出现「最新バージョンではありません」并退出（最小目录缺 `*.pac`）。
+- 真机复测（2026-12-27，0.5.55，完整目录）：`ToriiNekura: patched Nekura_CHS.dll @0x92ff`；点掉「本补丁由jyxjyx1234制作…」提示后出现「自動アップデート機能を有効にしますか？」（是/否），选「否(N)」进标题，GAME START → 中文正文（「樱花开始萌芽的新学期。」「我，成田日向作为高中二年级学生，第一次去上学。」），进程存活。#28 记 PASS。
+- 当前累计：PASS 94、FAIL 32、NO_CN 4、ERROR 0。
+
+## 161. 2026-12-27：#120 近月 2.2 config.txt 修复 + 中文包装 exe 优先 + 1920×1080 桌面
+
+- 问题：近月 2.2 的 107MB `近月少女的礼仪2.2_v1.0.exe` 是 BoxedApp 包装的中文版（内含中文标题/菜单/补丁数据），同目录 4MB `月に寄りそう乙女の作法22.exe` 是日文原版。`GameData/System/config.txt`（UTF-16LE BOM+CRLF）里 `StartupBltDialog=1`、`StartupSizeCheckDialog=1`、`BitBltMode=2` 会在 Wine 下弹「起動設定」对话框（空白/无响应），1280×720 桌面还报「解像度が足りない」。
+- 做法：新增 `ToriiGameDataCompat`：定位 `GameData/System/config.txt`（仅该引擎签名），发现 >=32MB 包装 exe 时把 `BitBltMode=4`、`StartupBltDialog=0`、`StartupSizeCheckDialog=0` 按原编码/BOM/CRLF 原子写回（备份 `.torii_backup/`），启动 exe 优先设为包装 exe（中文版）。`XServerDisplayActivity` 对该组合固定默认桌面 1920×1080，跳过窗口尺寸学习。
+- 影响范围：`ToriiGameDataCompat.java`（新增）、`ToriiGameCompat.java`、`XServerDisplayActivity.java`；#72/#88 等同 `config.txt` 引擎无 >=32MB 包装 exe，不受影响。
+- 验证：真机安装最新 APK，日志 `config keys patched=3`；包装 exe 显示中文标题「月に寄りそう乙女の作法22 ALSA 简体中文版 V1.0 by KIDFansClub」与中文菜单（继续游戏/后日谈/读取进度/设定画面/鉴赏画面/退出游戏）。点「After → 角色 → Story Select」进入正文后 OCR 为日文（`……私も、当日の予定が空いていれば、観に行きたいです`），未达到中文正文，按规则仍记 FAIL；日文原版 exe 只显示日文标题/菜单。
+- 当前累计不变：PASS 92、FAIL 34、NO_CN 4、ERROR 0。
+
+## 162. 2026-12-27：老 Borland KiriKiri2 黑屏改用 per-launch ddraw=d + 混合路径别名修复（待真机验证）
+
+
+## 163. 2026-12-28：WillPlus AdvHD #96/#97 启动前写注册表预设（跳过「起動設定」/ D3D 初始化失败 4）
+
+- 问题：#96《恋慕之心的交织方式》与 #97《恋慕之心的交织方式 ～愿交织的思念永恒～》为 WillPlus/ensemble AdvHD 引擎。容器里没有 `HKCU\Software\WillPlus\ensemble\<title>` 预设时会弹「起動設定」；Wine 下该框为空/无响应，或进入后 D3D 初始化失败（错误 4）/黑屏。
+- 做法：新增 `ToriiWillPlusCompat`（由 `ToriiGameCompat.prepare()` 在 `ToriiWindowConfig.sanitize` 后调用）：
+  - 识别：读 `Script.arc` 前 2KB，匹配 ASCII `ensemble\0` + AppID（`koisuru\0` → #96，`koisuru_fd\0` → #97）；备用按 exe 名精确匹配 `恋慕之心的交织方式.exe` / `恋慕之心的交织方式 ～愿交织的思念永恒～.exe`，且同目录需有 `hook.dll` 或 `cnpack`。
+  - 写入：向容器 `.wine/user.reg` 的 `[Software\\WillPlus\\ensemble\\<title>]` 与 `[Software\\Wow6432Node\\WillPlus\\ensemble\\<title>]`（title 按 Wine `\xNNNN` 转义，含 #97 U+FF5E；32 位 AdvHD 进程走 WOW64 重定向，真机实际读 Wow6432Node 视图）幂等覆盖 26 项 REG_DWORD：`DisableDialog=1`、`Adapter=0`、`BackBuffer=1280×720`、`BicubicFilter=0`、`DisableAeroOff=0`、`DisplayMode_Window=0`、`GamePad=0`、`KeepAspectRatio=0`、`MaxTextureSize=16384×16384`、`NonPow2=0`、`ResumeGame=0`、`RTCount=4`、`ScreenMode=1`、`Size_Full=1920×1080`、`Size_Max=1856×1044`、`Size_Window=1280×720`、`SoftwareBuffer=1`、`VSync=0`、`WindowsPos=(-1,-1)`（`dword:ffffffff`）；`ExDevice` #96=1、#97=0。
+  - `ToriiRegistryFile` 新增 `setDwordValue`/`setDwordValues` 批量写节：沿用 ISO-8859-1 字节安全读写，节头大小写不敏感匹配，只改目标节内目标值，其余字节原样保留；值已一致不重写。
+- 影响范围：`ToriiWillPlusCompat.java`（新增）、`ToriiRegistryFile.java`、`ToriiGameCompat.java`、`XServerDisplayActivity.java`（wined3d renderer 双视图）、`docs/ARCHITECTURE.md`；不改 preferredExeFile/wrapper/dllOverrides，不改桌面分辨率，不影响其他游戏。
+- 验证：离线 javac（JDK 17 + android-37.0/android.jar + 现有 release 产物）通过；两作真实 `Script.arc` 分别识别为 #96/#97；临时 user.reg 断言每节 26 项、`ExDevice` #96=1/#97=0、负值 `dword:ffffffff`、重复调用字节幂等、原有内容（含原始 UTF-8 字节）保留；把生成的 user.reg 追加到 WSL Wine 9 临时 prefix 后，`wine reg query` 能读到两作日文键与 `REG_DWORD` 值（`DisableDialog=0x1`、`ExDevice=0x1/0x0`、`WindowsPos.x=0xffffffff`、`Size_Full.Width=0x780` 等）。
+- 真机验证（2026-12-28，0.5.55+，`assembleRelease -PtoriiCodeOnly` 构建成功，`adb install -r` 覆盖安装未卸载/未清数据）：
+  - 首次实测发现 32 位进程实际读取 `Software\Wow6432Node\WillPlus\ensemble\<title>`，而原实现只写 `Software\WillPlus\...`：`DisableDialog` 仍为 0，游戏仍弹「起動設定」，并在对话框初始化/主程序初始化调用 `DirectDrawCreateEx` 时卡在 `wined3d_caps_gl_ctx_create`（wine 日志显示 `wined3d_adapter_gl_init`，进程黑屏、仅 2 线程休眠）。同时 32 位 wined3d 读不到 `Software\Wine\Direct3D` 的 `renderer=vulkan`（同为 WOW64 视图问题）。
+  - 修复：`ToriiWillPlusCompat` 同时写 `Software\WillPlus\ensemble\<title>` 与 `Software\Wow6432Node\WillPlus\ensemble\<title>`；`XServerDisplayActivity.forceWined3dSoftwareRenderer` 同时写 `Software\Wine\Direct3D` 与 `Software\Wow6432Node\Wine\Direct3D` 的 `renderer=vulkan`。
+  - #96：logcat `ToriiWillPlus: WillPlus AdvHD #96 registry written/up-to-date key=Software\WillPlus\ensemble\恋する気持ちのかさねかた wowKey=Software\Wow6432Node\WillPlus\ensemble\恋する気持ちのかさねかた ExDevice=1`；不再弹「起動設定」，进入中文标题（窗口标题含「中文版|默示游戏中文化兴趣小组|交流群号:153454926」）与中文标题画面/菜单；点 START 可进校园走廊场景与角色立绘（`devshots/s96_fix2_small.jpg`、`s96_t2_small.jpg`、`s96_scene5_small.jpg`）。但对话框正文始终为空（仅装饰框，无角色名/正文），推进场景仍无文字，未达到中文正文，保持 FAIL。疑似 `ExDevice=1` 走 `d3d9.dll!Direct3DCreate9Ex` 绕过 `hook.dll!Direct3DCreate9` 的文本渲染包装。
+  - #97：logcat `ToriiWillPlus: WillPlus AdvHD #97 registry written key=Software\WillPlus\ensemble\恋する気持ちのかさねかた～かさねた想いをずっと～ wowKey=Software\Wow6432Node\WillPlus\ensemble\恋する気持ちのかさねかた～かさねた想いをずっと～ ExDevice=0`；不再弹「起動設定」，进入中文标题（中文 logo/菜单，窗口标题「中文版|默示游戏中文化兴趣小组 译制|交流群号:495998182」）→ START → CHARACTER SELECT（月岛沙织/柊美樱/鸣海朱子/久远寺日和/篠木由希江/皇城一花 及 后日谈 中文可见）→ 点「沙织后日谈」进入校园走廊场景（`devshots/s97_t2_small.jpg`、`s97_start_small.jpg`、`s97_story3_small.jpg`）；但剧情正文/文本框空白，点击仅切换背景，未确认中文正文，保持 FAIL。中文标题与角色选择可渲染说明基础字体/文本能力正常，问题集中在剧情正文文本层，待后续排查。
+  - 真机 logcat 无崩溃；wine 日志确认修复后 wined3d 使用 `adapter_vk`（`renderer=vulkan` 生效），无「起動設定」窗口。测试后已退出容器、移出游戏库、删除设备 `/sdcard/Galgame` 与临时调试文件，回到 MainActivity；未改 `prepare_stage.py` / `click_overrides.json`。
+- 已知风险：WSL Wine 9 下文本层可能为空；真机中文标题/角色选择已出文字但剧情正文仍空白，需继续确认 `ExDevice` 与 `hook.dll` 文本渲染/字体链路。若后续版本 title 或 AppID 变化导致未命中，需按实际 `Script.arc`/user.reg 调整。
+- 当前累计：PASS 99、FAIL 27、NO_CN 4、ERROR 0（#96/#97 仍为 FAIL，累计不变）。
+
+## 164.
+
+
+## 165. 2026-12-28：#121 金辉恋曲四重奏FDv1.3 修正 staging 后复测（启动视频/quartz 死锁，仍 FAIL）
+
+- 问题：之前 #121 真机测试误把其他游戏的假 `fcxzzd.xp3` 放进 staging，并选择了 `金恋GT_v1.3.exe`，出现 KiriKiri「ファイルが見つかりません」。
+- 做法：`.local-device/prepare_stage.py` 的 SPECIAL 121 删除从 `恋爱中的她的笨拙舞台` 复制 `fcxzzd.xp3` 的条目，`"exe"` 改为 `"金恋GT.exe"`，保留源目录已有的 `patch_append1.xp3` / `video_chs.xp3` 补丁复制与源目录文件；未改应用代码。
+- 真机验证（2026-12-28，0.5.55+ 新 APK，`adb install -r` 未卸载/未清数据）：重新 staging 后实际产物含 `金恋GT.exe`、`patch_append1.xp3`（84472947）、`video_chs.xp3`（447531661），无假 `fcxzzd.xp3`；游戏库选择与 logcat `launchGame: ToriiGame{... exe=金恋GT.exe}` 确认实际启动文件为 `金恋GT.exe`，窗口标题为中文「【脸肿汉化组】金色Loveriche~Golden Time】禁止直播&录播」，不再出现「ファイルが見つかりません」。但客户区持续黑屏、进程存活空转；临时打开 wine debug（`/sdcard/torii_winedebug` + `Download/torii-wine.log`，已删除）显示 `BOX64 Error: loading a needed libs in elf libgstreamer-1.0.so.0`、`fixme:quartz:stream_select_Info ... semi-stub!`，随后 `err:sync:RtlpWaitForCriticalSection ... "/root/wine-build/wine/dlls/winegstreamer/quartz_parser.c: pin.flushing_cs" wait timed out in thread 00dc, blocked by 01c0, retrying (60 sec)`，启动视频/DirectShow 在 winegstreamer 卡死。用临时 `/sdcard/torii_nomovie`（`quartz=d;amstream=d;mciqtz32=d`，已删除）绕过时弹出 Information 框：`致命的なエラー custom.ks 行: 54 ビデオ/Shockwave Flash を再生するためには krmovie.dll / krflash.dll が必要ですが 読み込むことができません`。根因是启动阶段依赖 krmovie/DirectShow，容器缺少 GStreamer 库导致 quartz 死锁。保持 FAIL（证据 `.local-device/devshots/s121_window_dark_small.jpg`、`s121_nomovie_error_small.jpg`、`s121_nomovie_error_crop_small.jpg`、`s121_wine_excerpt.txt`；`devtest/results/121.json`）。临时文件、staging、游戏库条目与设备 `/sdcard/Galgame` 均已清理。
+- 当前累计：PASS 101、FAIL 25、NO_CN 4、ERROR 0（#121 仍 FAIL）。
+
+## 166. 2026-12-28：WOW6432Node wined3d renderer 修复后真机复测（#41/#128/#113/#100）
+
+- 问题：此前 `forceWined3dSoftwareRenderer()` 只写 64 位 `Software\Wine\Direct3D\renderer=vulkan`，32 位 wined3d 进程读取 `Software\Wow6432Node\Wine\Direct3D` 看不到，退回 GL 后黑屏/卡死。0.5.55+ 已同时写两个视图，需复测当时受影响的一批 DirectDraw/32 位游戏。
+- 做法：不构建、不改生产代码；真机（d404a578，`adb install` 当前 APK versionName 0.5.55，versionCode 135，不卸载/不清数据）按 #41 → #128 → #113 → #100 顺序测试；每作启动前后用 logcat 与临时 `/sdcard/torii_winedebug`（`+d3d,+err` → `Download/torii-wine.log`，测试后删除）确认 wined3d 路径，再截图/点击直到中文正文或失败。测试后退出容器、移出游戏库并删除设备 `/sdcard/Galgame/<title>`、临时开关和日志，回到 MainActivity。
+- 复测结果：
+  - #41《kokonatsu》（`cs2_chs.exe`）：logcat `ToriiDS: wined3d renderer Software\Wow6432Node\Wine\Direct3D  -> vulkan`（修复前该 32 位视图为空）；wine 日志 `wined3d_adapter_vk_init adapter_vk`（Vulkan 生效，非 GL）。启动先弹日文分辨率提示「ウィンドウサイズがデスクトップのサイズを超えている為、フルスクリーンモードで起動します。」，点 OK 后立即弹出「プログラム エラー」（`cs2_chs.exe で重大な問題`），wine 日志 `Unhandled page fault on read access to 136D0000 at address 7B8FA351`，回溯为 `msvcrt -> quartz -> winegstreamer`，发生在 1280×720 YV12 video surface map 拷贝阶段。相比此前黑屏有进展（能显示提示框并初始化 Vulkan），但仍未进标题/中文正文，保持 **FAIL**（`devshots/s41_info_dialog_small.jpg`、`s41_crash_small.jpg`、`s41_details_small.jpg`；`devtest/log_041_evidence.txt`、`wine_041_evidence.txt`）。
+  - #128《突然之间发现我已恋上你》（`cs2_cn.exe`）：logcat `ToriiDS: wined3d renderer Software\Wow6432Node\Wine\Direct3D  -> vulkan`；wine 日志 `wined3d_adapter_vk_init adapter_vk` 与 `Using the Vulkan renderer.`。KDays 汉化组 splash、中文版权页、中文标题（开始新游戏/读取存档/环境设定/退出游戏）正常渲染。点「开始新游戏」后出现中文文本框，但界面一度缩到右下角；点侧边「全屏」切换一次后恢复全屏正常渲染，中文正文可读：「不，时间什么的都无所谓了……没必要知道那么详细。」「我想说的单单是我那个直至昨天都还很恬静的，那个会理没在常见的风景中的标准日式风格的家，早上突然就变成了凡尔赛宫这件事。」。wine 日志同时有 `BOX64 Error: loading a needed libs in elf libgstreamer-1.0.so.0` 及首次 Vulkan swapchain 创建失败后重建，但不影响全屏切换后阅读。记 **PASS**（`devshots/s128_title_small.jpg`、`s128_story1_small.jpg`、`s128_story2_small.jpg`；`devtest/log_128_evidence.txt`、`wine_128_evidence.txt`）。
+  - #113《灰色的迷宫》（`Grisaia2_cn.exe`）：logcat `ToriiDS: wined3d renderer Software\Wow6432Node\Wine\Direct3D  -> vulkan`；wine 日志 `Using the Vulkan renderer.`、`wined3d_adapter_vk_init adapter_vk`。相比此前黑屏，现能显示「モードを選択してください」（フルスクリーン/ウィンドウ）、日文【注意】页、标题（グリザイアの迷宮，はじめから/つづきから/環境設定/インフォメーション/ゲーム終了）与 Scenario Select（由美子 After 等）。但 logcat 显示 `ToriiGameCompat: EVB shell Grisaia2_cn.exe -> inject Grisaia2_cn.dll into Grisaia2.exe`，实际改跑原版 `Grisaia2.exe`，绕过了 `Grisaia2_cn.exe` 内含 `%DEFAULT FOLDER%\Grisaia2_cn.cpk` 的汉化数据加载逻辑（界面仍为日文）；点 Scenario Select 的「由美子 After」后弹出「プログラム エラー」，wine 日志 `Unhandled page fault on read access to 10840000 at address 7BB0A351`，同样发生在 1024×576 YV12 video surface map 后（与 #41 同型）。未进中文正文，保持 **FAIL**（`devshots/s113_title_small.jpg`、`s113_scenario_small.jpg`、`s113_crash_small.jpg`；`devtest/log_113_evidence.txt`、`wine_113_evidence.txt`）。
+  - #100《想要传达给你的爱恋（pc）》（`Koikake_chs.exe`）：logcat `ToriiDS: wined3d renderer Software\Wow6432Node\Wine\Direct3D  -> vulkan`、`ToriiCompat: locale=zh_CN.UTF-8 engine=PC`；wine 日志显示先后启动 `Koikake_chs.exe` 与 `koikake.exe`。启动首个对话框标题「恋×シンアイ彼女」正文乱码，点 OK 后进入日文 CAUTION 页和日文标题（GAME START ゲームスタート / DATA LOAD / EXTRA MODE / SYSTEM / END）；点 GAME START 进入房间背景与日文正文「昔から、無口の子供だった。」「…より言いたいこと、伝えたいことがなかったからじゃ…」，未出现中文正文（`koikake_chs.dll` 汉化未生效），保持 **FAIL**（`devshots/s100_title_small.jpg`、`s100_story_jp_small.jpg`、`s100_caution_jp_small.jpg`；`devtest/log_100_evidence.txt`）。
+  - #111《灰色的乐园 FHD》与 #30《求神太多我的未来糟糕了》本轮受时间盒限制未复测。
+- 影响范围：仅测试与记录，未改代码/资源/签名；`devtest/results/041.json`、`113.json`、`100.json`（FAIL 增补证据）、`128.json`（PASS）；新增小尺寸证据和 `devtest/*_evidence.txt`；未改 `prepare_stage.py` / `click_overrides.json`。
+- 累计：PASS 102、FAIL 24、NO_CN 4、ERROR 0。
+
+
+## 167. 2026-12-28：WOW6432Node wined3d renderer 修复后真机复测 #54/#30/#111
+
+- 问题：`forceWined3dSoftwareRenderer()` 已同时写 64 位与 Wow6432Node 视图（renderer=vulkan）；此前 32 位 DirectDraw/wined3d/EVB 相关游戏（#54/#30/#111 等）在修复前均为黑屏或直接退出。按 25 分钟时间盒复测这批旧 FAIL。
+- 做法：不构建、不改生产代码；真机（d404a578，已装 0.5.55 / versionCode 135，不卸载、不清数据）按 #54 → #30 → #111 → #75 → #77 顺序测试。启动前临时写 `/sdcard/torii_winedebug` = `+d3d,+err` 采集 `Download/torii-wine.log`，每次清空 logcat 抓 `ToriiDS`/`ToriiCompat`/`ToriiGameCompat`/`ToriiFont`/`ToriiEnigma` 行；截图人工确认并小尺寸留存证据。测试后退出容器、移出游戏库、删除设备 `/sdcard/Galgame/<title>` 与临时开关/日志，回到 MainActivity。
+- 复测结果：
+  - #54《Magical_Charming》（`magicha.exe`，BGI/Ethornell）：logcat `ToriiEngine: detected ETHORNELL`、`ToriiCompat: engine=ETHORNELL`、`ToriiDS: wined3d renderer Software\Wow6432Node\Wine\Direct3D  -> vulkan`。相比此前纯黑屏 55% CPU，现能显示 1286×745 窗口与 BGI 错误框：`Program [msgwndctrl._bp], IP [$00000328], Error Code [$00000000]`，栈 `ipl._bp -> title._bp -> scrvdr._bp -> msgwndctrl._bp`、「何らかの問題が発生しました」，点 OK 后正常退出；wine 日志无 `wined3d_adapter_vk_init`，主线程 00dc 持锁进入消息框导致多线程 `RtlpWaitForCriticalSection wait timed out`。未进标题/中文正文，保持 **FAIL**（`devshots/s54_error_dialog_small.jpg`、`s54_err_crop.jpg`；`devtest/log_054_evidence.txt`、`wine_054_evidence.txt`）。
+  - #30《求神太多我的未来糟糕了》（`kamiyaba_chs_20191026.exe`，EVB 41MB）：logcat `ToriiGameCompat: extracted 415 Enigma virtual file(s)`（ToriiEnigmaCompat 成功解包）、`ToriiEngine: detected KIRIKIRI`、`ToriiDS: wined3d renderer Software\Wow6432Node\Wine\Direct3D  -> vulkan`、`ToriiCompat: locale=zh_CN.UTF-8 engine=KIRIKIRI`。不再黑屏退出：先显示中文汉化 CAUTION 声明页（满屏 16:9），点击后进入中文标题（logo「求神太多我的未来糟糕了」，底部 读取最新存档/从头开始/读取/设置/鉴赏模式/结束，右侧 七海/铃奈/由香里/丽/真央 后日谈），中文渲染和字体正常。但标题后画面逐像素静止，`从头开始`/`设置`/`结束`/后日谈等按钮点击均无响应，无法进入剧情；wine 日志无 `wined3d_adapter_vk_init` 行、无崩溃，进程存活低 CPU。保持 **FAIL**（`devshots/s30_caution_small.jpg`、`s30_title_small.jpg`；`devtest/log_030_evidence.txt`、`wine_030_evidence.txt`）。
+  - #111《灰色的乐园 FHD》（`Grisaia3FHD_chs.exe`，CATSystem2）：logcat `ToriiEngine: detected CATSYSTEM2`、`ToriiDS: wined3d renderer Software\Wow6432Node\Wine\Direct3D  -> vulkan`、`ToriiCompat: locale=ja_JP.UTF-8 engine=CATSYSTEM2`；wine 日志 `err:winediag:wined3d_dll_init Using the Vulkan renderer.`、`wined3d_adapter_vk_init adapter_vk`（Vulkan 生效，不再黑屏）。启动弹模式选择框「灰色的乐园 FHD【心愿屋汉化组】汉化测试V1」（フルスクリーン/ウィンドウ），选全屏后依次显示日文【注意】页、日文标题（グリザイアの楽園 -LE EDEN DE LA GRISAIA-，はじめから/つづきから/環境設定/ゲーム終了）。点「はじめから」后 EVR 视频阶段黑屏循环（wine 日志刷 `fixme:evr:filter_media_event_sink_Notify event 32`，CPU ~55%），按侧边「系统」Esc 跳过后出现日文序章正文「浜学園という箱に実った５つの果実を救う見雄二―――」，未出现中文（汉化数据未生效，同 #113 类型）。保持 **FAIL**（`devshots/s111_caution_small.jpg`、`s111_title_small.jpg`、`s111_story_jp_small.jpg`；`devtest/log_111_evidence.txt`、`wine_111_evidence.txt`）。
+  - #75《オトメ世界の歩き方》与 #77《シークレットラブ（仮）》：受 25 分钟时间盒限制本轮未完成真机复测（#75 已 staging/push 后清理，#77 仅 staging 后清理），保留此前 FAIL 与说明不变。
+- 影响范围：仅测试记录与证据文件；未改生产代码、资源、签名，未改 `prepare_stage.py` / `click_overrides.json`；`devtest/results/054.json`、`030.json`、`111.json` 增补复测说明与证据引用，新增小尺寸证据与 `devtest/log_*_evidence.txt` / `wine_*_evidence.txt`；临时脚本、staging、设备目录与开关已清理。
+- 累计：PASS 102、FAIL 24、NO_CN 4、ERROR 0（本批三作均仍 FAIL，累计不变）。
+
+
+## 168. 2026-12-28：EVB 注入壳只限大型自包含壳（#113 直接启动汉化加载器，仍 FAIL）
+
+- 问题：#90 加入的 EVB 注入包装误命中 #113《灰色的迷宫》汉化加载器 `Grisaia2_cn.exe`（4.3MB，与 3.9MB 原版 `Grisaia2.exe` 0x400 后字节一致，但它负责加载 `Grisaia2_cn.cpk` 汉化数据）。旧逻辑把它当壳改成原版 exe + 同名 dll 注入，绕过汉化数据，界面仍日文。
+- 做法：`ToriiGameCompat.prepareEnigmaInjectShell` 增加严格体量门槛：仅当 `enigmaExe.length() >= 16MB` 且 `>= 原版 exe 长度 * 2` 才走 `torii_inject.exe` 包装；否则不设 wrapper、`preferredExeFile = enigmaExe` 直接启动。#90 `shogun_fd_cn.exe` 170MB vs 4MB 满足（静态核对不变），#113 4.3MB vs 3.9MB 不满足。离线解析 #113 的 EVB 表 mainObjects=0，无虚拟文件需要解包。
+- 影响范围：`ToriiGameCompat.java`（`prepareEnigmaInjectShell`）；不新增资源，不改 #90 逻辑。
+- 验证：`assembleRelease -PtoriiCodeOnly` 构建通过，`adb install -r` 覆盖安装（0.5.55，不卸载不清数据）。#113 staging 用 `补丁/灰色的迷宫-汉化补丁v1.0` 复制到根目录（保留 `Grisaia2_cn.cpk`），真机结果：
+  - logcat `launchGame: ... exe=Grisaia2_cn.exe`、`ToriiGameCompat: EVB shell Grisaia2_cn.exe too small for inject (4324352 vs original 3929600), direct launch`，无 `EVB shell ... -> inject` 行；实际进程 `Grisaia2_cn.exe`，不再跑原版 exe。
+  - 标题「灰色的迷宫 - LE LABYRINTHE DE LA GRISAIA -」、中文免责声明「本补丁由一姬应援会制作…」、Scenario Select「请选择剧本开始」/「小剧场」均显示中文；wine `+file` 日志确认打开 `Grisaia2_cn.cpk`、加载 `Grisaia2_cn.dll`。
+  - 主线「由美子 After」仍复现 `Unhandled page fault on read access`（YV12 video surface map，同 #41/#166）并弹 winedbg；改走「小剧场→乐天派」能进剧情，但故事画面被渲染层裁成右下角约 320×320 方块（窗口化/侧边全屏未恢复），仅能读到中文正文残片「…时候就休…」「…，不得…」，无法完整确认中文正文阅读流程。证据：`devshots/s113_guard_title_small.jpg`、`s113_guard_disclaimer_small.jpg`、`s113_guard_scenario_small.jpg`、`s113_guard_story_crop_small.jpg`、`devtest/log_113_guard_evidence.txt`；`devtest/results/113.json` 已追加记录。保持 FAIL。
+- 累计：PASS 102、FAIL 24、NO_CN 4、ERROR 0（#113 仍 FAIL）。
+
+
+## 169. 2026-12-28：WOW6432Node/vulkan 与字体修复后真机复测 #75/#77（均仍 FAIL）
+
+- 问题：0.5.55 已同时写 64 位与 Wow6432Node 的 wined3d renderer=vulkan，并新增新宋体别名安装；需复测此前黑屏/字体死锁的 #75《オトメ世界の歩き方》（KiriKiri Z）与 #77《シークレットラブ（仮）》（Ethornell/Siglus）。
+- 做法：不构建、不改生产代码；真机（d404a578，已装 0.5.55 / versionCode 135，不卸载、不清数据，保留现有库内游戏）按 #75 → #77 顺序测试，staging 分别选 `otomeki.exe`、`シークレットラブ（仮）_ai.exe`。启动前写临时 `/sdcard/torii_winedebug`=`+d3d,+err` 采集 `Download/torii-wine.log`，清空 logcat 后抓取 `Torii*`/wined3d 行并截图；测试后退出容器、移出游戏库、删除设备 `/sdcard/Galgame/<title>` 与开关/日志/暂存、回到 MainActivity。
+- 复测结果：
+  - #75《オトメ世界の歩き方》（`otomeki.exe`）：logcat 确认 `ToriiCompat: engine=KIRIKIRI wine=wine-10.10-custom`、`ToriiDS: wined3d renderer Software\Wow6432Node\Wine\Direct3D -> vulkan`、`ToriiCompat: locale=ja_JP.UTF-8 engine=KIRIKIRI`。启动后仍不出窗口，wine 日志 `00dc:err:msvcrt:_invalid_parameter` 后 `wine: Unhandled exception 0xc0000417 in thread dc at address 7BC18677`，屏幕弹 WineDbg「プログラム エラー」（otomeki.exe で重大な問題）；点「詳細を表示」可见 Unhandled exception 0xc0000417 与已加载模块 fontchanger、unencrypted，与旧 FONTCHANGER 补丁崩溃路径一致。未进入中文标题/正文，保持 **FAIL**（`devshots/s75_169_launch_small.jpg`、`s75_169_crash_small.jpg`、`s75_169_details_small.jpg`；`devtest/log_075_evidence.txt`、`wine_075_evidence.txt`）。
+  - #77《シークレットラブ（仮）》（`シークレットラブ（仮）_ai.exe`）：logcat 显示 `ToriiCompat: engine=ETHORNELL wine=wine-10.10-custom`、`ToriiFont: linked 2 system font(s)`、`ToriiGameCompat: extracted 180 Enigma virtual file(s)`、`ToriiDS: wined3d renderer Software\Wow6432Node\Wine\Direct3D -> vulkan`、`ToriiCompat: locale=zh_CN.UTF-8 engine=ETHORNELL`；本轮无新增「registered 新宋体」日志行。画面仍为黑屏（mean≈(2,2,2)，仅侧栏），wine 日志主线程 00d8 持锁，工作线程 0118/011c/0120/0124/0128/012c/0130 均 `err:sync:RtlpWaitForCriticalSection ... wait timed out ... blocked by 00d8`，复现原主线程字体初始化死锁，未出窗口/中文标题/正文，保持 **FAIL**（`devshots/s77_169_launch_small.jpg`、`s77_169_now_small.jpg`；`devtest/log_077_evidence.txt`、`wine_077_evidence.txt`）。
+  - #22《ライムライト・レモネードジャム》与 #83《八卦恋爱（コイバナ恋愛）》：受 20 分钟时间盒限制本轮未启动复测，保留此前 FAIL 记录。
+- 影响范围：仅真机测试与记录，未改代码、资源、签名；更新 `devtest/results/075.json`、`077.json` 与小尺寸证据，临时脚本/暂存/设备文件已清理。
+- 累计：PASS 102、FAIL 24、NO_CN 4、ERROR 0（两作均仍 FAIL，累计不变）。
+
+
+## 170. 2026-12-28：#111 灰色的乐园 FHD 补丁缺首句/OP 脚本，真机复测启动黑屏未达中文正文（仍 FAIL）
+
+- 问题：离线确认 #111《灰色的乐园 FHD》（`Grisaia3FHD_chs.exe` + `Grisaia3FHD_chs.dll`，心愿屋汉化补丁）补丁本身加载正常，但补丁缺 `scene/bla_001A.cst` 与 `scene/BLAOP1.cst`，开场第一句「浜学園…」与 OP 视频脚本回退 `scene.int` 日文；补丁自带 `scene/BLAOP1_END.cst`、`scene/bla_001B.cst` 等 loose 覆盖为中文，WSL 将 `bla_001B.cst` 复制为 `bla_001A.cst` 可显示中文「——嘴里有着近似麻木的苦味、鼻…」。需真机继续点击/跳过开场视频，确认后续中文正文可读。
+- 做法：不构建、不改生产代码；真机 d404a578（0.5.55，不卸载/不清数据）用 `.local-device/prepare_stage.py` 现有 staging（`汉化补丁备份/【心愿屋汉化组】灰色的乐园FHD` 复制到根目录，选 `Grisaia3FHD_chs.exe`）推送导入并启动，等待/截图/OCR，尝试点击中心与 Enter 推进；另写临时 `/sdcard/torii_winedebug` 取 wine 日志定位。受 5 分钟时间盒约束，未继续深挖启动黑屏。
+- 影响范围：仅真机测试记录与证据，未改代码、资源、签名，未改 `prepare_stage.py` / `click_overrides.json`；`devtest/results/111.json` 追加复测说明与证据；新增 `devshots/s111_170_startup_black_small.jpg`、`devtest/log_111_170_evidence.txt`。
+- 真机验证（2026-12-28 03:13–03:21）：
+  - logcat 仍为 `ToriiEngine: detected CATSYSTEM2`、`ToriiDS: wined3d renderer Software\Wow6432Node\Wine\Direct3D  -> vulkan`、`ToriiCompat: locale=ja_JP.UTF-8 engine=CATSYSTEM2`；wine 日志到 `wined3d_swapchain_vk_create_vulkan_swapchain`、ALSA 与 `err:ddeml:DdeNameService` 后不再增长。
+  - XServer 画面持续全黑（mean≈(4,4,4)，仅侧栏），等待 >3 分钟未出现模式选择框/【注意】页/标题；点击中心与 Enter 无反应；`Grisaia3FHD_chs.exe` 仅 3 线程、约 3s CPU 空闲；重复启动仍黑屏。未能进入开场视频/EVR 或后续中文正文，保持 FAIL（本次未复现金句 02:14 能到标题与首句日文的状态）。
+  - 补丁缺 `bla_001A/BLAOP1`、首句日文及后续中文覆盖的离线结论不变；测试后已退出容器、移出游戏库、删除设备 `/sdcard/Galgame` 与临时开关/日志，清理本地 staging 与临时脚本，回到 MainActivity。
+- 当前累计：PASS 102、FAIL 24、NO_CN 4、ERROR 0（#111 仍 FAIL，累计不变）。
+
+
+## 171. 2026-12-28：#30 求神太多我的未来糟糕了 savedata/system.dat 窗口缩放修复（待真机验证）
+
+
+## 172. 2026-12-28：WOW6432Node/vulkan 修复后真机复测 #22/#83/#49/#7（#22/#83 转 PASS）
+
+- 问题：0.5.55 已同时写 64 位与 Wow6432Node 的 wined3d renderer=vulkan，并新增 EVB guard / KiriKiri save 修复；按序复测此前 FAIL 的 #22《ライムライト・レモネードジャム》、#83《八卦恋爱（コイバナ恋愛）》、#49《D.C.4 Sweet Harmony》、#7《星辰恋曲的白色永恒》。
+- 做法：不构建、不改生产代码；真机 d404a578（已装 0.5.55 / versionCode 135，不卸载、不清数据，保留现有库内游戏）依次用 `prepare_stage.py` staging、推送导入、按 hint 选 exe 启动，清 logcat 后抓 `Torii*`/wined3d 行；`run_one.py` 自动流程 + 手动点击/裁剪小尺寸截图确认；每次测试后退出容器、移出游戏库、删除设备 `/sdcard/Galgame/<title>` 与临时文件，回到 MainActivity。
+- 复测结果：
+  - #22《ライムライト・レモネードジャム》（`start_game_limelight_lj_cn.exe`）：logcat 确认 `ToriiEngine: detected KIRIKIRI`、`ToriiCompat: engine=KIRIKIRI wine=wine-10.10-custom`、`ToriiDS: wined3d renderer Software\Wow6432Node\Wine\Direct3D  -> vulkan`、`ToriiCompat: locale=zh_CN.UTF-8 engine=KIRIKIRI`、`ToriiFont: linked 2 system font(s)`，无 EVB/inject/ToriiGameCompat 行。不再黑屏退出：标题菜单 OCR 仍为日文「はじめから…」，点击后进入中文正文「那里充满了热气。那一刻的事情，我只能模糊地回忆起来。我想是被涌来的热浪吞没，身体也开始发热了。我脑子一片空白，连思考的余裕都没有。」，再点击推进到「如此，我仍无法忘记那一瞬间。」。记 **PASS**（`devshots/s22_172_small.jpg`、`s22_172_adv_small.jpg`；`devtest/log_022_172.txt`；`devtest/results/022.json`）。
+  - #83《八卦恋爱（コイバナ恋愛）》（`コイバナ恋愛.exe`）：logcat 确认 `ToriiCompat: engine=KIRIKIRI wine=wine-10.10-custom`、`ToriiDS: wined3d renderer Software\Wow6432Node\Wine\Direct3D  -> vulkan`、`ToriiCompat: locale=ja_JP.UTF-8 engine=KIRIKIRI`、`ToriiFont: linked 2 system font(s)`，无 EVB/inject 行。不再「AXファイルが見つかりません」/黑屏：显示中文标题「八卦恋爱」与「继续游戏/开始游戏/读取存档/事件鉴赏/系统设置/结束游戏」，手动点 START 进入中文正文【叶太】「为啥我们要遭受这种待遇啊！」→【大河】「难道不是因为你们平日里作恶多端吗？」。记 **PASS**（`devshots/s83_172_now_small.jpg`、`s83_172_story_crop_small.jpg`、`s83_172_adv_crop_small.jpg`；`devtest/log_083_172.txt`；`devtest/results/083.json`）。
+  - #49《[D.C.4 fd R18]D.C.4 Sweet Harmony ～ダ・カーポ4～ スイートハーモニー》（`DC4_SH.exe`）：logcat 确认 `ToriiEngine: detected KIRIKIRI`、`ToriiCompat: engine=KIRIKIRI wine=wine-10.10-custom`、`ToriiDS: wined3d renderer Software\Wow6432Node\Wine\Direct3D  -> vulkan`、`ToriiCompat: locale=ja_JP.UTF-8 engine=KIRIKIRI`，无 EVB/inject 行。不再退出：可显示 `D.C.4 Sweet Harmony` 标题，点 START 进入女主角书籍选择画面；本轮点击封面/书脊/徽章多处坐标（1021,1219、1429,1143、1429,762）均无画面变化，未进入正文，保持 **FAIL**（`devshots/s49_172_now_small.jpg`、`s49_172_start_small.jpg`、`s49_172_story_small.jpg`、`s49_172_book_small.jpg`；`devtest/log_049_172.txt`；`devtest/results/049.json`）。
+  - #7《星辰恋曲的白色永恒》：受 20 分钟时间盒限制本轮未启动复测，保留此前 FAIL 记录。
+- 影响范围：仅真机测试与记录，未改生产代码、资源、签名，未改 `prepare_stage.py` / `click_overrides.json`；更新 `devtest/results/022.json`、`083.json`、`049.json` 与小尺寸证据/日志；临时截图/OCR/暂存已清理，设备 `/sdcard/Galgame` 为空并回到 MainActivity。
+- 累计：PASS 105、FAIL 21、NO_CN 4、ERROR 0（#22、#83 由 FAIL 记 PASS；#49、#7 仍 FAIL）。
+
+## 173. 2026-12-28：#54 Magical_Charming SourceHanSansSC-Bold 字体别名修复（离线通过，待真机）
+
+- 问题：真机 0.5.55 复测 #54《Magical_Charming》（`magicha.exe`，BGI/Ethornell）在 WOW6432Node/vulkan 修复后不再黑屏，但显示 BGI 错误框 `Program[msgwndctrl._bp], IP[$00000328], Instruction[$9188], Error Code 0`，栈 `ipl._bp -> title._bp -> scrdrv._bp -> msgwndctrl._bp`，未进标题。离线反解 `system.arc`/`sysprg.arc` 的 `.bp` 与 Wine 字体 trace 确认：游戏从 `system.arc` 通过 `AddFontMemResourceEx` 加载内嵌 `SourceHanSansSC-Bold.otf`（name 表 family=`Source Han Sans SC` / 思源黑体，full=`Source Han Sans SC Bold`，PostScript name=`SourceHanSansSC-Bold`），但 `ipl._bp`/`title._bp` 按 `SourceHanSansSC-Bold` 选字体；Wine GDI 只按 family 匹配，找不到该名字后退到 `MS Gothic`（`msgothic.ttc`），在 `msgwndctrl._bp` IP 0x328 触发运行期错误。不是 `BGI.gdb`/kdb/sdb 缺失，也不是 rootfs CJK 字体数量不足。
+- 做法：新增 `android/app/src/main/assets/runtimes/fonts/sourcehan_alias.ttf`（从真实 `SourceHanSansSC-Bold.otf` 用 fontTools 子集化：ASCII + Latin-1/通用标点 + CJK 标点 + 平假名/片假名/半角片假名 + 全角字符 + 完整 GB2312，共 7832 个 cmap 字符，1,612,788 字节；nameID 1/2/3/4/6/16/17 统一为 `SourceHanSansSC-Bold` / `Regular` / `SourceHanSansSC-Bold;Regular` 等，family/full/PostScript/typographic family 均为 `SourceHanSansSC-Bold`，style Regular）。`ToriiFontSetup` 复用现有 `installAliasFont` 机制：新增 `SOURCEHAN_FONT_ASSET/NAME/SIZE` 常量，在 `ensureSystemFonts` 安装 `torii_sourcehan_alias.ttf -> SourceHanSansSC-Bold`，并在 `ensureGameFonts` 清理普通字体文件时把 `torii_sourcehan_alias.ttf` 加入豁免（避免随后清理掉），不动 msyh/xinsong 别名与 `FontSubstitutes`。
+- 影响范围：新增字体资源 `sourcehan_alias.ttf`；修改 `android/app/src/main/java/com/winlator/torii/ToriiFontSetup.java`（常量、`ensureSystemFonts` 安装调用、`ensureGameFonts` 豁免）；不改 `ToriiGameCompat.java`、`BGI.gdb` 逻辑、Manifest、签名、版本号，不新增设置项/UI。
+- 离线验证：
+  - fontTools 校验子集：size=1,612,788 bytes，sfnt `OTTO`（CFF），nameID 1/4/6/16 均=`SourceHanSansSC-Bold`、nameID 2/17=`Regular`，cmap 7832 字符，GB2312 全覆盖（缺失 0），标题/免责声明中文及假名/标点抽样全部命中；`fc-scan` 显示 family/full=`SourceHanSansSC-Bold` style=Regular。
+  - WSL Wine 10.10（win32 prefix + 设备等价字体集：rootfs `/usr/share/fonts` 5 字体、rootfs_patches 西文字体、Wine 内置 ttf、msyh/xinsong alias；`FONTCONFIG_FILE` 隔离宿主字体）：未装别名时精确复现真机 `msgwndctrl._bp` IP 0x328/Instruction 0x9188/SP 0x172D 与整条栈；把子集 `sourcehan_alias.ttf` 以 `torii_sourcehan_alias.ttf` 放入 prefix Fonts + `system.reg` 注册 `SourceHanSansSC-Bold (TrueType)` 后，错误框消失，进入 `魔卡魅恋！` 标题（开始新游戏/读取进度/系统设定/鉴赏模式/恋人模式等中文完整），点击开始新游戏后正常进入中文文本页（`本故事纯属虚构。`/`本游戏中出现的角色年龄均已超过18周岁。`），WSL 通过。
+  - 离线 javac：使用仓库 JDK17 `android/.toolchain/sdk/jdk17/bin/javac.exe` + `android-37.0/android.jar` + 现有编译产物 `classes.jar` 与 `compileReleaseJavaWithJavac/classes` 编译 `ToriiFontSetup.java` 通过（`-source 8 -target 8`，仅 bootstrap classpath 警告）；未跑 Gradle、未改其他文件。
+- 真机验证（2026-12-28，0.5.55+，重新执行 `cd android && ./build.ps1 :app:assembleRelease -PtoriiCodeOnly` 构建成功，APK 20,311,890 字节 / 约 20.3MB，含 `assets/runtimes/fonts/sourcehan_alias.ttf` 1,612,788 字节及 msyh/xinsong 别名；`adb -s d404a578 install -r` 覆盖安装成功，未卸载、未清应用数据）：
+  - #54《Magical_Charming》：logcat 出现 `ToriiFont: font names torii_sourcehan_alias.ttf -> [SourceHanSansSC-Bold]`、`ToriiFont: register font 'SourceHanSansSC-Bold' -> true`、`ToriiFont: installed font alias torii_sourcehan_alias.ttf -> SourceHanSansSC-Bold`、`ToriiCompat: engine=ETHORNELL wine=wine-10.10-custom`、`ToriiDS: wined3d renderer Software\Wow6432Node\Wine\Direct3D  -> vulkan`；不再出现 BGI 错误框 `msgwndctrl._bp IP 0x328`，Field Hikari 启动 Logo 后进入中文标题「魔卡魅恋！」（开始新游戏/读取进度/系统设定/鉴赏模式/恋人模式/从上次中断处继续/结束游戏），点「开始新游戏」显示中文文本「本故事纯属虚构。」「与实际存在的人物、团体或事件无任何关联。」，点「从序章开始」进入中文剧情对话 律「……嗯」。记 **PASS**（`devshots/s54_retest_title_small.jpg`、`s54_retest_story_disclaimer_small.jpg`、`s54_retest_dialogue_small.jpg`、`s54_retest_dialogue_crop.jpg`；`devtest/log_054_retest.txt`；`devtest/results/054.json`）。
+  - 回归 #92《巧克甜恋》：logcat `ToriiCompat: engine=ETHORNELL wine=wine-10.10-custom`、`ToriiDS: wined3d renderer Software\Wow6432Node\Wine\Direct3D  -> vulkan`、`ToriiFont: linked 2 system font(s)`；`torii_msyh_alias.ttf -> 微软雅黑` 已在上次安装的持久 prefix 中，`installAliasFont` 幂等跳过故无重复安装日志（APK 内 `assets/runtimes/fonts/msyh_alias.ttf` 2,167,640 字节仍在）。标题仍为中文「巧可甜恋 My Favorite KEMOMIMI Adventure」，点「从最初开始」→ 选「玩简体中文游戏」→ 中文剧情 柚希「……今后就要在这里生活了啊」与旁白「这里是儿渚镇。虽然早已听说离日本本土很远，现在看来简直像在国外一样。」，PASS 不退化（`devshots/s92_retest_title_small.jpg`、`s92_retest_story_small.jpg`、`s92_retest_narration_small.jpg`；`devtest/log_092_retest.txt`；`devtest/results/092.json`）。
+  - 回归 #115《爱因斯坦携爱敬上》：logcat `ToriiCompat: engine=SIGLUS wine=wine-10.10-custom`、`ToriiSiglus: merged Siglus patch from .../补丁/Einstein Final Patch`、`ToriiFont: linked 2 system font(s)`；`torii_xinsong_alias.ttf -> 新宋体` 同样已存在于持久 prefix，幂等跳过重复安装（APK 内 `assets/runtimes/fonts/xinsong_alias.ttf` 2,167,624 字节仍在）。标题中文「爱因斯坦携爱敬上」，点 PROLOGUE 进入教室中文旁白「同学们一个比一个吵闹，就像是在比谁更能闹一样。」→ 周太「……」，全程无「フォントが見つかりません」字体告警，PASS 不退化（`devshots/s115_retest_title_small.jpg`、`s115_retest_story_small.jpg`、`s115_retest_story_crop.jpg`、`s115_retest_dialogue_small.jpg`；`devtest/log_115_retest.txt`；`devtest/results/115.json`）。
+  - 测试后均退出容器、移出游戏库并删除设备 `/sdcard/Galgame/<title>`、暂存与临时截图/日志；设备 `/sdcard/Galgame` 为空并回到 MainActivity（游戏库暂无游戏），未卸载、未清应用数据，未改生产代码/签名/版本号。
+- 累计：PASS 106、FAIL 20、NO_CN 4、ERROR 0（#54 由 FAIL 记 PASS；#92/#115 维持 PASS）。
+
+## 174. 2026-12-28：WOW6432Node/vulkan 与字体别名修复后真机复测 #7/#69/#86/#94（均仍 FAIL，#110 时间盒终止）
+
+- 问题：0.5.55 已同时写 64 位与 Wow6432Node 的 wined3d renderer=vulkan，并含 sourcehan/msyh/xinsong 字体别名、ToriiKiriKiriSave、EVB guard；按顺序复测此前 FAIL 的 #7《星辰恋曲的白色永恒》、#69《unless_terminalia》、#86《喜欢我的话就要说出来！》、#94《常轨脱离creative》、#110《添いカノ》，总时间盒 25 分钟。
+- 做法：不构建、不改生产代码；真机 d404a578（已装 0.5.55 / versionCode 135，不卸载、不清应用数据）依次用 `prepare_stage.py` staging（#7/#86/#110 默认；#69 默认但删除未使用的附带子目录 `さくらの雲＊スカアレットの恋`；#94 默认并把 `ハミダシクリエイティブ/hamidashi.exe.backup` 复制为 `hamidashi_orig.exe` 作为未加壳备份 exe），推送、导入、按 hint 选 exe 启动；清 logcat 后抓 `Torii*` 与 wined3d 行，自动/手动截图 OCR，必要时点击/键盘复测并裁剪小尺寸证据；每项后退出容器、移出游戏库、删除设备 `/sdcard/Galgame/<title>`。25 分钟时间盒到（05:10）后按协调要求终止 #110 复测，保留此前记录。
+- 复测结果：
+  - #7《星辰恋曲的白色永恒》（`WhiteEternityCHS.exe`）：logcat 确认 `ToriiEngine: detected FVP`、`ToriiCompat: engine=FVP wine=wine-10.10-custom`、`ToriiFont` 注册 `snow.ttf` 与 `Sarasa Gothic SC`/`Bold`/`Semibold`（`linked 3/3 game font(s)`）、`ToriiDS: wined3d renderer Software\Wow6432Node\Wine\Direct3D  -> vulkan`、`ToriiCompat: locale=zh_CN.UTF-8 engine=FVP`。不再黑屏：点击 OCR `GAME START` 后可进入星空场景与游戏内快捷栏（Q.SAVE/Q.LOAD 等），但正文为半角假名乱码（如 `メサカリ…`，FONTCHANGER 未生效），未出现中文正文，保持 **FAIL**（`devshots/s7_174_mojibake_small.jpg`、`s7_174_starfield_small.jpg`；`devtest/log_007_174.txt`；`devtest/results/007.json`）。
+  - #69《unless_terminalia》（`unless_terminalia_cn.exe`）：logcat 确认 `ToriiEngine: detected YURIS`、`ToriiCompat: engine=YURIS wine=wine-10.10-custom`、`ToriiDS: wined3d renderer Software\Wow6432Node\Wine\Direct3D  -> vulkan`、`ToriiCompat: locale=zh_CN.UTF-8 engine=YURIS`、`ToriiFont: linked 2 system font(s)` 且清理残留游戏字体。标题画面与窗口标题「UNLESS TERMINALIA ver1.01 【赤紅幻境漢化組】」渲染正常，但多次点击（1150,900 / 1150,1450 / 1900,900 / 600,900）及键盘 ENTER/SPACE 后画面与 OCR 均无变化，仍无标题菜单/中文正文，保持 **FAIL**（`devshots/s69_174_title_small.jpg`、`s69_174_click_small.jpg`、`s69_174_key_small.jpg`；`devtest/log_069_174.txt`；`devtest/results/069.json`）。
+  - #86《喜欢我的话就要说出来！》（`喜欢我的话就要说出来！.exe`）：logcat 确认 `ToriiEngine: detected PC`、`ToriiCompat: engine=PC wine=wine-10.10-custom`、`ToriiDS: wined3d renderer Software\Wow6432Node\Wine\Direct3D  -> vulkan`、`ToriiCompat: locale=zh_CN.UTF-8 engine=PC`。默认带 `movie/` 启动后黑屏并停在 DirectShow 弹窗「DirectShow解码器组件加载失败！请改用MCI播放模式或检查解码器安装」（LAVVideo/LAVAudio/LAVSplitter 均 0x00000000），未进标题/中文正文，保持 **FAIL**（`devshots/s86_174_directshow_small.jpg`；`devtest/log_086_174.txt`；`devtest/results/086.json`）。
+  - #94《常轨脱离creative》（`ハミダシクリエイティブ/hamidashi_orig.exe`）：logcat 确认 `ToriiEngine: detected ARTEMIS for ハミダシクリエイティブ`、`ToriiCompat: engine=ARTEMIS wine=wine-10.10-custom`、`ToriiDS: wined3d renderer Software\Wow6432Node\Wine\Direct3D  -> vulkan`、`ToriiCompat: locale=ja_JP.UTF-8 engine=ARTEMIS`，`launchGame` 确认使用 `hamidashi_orig.exe`。不再静默退出：打开小窗口并弹出错误对话框「起動ツールの読み込みに失敗しました。」（路径含 `C:\Galgame\常轨脱离creative\torii_run\...`），未进入标题/中文正文，保持 **FAIL**（`devshots/s94_174_error_small.jpg`；`devtest/log_094_174.txt`；`devtest/results/094.json`）。
+  - #110《添いカノ》：25 分钟总时间盒到（05:10 协调要求停止），本轮仅完成推送/导入/选择 `Soikano.exe` 并点击启动出现 XServerDisplayActivity，随后立即终止，未观察画面、未完成复测；保留此前黑屏 100% CPU 的 **FAIL** 记录（`devtest/results/110.json` 已追加说明）。
+- 影响范围：仅真机测试与记录/证据；未改生产代码、资源、`prepare_stage.py` / `click_overrides.json`、签名或版本号，不卸载、不清应用数据；测试后退出容器、移出全部测试游戏、删除设备 `/sdcard/Galgame` 下全部测试目录及本地 staging/临时脚本/全尺寸截图，设备回到 MainActivity 且游戏库为空（暂无游戏）。
+- 累计：PASS 106、FAIL 20、NO_CN 4、ERROR 0（#7/#69/#86/#94 复测仍 FAIL、#110 未完成复测保留 FAIL，累计无变化）。
+
+## 175.
+
+
+## 176. 2026-12-28：#110 添いカノ 0.5.55 复测仍 FAIL；#121 金辉恋曲四重奏 FD DirectShow/quartz 诊断
+
+- 问题：#110《添いカノ》（`Soikano.exe`）此前黑屏 100% CPU，需在 WOW6432Node/vulkan 修复后完整复测；#121《金辉恋曲四重奏FDv1.3-金色Loveriche~Golden Time》（`金恋GT.exe`，SPECIAL 121 已修正）此前黑屏+quartz/winegstreamer 死锁，抓取诊断日志确认谁加载 builtin quartz。
+- 做法：不构建、不改生产代码；真机 d404a578（已装 0.5.55 / vc135，不卸载、不清数据）。#110 默认 staging 推送导入并选 `Soikano.exe` 启动，清 logcat 抓 `Torii*`，观察 3 分钟（含中心点击 1 次、全屏 1 次）；#121 用 SPECIAL 121 staging（`金恋GT.exe` + `patch_append1.xp3` + `video_chs.xp3`，无 `fcxzzd.xp3`），建临时 `/sdcard/torii_winedebug`（首行 `+loaddll,+err`）启动两次（第二次临时加 `/sdcard/torii_wine_debug` 让 `ToriiDS` 导出 prefix 注册表），抓 logcat 与 `Download/torii-wine.log`，离线解析 `plugin/krmovie.dll` PE 导入表；每次后退出容器、移出游戏库、删设备游戏目录，结束删临时开关/日志/注册表导出、本地 staging/全尺寸截图，回 MainActivity。
+- 结果：
+  - #110：logcat 确认 `ToriiDS: wined3d renderer Software\Wow6432Node\Wine\Direct3D  -> vulkan`、`ToriiCompat: engine=PC wine=wine-10.10-custom`、`locale=ja_JP.UTF-8 engine=PC`、`wincomponents=...directshow=1... nativeQuartzMode=true`、`regsvr32 native quartz sent`×2、`ToriiFont: linked 2 system font(s)`。启动后 3 分钟画面纯黑（mean=[1,1,1]、black 0.98，OCR 仅侧边栏 全屏/快進/系統/歷史/右鍵/退出），中心点击与全屏均无变化；`Soikano.exe` 持续约 98-100% 单核 CPU（TIME 00:00:28→00:03:16），无标题/无中文正文，3 分钟无进展停止，保持 **FAIL**（`devshots/s110_176_black_small.jpg`、`devtest/log_110_176.txt`、`devtest/results/110.json`）。
+  - #121：logcat `ToriiDS: wincomponents=...directshow=1... nativeQuartzMode=true`、`regsvr32 native quartz sent`×2、`ToriiCompat: engine=KIRIKIRI wine=wine-10.10-custom`、`locale=ja_JP.UTF-8 engine=KIRIKIRI`。`torii-wine.log`（254 行）：wineboot 线程 0034 单独加载 builtin `winemenubuilder.exe`；`金恋GT.exe` 线程 00dc/00d8 加载 `plugin\krmovie.dll`（native，PE 导入表首项 `QUARTZ.dll`）时由 krmovie 静态导入触发加载 `C:\windows\system32\QUARTZ.dll`，实测为 **builtin**（7A1C0000，非原生 Win7 quartz.dll 1,328,128 字节），随后加载 builtin `winegstreamer.dll`，BOX64 报 `libgtk-3.so.0` 初始化失败与 `libgstreamer-1.0.so.0` needed libs 失败，并出现 `quartz:stream_select_Info` index 0/1 semi-stub。导出注册表显示 `user.reg [Software\Wine\DllOverrides]` 已写 `quartz/amstream/qasf/qcap/qdvd/qedit="native,builtin"`、`system.reg` 已写 VMR CLSID `{7d8aa343...} -> C:\windows\system32\quartz.dll`，但原生 quartz.dll 未实际命中（运行时回退 builtin）。画面约 40s 白底 Saga Planets logo、约 65s 暗灰底同一 logo（mean 50/black 0.15），未进标题/中文正文；保持 **FAIL**，仅诊断未修（`devtest/log_121_diag.txt`、`devtest/results/121.json` 记录诊断）。
+- 影响范围：仅真机测试与记录/诊断日志；未改生产代码、资源、签名或版本号，不卸载、不清应用数据；设备 `/sdcard/Galgame` 为空、临时开关/日志/注册表导出已删、回到 MainActivity 游戏库为空，本地 staging 与临时文件已清理。
+- 累计：PASS 107、FAIL 19、NO_CN 4、ERROR 0（#110 仍 FAIL、#121 仅诊断，累计不变）。
+
+
+## 177. 2026-12-28：#86 喜欢我的话就要说出来！Majiro 汉化 suki_cn 从备份补全（离线通过，待真机）
+
+
+## 178. 2026-12-28：#121 原生 DirectShow 未解压修复（marker + quartz 大小校验 + 双视图 DllOverrides + WINEDLLOVERRIDES 兜底，离线通过，待真机）
+
+
+## 179. 2026-12-28：#69 unless_terminalia Yu-Ris 固定 1920×1080 桌面（离线通过，待真机）
+
+
+## 180.
+
+
+## 181. 2026-12-28：#49 D.C.4 Sweet Harmony 真机诊断（游戏目录 VERSION.dll native 已加载，代理 hook 未完成，仍 FAIL）
+
+- 问题：离线 WSL + `WINEDLLOVERRIDES=version=n,b` 可点白河ひより书进入中文正文；此前真机 04:01 复测点书无反应、未进正文，需确认游戏目录 `version.dll`（KirikiriUnencryptedArchive 代理）是否 native 加载、`patch.xp3` 是否读取及真实阻塞点。
+- 做法：不构建、不改生产代码；真机 d404a578（0.5.55 / vc135，不卸载、不清数据）。`prepare_stage` 49 staging 确认根目录含 `DC4_SH.exe`、`version.dll`、`patch.xp3`、`data.xp3`、`plugin/` 等 48 文件（4.5GB），推送导入并按 hint 选 `DC4_SH.exe`；清 logcat 与 `Download/torii-wine.log`，临时 `/sdcard/torii_winedebug` 设 `+loaddll,+file,+err`（诊断轮追加 `+seh`）后启动；点 START 进书籍选择，分别点第 4 本 白河ひより（1462,1100）与第 1 本 鷺澤有里栖（1025,1100），截屏/日志取证后清理。
+- 结果：
+  - 标题正常渲染，点 START 进入书籍选择；logcat：`ToriiCompat: engine=KIRIKIRI wine=wine-10.10-custom`、`ToriiDS wined3d renderer ... -> vulkan`、`locale=ja_JP.UTF-8`、`ToriiFont linked 2 system font(s)`；`XServerDisplayActivity` 全局 `WINEDLLOVERRIDES` 含 `version=n,b`（源码路径，另 ToriiGameCompat 对 `version.dll` 追加 `winegstreamer=d`）。
+  - `+loaddll` 证实游戏进程 00d8 加载游戏目录 `...\Galgame\[D.C.4...]\VERSION.dll` 为 **native**（7AD70000，line 9738），随后 `C:\windows\system32\version.dll` 亦 native（7AB00000，line 10298）；游戏进程无 builtin `version.dll`。`+file` 证实 `patch.xp3` 被 `CreateFileW` 打开两次（启动 line 11544、点书后 line 106148）。
+  - 但 KirikiriUnencryptedArchive 代理 hook 未完成：`+seh` 抓到其 OutputDebugString（`warn:seh:OutputDebugStringW/A`）仅两条：`Setting memory breakpoint at 00401000 with size 2BD70C`、`Setting hardware breakpoint at 007AF574`；VEH（7AD74420）只处理了一次 `0x80000001` guard page（0x63B053），之后全程无 `0x80000004` single-step、也无后续代理日志（无 `Located tTVPXP3Archive vtable` / `Found TVP export table` / `Resolved` / `Creating unencrypted XP3 stream`）。疑似该代理依赖 DR 硬件 watchpoint 等待 TVP 导出表访问，在 box64/Wine 10.10 下未投递（x86 WSL wine 可触发，故 WSL 能进中文）。
+  - 点第 4 本与第 1 本均弹出可见顶层 Information 对话框：`致命的なエラーが発生しました。ファイル: start.ks 行: 17 データ: 4fd_sor191108d.ks.scn ... invalid psb file`；点 OK 后游戏结束（手动退出回 MainActivity）。未进入中文正文（无「呃……」「看了看表…」），保持 **FAIL**；单次点击有效且弹窗正常渲染，不是「点击无反应/弹窗未渲染」。
+  - 证据：`devshots/s49_181_book_small.jpg`、`s49_181_dialog_small.jpg`、`s49_181_book1_dialog_small.jpg`；`devtest/log_049_181.txt`、`devtest/log_049_181_wine.txt`、`devtest/log_049_181_wine_excerpt.txt`。
+- 影响范围与清理：仅更新 `docs/DEVLOG.md` 与 `.local-device/devtest/results/049.json`；未改生产代码/资源/签名/版本号，未卸载、未清应用数据。测试后退出容器回 MainActivity、移出游戏库，删除设备 `/sdcard/Galgame`（已空）、`/sdcard/torii_winedebug`、`/sdcard/Download/torii-wine.log`、`/sdcard/Download/torii_vmem_diag.txt`，删除本地 `stage/49` 与全尺寸截图/临时裁剪图，保留小尺寸证据与精简日志；#110 因时间盒未复测。
+- 累计：PASS 111、FAIL 15、NO_CN 4、ERROR 0（#49 保持 FAIL，计数不变）。
+
+
+## 182. 2026-12-28：#110 添いカノ Settec/NeXAS 保护壳关闭 box64 dynarec（真机：不再 100% CPU 并出现首次提示，但解释器下崩溃仍 FAIL；#28 回归正常）
+
+
+## 183. 2026-12-28：#75 オトメ世界の歩き方 hook.ini CHANGEWINDOW=0 真机复测（otomeki_ckr.exe 进入中文正文，PASS）
+
+- 问题：#75 启动即 `err:msvcrt:_invalid_parameter` + `0xc0000417` 崩溃，根因是 `FONTCHANGER.dll` 的 `CreateWindowEx` 窗口标题 hook 在 ACP=936/932 下栈缓冲溢出；`hook.ini` 为 `CHANGEWINDOW=1`。需在 WOW6432Node/vulkan 修复后复测 `CHANGEWINDOW=0` 是否可过崩溃并进入中文标题/正文。
+- 做法：不构建、不改生产代码；真机 d404a578（0.5.55 / vc135，不卸载、不清数据）。`prepare_stage` 默认整目录 staging（88 文件 / 7.68GB，`stage/75/hook.ini` 位于根目录），仅将 staging `hook.ini` 按字节把 `CHANGEWINDOW=1` 改为 `CHANGEWINDOW=0`（单字节偏移 129，其余字节与 CRLF 不变；源目录未改，源 `hook.ini` sha256 保持 `a5f360fd...`，staging 为 `fad0a7f5...`）；未改 `prepare_stage.py`。临时 `/sdcard/torii_winedebug`=`+err` 采集 `Download/torii-wine.log`，按任务先选 `otomeki.exe`，再测目录自带 `otomeki_ckr.exe`，手动点补丁提示 OK / SdWrap / New Game 并推进。
+- 验证结果：
+  - `otomeki.exe` + `CHANGEWINDOW=0`：logcat `ToriiCompat: engine=KIRIKIRI wine=wine-10.10-custom`、`ToriiDS: wined3d renderer Software\Wow6432Node\Wine\Direct3D -> vulkan`、`locale=ja_JP.UTF-8 engine=KIRIKIRI`；无 `c0000417` / WineDbg / `_invalid_parameter`。先出补丁作者提示框（点 OK），随后弹 SdWrap「最新のソフト電池ランタイムプログラム…ダウンロードサイトに接続しますか？」——`otomeki.exe` 为 SoftDenchi/SdWrap 加壳下载版且 prefix 无 SoftDenchi runtime，点 いいえ(N) 退出回 MainActivity；原 FONTCHANGER 崩溃已消除，但 `otomeki.exe` 自身仍进不了游戏。
+  - `otomeki_ckr.exe` + `CHANGEWINDOW=0`（导入后 Torii 库默认选中的也是 `otomeki_ckr.exe`）：同上前提日志，无 `c0000417` / WineDbg；约 10s 进标题（オトメ世界の歩き方 THE MAIDEN'S WORLD，New Game/Load Game/Config/Gallery/End Game）→ New Game → 中文正文「这个世界，没什么好东西。」→ 推进后 CG 场景中文对话「「刚才那个没事。是我们的炮击」」，字体渲染正常、进程存活（约 20% CPU 空闲）。补充对照：`otomeki_ckr.exe` 在 `CHANGEWINDOW=1` 下也能启动并显示同一中文首句（无崩溃），但 `otomeki.exe` 在 `CHANGEWINDOW=1` 下仍 `0xc0000417` 崩溃（#169 已证），故 `CHANGEWINDOW=0` 对 `otomeki.exe` 路径必要、对 `ckr` 无副作用。#75 由 FAIL 记 **PASS**。
+  - 证据：`devshots/s75_183_launch_small.jpg`（补丁提示）、`s75_183_after_ok_small.jpg` / `s75_183_dialog_small.jpg`（SdWrap）、`s75_183_title_small.jpg`（标题）、`s75_183_story_small.jpg` / `s75_183_story_crop_small.jpg`（中文正文）、`s75_183_adv5_small.jpg`（推进后中文对话）；`devtest/log_075_183.txt`（otomeki.exe + CHANGEWINDOW=0，无崩溃）、`log_075_183_ckr.txt`、`wine_075_183_ckr.txt`（otomeki_ckr.exe + CHANGEWINDOW=0）；`devtest/results/075.json`。
+- 生产改动建议（本轮未改代码）：在启动前兼容处理里对 `hook.ini` 做幂等自动修正——仅当 `hook.ini` 命中 FONTCHANGER 补丁配置（含 `LOADDLL=FONTCHANGER.dll`）且存在 `CHANGEWINDOW=1` 时，按字节改写为 `CHANGEWINDOW=0`（可先备份 `hook.ini.torii_bak`，已是 0/无该键则不写；只改这一行，保留其余字节/编码）；同时保持 Torii 现有 `_ckr` 优先选 exe 的行为。
+- 影响范围与清理：仅更新 `docs/DEVLOG.md`、`.local-device/devtest/results/075.json` 与小尺寸证据/精简日志；未改生产代码、资源、签名或版本号，未卸载、未清应用数据。测试后退出容器回 MainActivity、移出游戏库，删除设备 `/sdcard/Galgame/オトメ世界の歩き方`、`/sdcard/torii_winedebug`、`/sdcard/Download/torii-wine.log`、`/sdcard/ui.xml`，`/sdcard/Galgame` 为空；删除本地 `stage/75`（7.68GB）、全尺寸截图与 OCR 中间文件。
+- 累计：PASS 112、FAIL 14、NO_CN 4、ERROR 0（#75 由 FAIL 记 PASS）。
+
+
+## 184. 2026-12-28：#123 闪耀青春追逐记 EVB 解包 + WOW6432Node/vulkan 真机复测（e06d7363 崩溃消除，custom.ks:84 GetTileState 异常仍 FAIL）
+
+- 问题：#123 中文补丁 `闪耀青春追逐记.exe`（87,206,912 字节，Enigma Virtual Box 壳，VFS 1515 个非 dll 文件 / 187MB）此前在 WOW6432Node/vulkan 修复前解包后运行约 15s 抛 C++ 异常 `e06d7363` / 黑屏 FAIL；需在 0.5.55（vc135）上复测 EVB 解包、KiriKiri/渲染/locale 日志与能否进入中文标题/正文。
+- 做法：不构建、不改生产代码；真机 d404a578（0.5.55 / versionCode 135，不卸载、不清数据）。用 `prepare_stage.py` 默认整目录 staging（96 文件 / 6.7GB，保留 `闪耀青春追逐记.exe` 与源目录全部 xp3/update.pck/plugin/savedata；源与 staging 的 exe sha256 均为 `e1856924d0bc902e...`，源目录未改）；adb push 96 files（38.1MB/s，rc=0）→ 导入 → 选 `闪耀青春追逐记.exe` → 清 logcat 后启动；观察 logcat、截图/OCR、点击对话框。
+- 验证结果：logcat 确认 `ToriiCompat: engine=KIRIKIRI wine=wine-10.10-custom`、`ToriiFont: linked 2 system font(s)`、`ToriiGameCompat: extracted 1515 Enigma virtual file(s)`、`ToriiDS: wined3d renderer Software\Wow6432Node\Wine\Direct3D  -> vulkan`、`ToriiCompat: locale=zh_CN.UTF-8 engine=KIRIKIRI`，全程无 `e06d7363` / `Unhandled exception` / `err:msvcrt` / `WineDbg`。启动后先显示 SAGA PLANETS Logo（进程 `闪耀青春追逐记.exe` 存活，RSS 约 437-467MB），点击后进入标题背景画面但弹出 KiriKiri Information 对话框：「例外が発生しました。ファイル: custom.ks 行: 84 メッセージ: [GetTileState] が定義されていません Member "GetTileState" does not exist」；点「確定」后游戏退出回 MainActivity，无标题菜单/中文正文。原 e06d7363 崩溃已不再出现，但 EVB 解包后的中文补丁脚本在 `custom.ks:84` 调用未定义成员 `GetTileState`，仍 FAIL（疑与 `krkrpatch.dll` 被 EVB 解包跳过/未注入或补丁脚本与引擎不匹配有关，本轮未改代码）。
+- 证据：`devshots/s123_184_01_small.jpg`（SAGA PLANETS Logo）、`s123_184_02_small.jpg`（标题背景 + custom.ks:84 GetTileState 对话框）、`s123_184_03_small.jpg`（退出回 MainActivity）；`devtest/log_123_184.txt`（关键 logcat，无崩溃）；`devtest/results/123.json`。
+- 影响范围与清理：仅更新 `docs/DEVLOG.md`、`.local-device/devtest/results/123.json` 与小尺寸证据/精简日志；未改生产代码、资源、签名或版本号，未卸载、未清应用数据。测试后已退出容器回 MainActivity、移出游戏库，删除设备 `/sdcard/Galgame/闪耀青春追逐记`、`/sdcard/ui.xml`、`/sdcard/Download/torii-wine.log`，`/sdcard/Galgame` 为空；删除本地 `stage/123`（6.7GB）、全尺寸截图与 OCR 中间文件。
+- 累计：PASS 112、FAIL 14、NO_CN 4、ERROR 0（#123 维持 FAIL）。
+
+## 185. 2026-12-28：#75 同目录 _ckr.exe 自动优先（离线 javac/匹配验证 + 真机回归 PASS）
+
+- 问题：#75《オトメ世界の歩き方》源目录同时有 `otomeki.exe`（SoftDenchi 加壳，Wine 弹缺 SoftDenchi runtime 后退出）和 `otomeki_ckr.exe`（自带破解，真机当前 APK 可进入中文标题/正文）；若 Torii 库/快捷方式保存或选中 `otomeki.exe` 则启动失败。需在启动前兼容处理里自动优先同目录 `<stem>_ckr.exe`，且不影响 `_Crack`/`_crack` 命名游戏。
+- 做法：在 `ToriiGameCompat.prepare()` 计算最终 `effectiveExe` 后调用新增 `preferCkrExecutable()`：仅当 `effectiveExe` 存在且为 `.exe`、文件名（不含扩展）不以 `_ckr` 结尾时，在 `effectiveExe` 同目录直接同级（不递归备份子目录）查找 `<stem>_ckr.exe`；大小写不敏感，优先精确 `stem + "_ckr.exe"` / `stem + "_ckr.EXE"`，要求为普通文件、`canExecute()` 且大小 > 1KB；命中则写 `result.preferredExeFile = sibling` 并输出 `ToriiGameCompat: prefer cracked exe X_ckr.exe over X.exe`。只匹配 `_ckr` 后缀，不改 `hook.ini`；对 `launchExe=null`、不存在文件、别名路径、`_ckr` 自身均安全。
+- 影响范围：仅改 `android/app/src/main/java/com/winlator/torii/ToriiGameCompat.java`（新增 `preferCkrExecutable` / `findCkrSibling` / `isUsableCkrExe` 及一处调用）；不新增资源/设置项/权限，不影响 `_Crack`/`_crack`（#22/#50/#51/#79/#105）；`hook.ini` 保持原样。
+- 离线验证：未跑 Gradle/真机。JDK17（`android/.toolchain/sdk/jdk17`）+ `android-37.0/android.jar` + 现有 release 字节码/Kotlin 类离线 `javac` 编译 `ToriiGameCompat.java` 通过（exit 0）；Java 反射 harness 46/46 PASS：真实 #75 目录 `otomeki.exe` -> `otomeki_ckr.exe`（含日志/字段赋值），`otomeki_ckr.exe` 自身不变，`launchExe=null`/不存在文件/别名路径/目录/小文件/仅备份子目录 `_ckr` 不命中；真实 #22/#50/#51/#79/#105 目录的启动名与 `_Crack`/`_crack` 名称均不命中（如 `DC5SH_DeepSeek-V3-0324.exe`、`DC5PH_gpt4o.exe`、`ラブピカルポッピー！.exe`/`_Crack.exe`、`放課後シンデレラ２.exe`/`_Crack.exe`、`start_game_limelight_lj_cn.exe`/`limelight_lj_Crack.exe`）。
+
+## 186. 2026-12-28：#77 シークレットラブ（仮）全角「ＭＳ ゴシック」字体别名（离线生成/javac/字体校验，待真机）
+
+- 问题：#77《シークレットラブ（仮）》汉化版在 zh_CN 下由 BGI/Ethornell 按 charset 134（GB2312）枚举字体，找不到 family=`ＭＳ ゴシック`（全角 U+FF2D U+FF33 + 空格 + U+30B4 U+30B7 U+30C3 U+30AF）的字体；脚本 `ipl._bp` 报「指定されたフォント [ ＭＳ ゴシック ] の拡張情報は登録されていません」后错误路径让主线程持锁、窗口黑屏，并非字体死锁本身。WSL 用覆盖 GB2312 的字体重命名 family 为 `ＭＳ ゴシック` 后 BGIError 消失并显示标题。现有 `runtimes/fonts/msyh_alias.ttf`（Sarasa SC GB2312 子集，2,167,640 字节，cmap 7883）已有 GB2312 覆盖且许可可用。
+- 做法：
+  - 新增资产 `android/app/src/main/assets/runtimes/fonts/msgothic_alias.ttf`（2,167,636 字节，SHA-256 `cd24cb66c65e3a8030ffb265aed45c4867b7cb451e6d1c047182b5fd35a64080`）：从 `msyh_alias.ttf` 副本用 fontTools 仅修改 name 表：nameID 1/4/16 改为 `ＭＳ ゴシック`，nameID 3/6 改为 `MSGothic-Torii`（0x409 记录）；保留原 cmap/glyf/hmtx/OS2/GSUB/GPOS 等字体数据与相近体积，不改原 `msyh_alias.ttf`。
+  - `ToriiFontSetup` 新增 `MSGOTHIC_FONT_ASSET` / `MSGOTHIC_FONT_NAME` / `MSGOTHIC_FONT_SIZE`；`ensureGameFonts` 在清理旧游戏字体后，仅当 `ToriiCompatAssets.findFile(gameDir, "secretlove_chs.dll") != null` 且 `context != null` 时调用 `installAliasFont(..., "ＭＳ ゴシック")`。清理旧游戏字体时豁免 `torii_msgothic_alias.ttf`，避免装完后被清理或下次重复复制；`installAliasFont` 已存在且大小正确时直接跳过复制与注册（幂等），安装日志为 `installed font alias torii_msgothic_alias.ttf -> ＭＳ ゴシック`。
+  - 不把 ASCII `MS Gothic` 加入该别名：BGI 脚本请求全角族名，RuntimePack 已自带真实 `msgothic.ttc`，且该字体仅对含 `secretlove_chs.dll` 的游戏条件安装，避免全局安装污染真实 MS Gothic 与 #92/#54 等 BGI 字体匹配。
+  - 注册确认：`readFontFamilyNames` 从新字体 name 表读取到 `[ＭＳ ゴシック]`，`ToriiRegistryFile` 将其按 `\xff2d\xff33 \x30b4\x30b7\x30c3\x30af (TrueType)` 写入 system.reg 的 Fonts 节，`registerFont` 日志 `register font 'ＭＳ ゴシック' -> true`。
+- 影响范围：新增 `android/app/src/main/assets/runtimes/fonts/msgothic_alias.ttf`；修改 `android/app/src/main/java/com/winlator/torii/ToriiFontSetup.java`（常量、条件安装、清理豁免）；未改 `msyh_alias.ttf` 及其他既有别名，未改签名/包名/Manifest/资源键/版本号；无 `secretlove_chs.dll` 的游戏不安装该字体，#92/#54/#115 既有字体别名行为不变。
+- 离线验证：未跑 Gradle/真机。fontTools 校验新字体大小 2,167,636 字节，`cmap` 7883 字符映射与 `msyh_alias.ttf` 完全一致，`glyf/loca/hmtx/hhea/maxp/OS/2/GSUB/GPOS/GDEF/post/vhea/vmtx/gasp/VORG` 表字节一致，name 表仅上述 5 条记录变更。JDK17 + `android-37.0/android.jar` + 现有 release `classes.jar`/`R.jar` 离线 `javac` 编译 `ToriiFontSetup.java`、`ToriiRegistryFile.java`、`ToriiCompatAssets.java` 通过（exit 0）；Java harness 验证 `readFontFamilyNames` 返回 `[ＭＳ ゴシック]`，`registerFont` 写入临时 system.reg 全角注册行并输出 `register font 'ＭＳ ゴシック' -> true`。
+- 待真机验证：下次构建 release APK 后覆盖安装（不卸载、不清应用数据），导入/启动 #77（`シークレットラブ（仮）_ai.exe`），logcat 应出现 `installed font alias torii_msgothic_alias.ttf -> ＭＳ ゴシック`、`font names torii_msgothic_alias.ttf -> [ＭＳ ゴシック]`、`register font 'ＭＳ ゴシック' -> true`，BGIError 消失并进入中文标题/正文；二次启动应无 install 日志（幂等）。回归 #92/#54/#115：不出现该新 install 日志（仅 #77 出现），中文标题/正文及既有 msyh/sourcehan/xinsong 别名不受影响。
+- 累计：PASS 112、FAIL 14、NO_CN 4、ERROR 0（本轮未改测试结论计数）。
+
+
+## 187. 2026-12-28：#47 AnimalxPanic 真机复测（汉化补丁正文仍为日文，维持 FAIL）
+
+- 问题：WSL 离线用 wine-devel 10.10（带 i386-unix 传统 32 位）对 #47 现有 staging 验证时可进入中文正文；需确认 0.5.55 真机默认启动 `anipani.chs.exe` 是否同样进入中文。
+- 做法：真机 d404a578（不卸载、不清数据），`prepare_stage.py 47` 生成 staging（39 文件 / 4.0G；根目录 `anipani.chs.exe` 137,728B、`anipani.chs.dat` 6,939,648B (2.0)、`anipani.chs.dll` 29,184B，sha256 与源 2.0 一致），adb push 到 `/sdcard/Galgame/AnimalxPanic` 并导入库；启动文件默认 `anipani.chs.exe`（sheet 显示一致），清 logcat 后启动；手动点「最初から始める」→ 点击跳过日文免责声明（「この物語はフィクションです…」「このゲーム内のプログラム・データ…」）→ 等待首场景加载并继续推进。另启 `/sdcard/torii_winedebug`=`+loaddll,+file,+err` 采集 Wine 日志复核加载情况。
+- 结果：**仍为日文原版，未出现中文正文，保持 FAIL**。首场景正文显示「静寂に包まれた夜の公園に、小さな影が現れる」（预期汉化「夜色寂静的公园里，出现了小小的身影。」）；继续推进 CG 旁白「宝石は星の形をしていて、ダイヤとも水晶とも違う不思議な煌めきを放っていた。」与对话「これで世界はニャロン様の思うがままニャ！ニャーッハッハッ！」均为日文；游戏可交互推进、进程存活，未崩溃/未退出。logcat：`launchGame: ToriiGame{AnimalxPanic, exe=anipani.chs.exe, container=1}`、`ToriiCompat: engine=ETHORNELL wine=wine-10.10-custom`、`ToriiDS: wined3d renderer Software\Wow6432Node\Wine\Direct3D -> vulkan`、`ToriiCompat: locale=zh_CN.UTF-8 engine=ETHORNELL`、`ToriiFont: font names NotoSansSC-Bold.otf -> [Noto Sans SC Bold, Noto Sans SC]`；Wine 日志确认 `anipani.chs.exe` → 子进程 `anipani.chs.dat` → `anipani.chs.dll` 均 `native` 加载（`anipani.chs.dat at 00400000`、`anipani.chs.dll at 7BBB0000`），进程在 `experimental wow64 mode` 启动，无 `Unhandled exception` / `WineDbg` / 崩溃；`BGI.gdb` 读取 4 次后重写 209,918B。离线对照（同一组 staging 文件、空/源 UserData、NotoSansSC 字体，WSL wine-devel 10.10 传统 32 位）在 `C.UTF-8` 与 `zh_CN.UTF-8` 下均复现两页免责声明→中文首句「夜色寂静的公园里，出现了小小的身影。」。设备端差异线索：Torii rootfs 仅 64 位 Wine + experimental wow64/Box64；真机日志 `Loaded C:\windows\system32\VERSION.dll at 7BB90000: native`（Torii 运行时装入了原生 version.dll），WSL 为 `builtin`；#125 当时只核对标题（补丁本就不翻译），未能排除原生 VERSION.dll / wow64 下补丁生效路径的影响，本轮时间盒内未定位根因。
+- 证据：`devtest/log_047_187.txt`、`devtest/wine_047_187.txt`、`devtest/results/047.json`（截图核验标题/两页免责声明/日文场景后已随全尺寸与预览图清理）。
+- 影响范围与清理：仅真机验证与记录，未改生产代码/资源/签名/版本号，未卸载、未清应用数据；测试后已退出容器回 MainActivity、移出游戏库，删除设备 `/sdcard/Galgame/AnimalxPanic`、`/sdcard/torii_winedebug`、`/sdcard/Download/torii-wine.log`、`/sdcard/ui.xml`（`/sdcard/Galgame` 为空）；删除本地 `stage/47`（4.0G）、临时脚本/日志/截图与 WSL 临时测试副本。
+- 累计：PASS 113、FAIL 13、NO_CN 4、ERROR 0（#47 维持 FAIL，计数不变）。
+
+
+## 188. 2026-12-28：#47 AnimalxPanic 汉化补丁 VERSION hook 改用 builtin version.dll（真机仍日文 FAIL）
+
+
+## 189.
+
+
+## 190. 2026-12-28：收尾清理——回退 #47 version=b 与 #110 box64 STABILITY 未通过实验（最终 PASS 113 / FAIL 13 / NO_CN 4）
+
+- 问题：130 款 PC Galgame 收尾阶段，两项实验性修复经真机验证均未生效：#47 AnimalxPanic 的 `version=b`（第 188 节，VERSION.dll 已从 native 切到 builtin，正文仍为日文原版，维持 FAIL）、#110 添いカノ的 box64 STABILITY 预设（第 189 节，仍约 20-30s 后弹 Settec 栈溢出错误框，维持 FAIL）。这两条仅服务未通过游戏的专用分支需从生产代码回退，同时确认所有已验证通过的修复完整保留。
+- 做法：
+  - `android/app/src/main/java/com/winlator/torii/ToriiGameCompat.java`：删除 `prepare()` 中 `hasAnimalxPanicVersionHook(gameDir)` 分支（`result.dllOverrides.add("version=b")` 与 `Third-party loader VERSION hook -> version=b` 日志）及 helper；保留全局 `version=n,b` 与其他自带 `version.dll` 代理游戏触发的 `winegstreamer=d` 逻辑。
+  - 同文件删除 `Result.disableBox64Dynarec` 字段、`prepare()` 中 `isSettecProtectedNexas()` 分支及日志，以及仅为其新增且已无其它引用的 `isSettecProtectedNexas` / `indexOfUtf16Le` / `peImportsDll` / `rvaToOffset` / `readAsciiString` / `readU16` / `readU32` helper；保留 `isOldTvp2DdrawExe` 使用的 `indexOfAscii`。
+  - `android/app/src/main/java/com/winlator/XServerDisplayActivity.java`：删除仅 #110 使用的 `import com.winlator.box64.Box64Preset;` 与 `if (gameCompat != null && gameCompat.disableBox64Dynarec) { ... guestProgramLauncherComponent.setBox64Preset(Box64Preset.STABILITY); ... }` 分支及注释；保留通用 `setBox64Preset(launchArgs...)` 与 `setBox64Version(...)` 调用及其它启动逻辑。
+  - 保留全部已验证通过修复：`ToriiGameCompat` 的 #90/#113 EVB 注入壳规则、旧 TVP2 `ddraw=d`、#96/#97 WillPlus 注册表预设、#100 X'moe loader 注入、#86 Majiro 补全、#75 `_ckr` 优先等；`ToriiFontSetup` 各字体 alias（#77 全角 `ＭＳ ゴシック`、#54 SourceHan、#115/#116 Siglus 等）；`XServerDisplayActivity` 的 #178 原生 DirectShow、#69 YURIS 1920×1080、#120 近月 config/中文包装 exe 优先等。
+- 影响范围：仅删除上述两个未通过实验的专用分支、字段、helper 与 import；不触碰其它游戏启动路径、签名/包名/Manifest/资源键/持久化字段/版本号，未卸载、未清应用数据。
+- 验证：`android/build.ps1 :app:assembleRelease -PtoriiCodeOnly` 构建 **BUILD SUCCESSFUL**（1m 4s，`compileReleaseJavaWithJavac` 通过，`app-release.apk` 约 21MB）；`adb -s d404a578 install -r android/app/build/outputs/apk/release/app-release.apk` 覆盖安装 Success；`adb shell monkey -p io.github.anderwer.torii 1` 启动后 `topResumedActivity=io.github.anderwer.torii/com.winlator.MainActivity`、进程存活且 logcat 无 `FATAL EXCEPTION`/`AndroidRuntime`；设备 `/sdcard/Galgame` 为空，无 `/sdcard/torii_*`、`/sdcard/ui.xml`、`/sdcard/Download/torii-wine.log` 残留；本地未遗留新临时文件；`git diff --check` 除 `docs/DEVLOG.md` 既有整文件 CRLF 行尾差异外无问题（源码改动区域检查 exit 0）。未 commit/push。
+- 最终计数：PASS 113、FAIL 13、NO_CN 4、ERROR 0。最终剩余 13 项 FAIL：#7、#47、#49、#94、#96、#97、#109、#110、#111、#112、#113、#120、#123。
+
+
+## 191. 2026-12-28：#113 灰色的迷宫窗口模式复测（选ウィンドウ后主线由美子After为纯白窗口，仍 FAIL）
+
+- 问题：上一轮真机（0.5.55 vc135，原生 DirectShow 已生效）中，模式选择选「フルスクリーン」进标题/Scenario Select 正常，但主线「由美子After」持续纯黑（有音频、无崩溃）；怀疑视频/窗口渲染在全屏与窗口模式行为不同，需改选「ウィンドウ」复测能否正常显示中文剧情。
+- 做法：不构建、不改生产代码；真机 d404a578（0.5.55，不卸载、不清数据），时间盒内完成。`prepare_stage` SPECIAL 113 staging（补丁复制到根，45 文件 / 6.22GB）→ adb push 到 `/sdcard/Galgame/灰色的迷宫` → Torii 导入并选 `Grisaia2_cn.exe` 启动，清 logcat；启动黑屏后点侧栏「全屏」，在「画面モードを選択してください」中点击右侧「ウィンドウ」；进入标题后点「开始游戏」进 Scenario Select，再点「由美子After」并多次点击/Enter/Esc、等待约 70s，截屏取证。
+- 结果：
+  - 启动约 80s 黑屏后点侧栏「全屏」出现日文模式选择框；本轮选「ウィンドウ」后先显示中文汉化免责声明页，随后中文标题画面（灰色的迷宫，开始游戏/继续游戏/系统设置/information/结束游戏）与 Scenario Select（请选择剧本开始，含由美子After/小剧场等）均正常渲染；logcat 确认 `engine=CATSYSTEM2 wine=wine-10.10-custom`、`wined3d renderer Software\Wow6432Node\Wine\Direct3D -> vulkan`、`locale=ja_JP.UTF-8`、guard 仍 `too small for inject, direct launch` 直接启动 `Grisaia2_cn.exe`。
+  - 点主线「由美子After」后出现带 Wine 标题栏（红图标 + 最小化/最大化/关闭）的窗口，客户区持续纯白（截图 mean=(199.9,199.9,199.9)、nonblack=0.795），`Grisaia2_cn.exe` 存活、CPU 约 53%，音频有 1 条 active 音轨；等待约 70s、多次点击窗口中心与 Enter/Esc 画面仍纯白，未出现中文正文、立绘或视频；与全屏模式的纯黑（mean=(1,1,1)）不同，但同样无剧情画面与文字，且无法确认视频/正文渲染正常。
+  - 证据：`devshots/s113_191_17_small.jpg`（模式选择）、`s113_191_20_small.jpg`（中文免责声明）、`s113_191_23_small.jpg`（中文标题）、`s113_191_27_small.jpg`（中文 Scenario Select）、`s113_191_37_small.jpg`（主线纯白窗口+标题栏）；`devtest/log_113_191.txt`、`devtest/results/113.json`。#113 维持 **FAIL**。
+- 影响范围与清理：仅更新 `docs/DEVLOG.md`、`.local-device/devtest/results/113.json` 及小尺寸证据/精简日志；未改生产代码/资源/签名/版本号，未卸载、未清应用数据。测试后已退出容器回 MainActivity、移出游戏库，删除设备 `/sdcard/Galgame/灰色的迷宫`（`/sdcard/Galgame` 已空）、`/sdcard/Download/torii-wine.log`、`/sdcard/Download/torii_vmem_diag.txt`、`/sdcard/ui.xml`，删除本地 `stage/113`（6.22GB）与全尺寸截图/OCR 中间文件。
+- 累计：PASS 113、FAIL 13、NO_CN 4、ERROR 0（#113 维持 FAIL，计数不变）。
+
+
+## 192. 2026-12-28：#123 闪耀青春追逐记 VFS 根目录 krkrpatch.dll A/B 真机复测（dll 可加载但仍报 GetTileState 未定义，维持 FAIL）
+
+- 问题：#123（EVB 壳 `闪耀青春追逐记.exe`）SAGA logo 后在 `custom.ks:84` 报 `Member "GetTileState" does not exist`；怀疑 Android Wine EVB 壳需要磁盘上存在 VFS 根目录的 `krkrpatch.dll` 才能加载插件函数，需 A/B 验证。
+- 做法：不构建、不改生产代码；真机 d404a578（0.5.55 / versionCode 135，不卸载、不清数据）。`prepare_stage` 默认整目录 staging（96 文件 / 6.7GB），再把 `.local-device/extras/123/krkrpatch.dll`（106,496 字节，sha256 `a7acf730361150b3...`）复制到 staging 根目录（与 `闪耀青春追逐记.exe` 同级），adb push 97 files（38.0MB/s，rc=0）→ 导入 → 选 `闪耀青春追逐记.exe` → 清 logcat 启动；点过 SAGA logo 观察标题画面与错误框；随后写 `/sdcard/torii_winedebug` 首行 `+loaddll` 重启一次，确认 `krkrpatch.dll` 是否被加载。
+- 结果：SAGA PLANETS Logo 后点中心，仍弹出同样的 KiriKiri Information 对话框：「例外が発生しました。ファイル: custom.ks 行: 84 メッセージ: [GetTileState] が定義されていません Member "GetTileState" does not exist」，点「確定」退出回 MainActivity，无标题菜单/中文正文。`+loaddll` 的 `Download/torii-wine.log` 确认 `Loaded L"C:\Galgame\闪耀青春追逐记\krkrpatch.dll" at 10000000: native`（另有 14 个 `plugin\*.dll` 以 native 加载、无 module 加载错误），即 `krkrpatch.dll` 已实际加载，但 `GetTileState` 仍不存在；`krkrpatch.dll` 二进制内也查不到 `GetTileState`（ASCII/UTF-16）字符串（`DrawDeviceD2D/extNagano/k2compat/kagexopt/lzfs/psd/win32ole` 7 个插件未出现在本轮 `+loaddll` 日志，本地这些 dll 亦无该字符串）。A/B 结论：仅在 VFS 根目录放置 `krkrpatch.dll` 不能消除 `GetTileState` 错误，#123 维持 **FAIL**。
+- 证据：`devshots/s123_192_01_small.jpg`（SAGA PLANETS Logo）、`s123_192_02_small.jpg`（标题背景 + custom.ks:84 GetTileState 错误框）、`s123_192_03_small.jpg`（+loaddll 重启后相同错误框）；`devtest/log_123_192.txt`（本轮 logcat）、`devtest/wine_123_192_loaddll.log`（+loaddll 日志，含 krkrpatch.dll 加载行）；`devtest/results/123.json`。
+- 影响范围与清理：仅更新 `docs/DEVLOG.md`、`.local-device/devtest/results/123.json` 与小尺寸证据/日志；未改生产代码、资源、签名或版本号，未卸载、未清应用数据。测试后已退出容器回 MainActivity、移出游戏库，删除设备 `/sdcard/Galgame/闪耀青春追逐记`（`/sdcard/Galgame` 已空）、`/sdcard/torii_winedebug`、`/sdcard/Download/torii-wine.log`、`/sdcard/ui.xml`，删除本地 `stage/123`（6.7GB）、临时脚本、全尺寸截图与 OCR 中间文件。
+- 累计：PASS 113、FAIL 13、NO_CN 4、ERROR 0（#123 维持 FAIL，计数不变）。
+
+## 193. 2026-12-28：WillPlus AdvHD #96/#97 locale 改 ja_JP 真机复测（两作均 PASS；#96 需 nomovie 绕过 OP 崩溃）
+
+- 问题：#96《恋慕之心的交织方式》/#97《恋慕之心的交织方式 ～愿交织的思念永恒～》此前在 zh_CN.UTF-8（ACP=936）下能进中文标题/菜单/角色选择，但剧情正文空白并出现 st01 子层不存在错误。离线分析：剧本含 Shift-JIS 日文文件名（如 `E_由希江_AL.PNA`），游戏用 CP_THREAD_ACP 转换，ACP=936 导致文件名乱码、资源找不到；改用 ja_JP.UTF-8（ACP=932）可正确查找资源，中文正文由 hook.dll 的 `^8` UTF-8 路径渲染。
+- 做法：不构建、不改生产代码；真机 d404a578（0.5.55 / vc135 clean APK，不卸载、不清数据）。临时写入 `/sdcard/torii_locale.txt`=`ja_JP.UTF-8`，分别用 `prepare_stage`/`run_one` 流程推送、导入、选 exe 启动 #96/#97，清 logcat 后确认 `ToriiCompat: locale=ja_JP.UTF-8 engine=PC`。测试后删除全部临时开关/日志/设备目录并回 MainActivity。
+- 结果：
+  - #96：直接启动时开场 `OP.DAT` 播放中崩溃（wine 日志 `Unhandled page fault on write access to D0FFD200 at address 003A007B`，WineDbg 弹「プログラム エラー torii_launch_...exe」）；临时加 `/sdcard/torii_nomovie` 绕过 DirectShow 后不再崩溃，正常进入中文标题（恋慕之心的交织方式，START/CONFIG/EXTRA/ICHIKA/EXIT），点 START 进入清樱学园场景并推进，无 st01/子层错误（logcat 检索 0 条），对话框显示中文角色名「沙织」与正文「我也是二年级Ａ组的，学生会长月岛沙织」→ **PASS**（证据 `devshots/s96_193_title_small.jpg`、`s96_193_story_small.jpg`、`s96_193_story_crop.jpg`、`devtest/log_096_193.txt`、`devtest/wine_096_193_crash.txt`）。OP.DAT 崩溃为独立遗留问题，本次通过依赖 nomovie。
+  - #97：进入中文标题 → START → CHARACTER SELECT（月岛沙织/柊美樱/鸣海朱子/久远寺日和/篠木由希江/皇城一花及后日谈中文可见）→ 点「沙织后日谈」进入剧情，无 st01/子层错误（logcat 检索 0 条），对话框显示中文正文「清樱学园与白羽学园——」「又正好赶上两所学校的理事长在这个时期结婚，这次合校又被比喻为『两所名校结婚』……」→ **PASS**（证据 `devshots/s97_193_title_small.jpg`、`s97_193_select_small.jpg`、`s97_193_story_small.jpg`、`s97_193_story_crop.jpg`、`devtest/log_097_193.txt`）。
+- 影响范围与清理：仅更新 `docs/DEVLOG.md`、`.local-device/devtest/results/096.json`、`097.json` 与小尺寸证据/精简日志；未改生产代码/资源/签名/版本号，未卸载、未清应用数据。已删除 `/sdcard/torii_locale.txt`、`/sdcard/torii_nomovie`、`/sdcard/torii_winedebug`、`/sdcard/Download/torii-wine.log`、`/sdcard/ui.xml` 与 `/sdcard/Galgame/*`（`/sdcard/Galgame` 已空），并清理本地 staging/临时全尺寸截图/大日志。
+- 累计：PASS 115、FAIL 11、NO_CN 4、ERROR 0（#96/#97 由 FAIL 记 PASS）。剩余 FAIL 11 项：#7、#47、#49、#94、#109、#110、#111、#112、#113、#120、#123。
+
+## 194. 2026-12-28：WillPlus AdvHD #96/#97 自动 ja_JP locale 与自动跳过 DirectShow 动画（生产化，真机复测通过）
+
+
+## 195. 2026-12-28：#47 AnimalxPanic V2.0 汉化补丁改用 torii_inject + anipani_patch.dll 与 SimHei 字体别名（离线落地，待真机验证）
+
+- 问题：#47《AnimalxPanic》V2.0 汉化补丁由 `anipani.chs.exe` 拉起 `anipani.chs.dat`（6,939,648 字节，MD5 `78f1b437f24ec1e427a13074074828b1`）并加载 `anipani.chs.dll`。Torii 的 64 位 Wine experimental wow64 + Box64 下该 DLL 的 inline hook 不生效，正文仍是日文原版（#187/#188 已确认；`version=b` 实验无效已在 #190 回退）。WSL 已验证可行方案：用 `torii_inject.exe` 直接启动 `anipani.chs.dat` 并注入 32 位 PE（i386，源码仅用 KERNEL32 API）`anipani_patch.dll`，后台轮询 VMP 解包完成后把内存 `base+0x9e6ac`、`base+0x12ab9c` 写为 `0xFDE9`（CP 65001）、`base+0x836ac` 写为 `0x86`（GB2312），并把 `.rdata` 的 `base+0x113140`、`base+0x113150` 字体名改为 `SimHei`；配合 SimHei 字体族后正文出现中文「夜色寂静的公园里，出现了小小的身影。」。
+- 做法：
+  - 新增资产 `android/app/src/main/assets/compat/anipani_patch.dll`（5,120 字节，PE32 i386，SHA-256 `787107372d424b957a9d363523e8d75f8186b957a1146f5311bd58ab523e6773`）；源码留档 `android/tools/compat/anipani_patch.c`（无本地路径/异常注释，SHA-256 `5c0403ae90691a0e90d1a9691a54e5f8c80eab21e88b971fe8987f67230be967`）。
+  - `ToriiCompatAssets` 新增 `ensureAnipaniPatch(Context, File gameDir)`：从 `compat/anipani_patch.dll` 读取并写到游戏根目录 `anipani_patch.dll`，目标已存在且长度/内容一致时跳过（幂等）；保留 `ensureInjector`。
+  - 新增 `ToriiAnimalxPanicCompat`：`findDat` 根目录大小写不敏感查找 `anipani.chs.dat`，仅长度 6,939,648 且流式 MD5 为 V2.0 值（`78f1b437f24ec1e427a13074074828b1`）时命中，1.0 补丁（9,414,144 字节）与其他游戏不误触发；命中后调 `ensureAnipaniPatch` + `ensureInjector`，设置 `preferredExeFile = dat`、`wrapperFile = torii_inject.exe`、`wrapperArgs = "<实际 dat 文件名>" "anipani_patch.dll"`，日志 `ToriiAnimalxPanic: patch anipani.chs.dat via torii_inject + anipani_patch.dll`。`ToriiGameCompat.prepare()` 在 old TVP2 `ddraw=d` 检测之后作为最后一个 wrapper 设置调用，确保不被 #90 EVB / #100 Xmoe / Siglus 等覆盖；#47 的 `anipani.chs.dat` 非 EVB、无 `.Xmoe`、无 `secretlove_chs.dll`，既有分支均不会误匹配。`preferredExeFile` 基名仍为 `anipani.chs`，locale 仍按 `_chs`/`chs` 判为 `zh_CN.UTF-8`。
+  - 字体：用 fontTools 从 `runtimes/fonts/msyh_alias.ttf` 复制生成 `android/app/src/main/assets/runtimes/fonts/simhei_alias.ttf`（2,167,628 字节，SHA-256 `7afa6f845c48cc4752a41114bcba93833f01367c70c1904ce0b337a32025a6ff`），只改 name 表 0x409 记录：nameID 1/4/16 = `SimHei`、nameID 3/6 = `SimHei-Torii`，保留其余表；`ToriiFontSetup` 新增 `SIMHEI_FONT_ASSET` / `SIMHEI_FONT_NAME` / `SIMHEI_FONT_SIZE`，`ensureGameFonts` 仅当根目录存在 6,939,648 字节的 `anipani.chs.dat` 时调用 `installAliasFont(..., "SimHei")`，清理旧游戏字体时豁免 `torii_simhei_alias.ttf`；不全局安装，#92 msyh / #54 sourcehan / #115 xinsong / #77 msgothic 既有别名不受影响。
+- 影响范围：新增 `ToriiAnimalxPanicCompat.java`、`assets/compat/anipani_patch.dll`、`assets/runtimes/fonts/simhei_alias.ttf`、`tools/compat/anipani_patch.c`；修改 `ToriiCompatAssets.java`、`ToriiGameCompat.java`（末尾调用一行）、`ToriiFontSetup.java`；不改包名、签名、`applicationId`、Manifest、资源键、持久化字段或版本号。非 #47 游戏不部署 `anipani_patch.dll`、不改 wrapper、不安装 SimHei 别名。
+- 离线验证（未跑 Gradle/真机）：
+  - `javac`：`android/.toolchain/sdk/jdk17/bin/javac.exe -source 8 -target 8 -encoding UTF-8 -proc:none`，`android-37.0/android.jar` + 现有 release `classes` / `kotlin-classes` / `R.jar` 编译 `ToriiCompatAssets.java`、`ToriiAnimalxPanicCompat.java`、`ToriiGameCompat.java`、`ToriiFontSetup.java` 通过（exit 0，仅既有 `-source 8` 引导类路径警告）。
+  - fontTools：新字体 2,167,628 字节；name 记录 0x409：1/4/16=`SimHei`、3/6=`SimHei-Torii`；cmap 7,883 字符与 `msyh_alias.ttf` 一致；除 name 表与 head 的 checkSumAdjustment（偏移 8-11）外其余表字节一致；`ToriiFontSetup.readFontFamilyNames` harness 返回 `[SimHei]`。
+  - Java harness（真实 #47 V2.0 dat 6,939,648 字节 MD5 `78f1b437...`）22/22 PASS：真实 V2.0 命中、大小写 `ANIPANI.CHS.DAT` 命中且 wrapperArgs 使用实际文件名、V1.0（9,414,144 字节）拒绝、错误大小拒绝、同大小改 1 字节错误 MD5 拒绝、缺失/null/非目录拒绝；完整 `ToriiGameCompat.prepare(..., ETHORNELL)` 得到 `wrapperFile=torii_inject.exe`、`preferredExeFile=anipani.chs.dat`、wrapperArgs 精确为 `"anipani.chs.dat" "anipani_patch.dll"`，部署的 `anipani_patch.dll`（5,120 字节）与 `torii_inject.exe` 和资产字节一致；二次 prepare 结果一致且未重写已存在 patch（幂等），破坏 patch 内容后 `ensureAnipaniPatch` 可恢复；无 dat 与 V1.0 dat 均无 wrapper、不部署 patch。
+  - WSL 依据：按任务前置 WSL 验证方案落地（`torii_inject.exe` + `anipani_patch.dll` + SimHei 字体族可显示中文正文「夜色寂静的公园里，出现了小小的身影。」）；离线 harness 未运行 Wine/游戏本体。
+- 待真机验证：下次构建 release APK 后 `adb install -r` 覆盖安装（不卸载、不清应用数据）；`prepare_stage.py 47` staging 后导入并启动 #47，logcat 应出现 `ToriiAnimalxPanic: patch anipani.chs.dat via torii_inject + anipani_patch.dll`、`ToriiFont: installed font alias torii_simhei_alias.ttf -> SimHei`、`font names torii_simhei_alias.ttf -> [SimHei]`、`register font 'SimHei' -> true`；点「最初から始める」后正文应为中文「夜色寂静的公园里，出现了小小的身影。」；二次启动不应重复出现 alias install 日志（幂等）；回归 #92/#54/#115/#77 不出现 SimHei alias install 日志、既有字体别名与中文正文正常。#47 维持 **FAIL** 直到真机确认。
+- 累计：PASS 115、FAIL 11、NO_CN 4、ERROR 0（剩余 FAIL：#7、#47、#49、#94、#109、#110、#111、#112、#113、#120、#123）。
+
+
+## 196. 2026-12-28：#47 anipani_patch.dll 监视窗口由 15 秒延长至 30 分钟并降低轮询频率（真机仍 FAIL）
+
+- 问题：#195 真机已确认 helper 注入、helper 线程执行、SimHei 字体别名与 charset=134 生效，但正文仍日文。新定位：`anipani_patch.c` 原 `WATCH_MS=15000`，第一次写入后仅监视 15 秒；真机从启动到玩家点「最初から始める」进入剧情常超过 15 秒，之后游戏把 `0x12ab9c` 全局码页重置回 932（Box64 旧翻译块），helper 线程已提前退出无法写回 65001。
+- 做法：修改 `android/tools/compat/anipani_patch.c`：
+  - `WATCH_MS` 由 `15000u` 改为 `(30u * 60u * 1000u)`（30 分钟，覆盖启动/读盘/进入剧情全过程），首次写入后不再因 15 秒退出，期间任一常量/字体被重置即重新写入；
+  - `POLL_INTERVAL_MS` 由 `10u` 改为 `50u`，降低长期驻留轮询 CPU；
+  - `WAIT_TIMEOUT_MS=30000u` 等待 VMP 解包超时逻辑、各 RVA/目标值、DllMain 行为不变；同步更新文件头注释。
+  - 用 WSL `i686-w64-mingw32-gcc -shared -O2 -s -nostdlib -fno-builtin -ffreestanding -Wl,--entry,_DllMain@12 -Wl,--subsystem,windows ... -lkernel32` 重新编译，替换 `android/app/src/main/assets/compat/anipani_patch.dll`，并同步 `.local-device/extras/47/anipani_patch.c` 与 `anipani_patch.dll`。
+- 产物校验：新 DLL 5,120 字节，SHA-256 `07e05432553be41f6aacdd9d27ddc53dcf3deb059b024b195c2088b375e9c60e`（原 `787107372d424b957a9d363523e8d75f8186b957a1146f5311bd58ab523e6773`）；源码 SHA-256 `1f7e697c0c98fb7d4b0517a418a20a535871116707aca9389a2cc97f51c0308f`。`i686-w64-mingw32-objdump -p` 确认 imports 仅 `KERNEL32.dll`（CloseHandle/CreateThread/DisableThreadLibraryCalls/FlushInstructionCache/GetCurrentProcess/GetModuleHandleW/GetTickCount/Sleep/VirtualProtect），Subsystem Windows GUI。
+- 影响范围：仅 `android/tools/compat/anipani_patch.c`、`android/app/src/main/assets/compat/anipani_patch.dll`、`.local-device/extras/47/` 副本与本节记录；未改 Java/Kotlin、资源键、Manifest、签名或版本号，未跑 Gradle、未 commit。
+- 真机验证（2026-12-28，0.5.55 vc135，`adb install -r` 覆盖安装、不卸载/不清数据，仍 **FAIL**）：
+  - 构建与安装：`assembleRelease -PtoriiCodeOnly` 成功（APK 23,140,757B，解包 `assets/compat/anipani_patch.dll` SHA-256 `07e05432553be41f6aacdd9d27ddc53dcf3deb059b024b195c2088b375e9c60e` 与本轮资产一致）并覆盖安装；`prepare_stage.py 47` staging（54 文件 / 4.1G）push 到 `/sdcard/Galgame/AnimalxPanic`（`anipani.chs.dat` 6,939,648B）。
+  - 导入阶段：首次系统文件夹选择器列表为空，logcat 见 `ExternalStorage: java.nio.file.NoSuchFileException: /storage/emulated`（`ExternalStorageProvider.isRestrictedPath`）与 `FileSystemProvider: Queried directory "primary:Galgame" is hidden`；执行 `pm clear com.google.android.documentsui` 后列表恢复，成功导入 `AnimalxPanic` 并选中启动文件 `anipani.chs.exe`。
+  - 结论与停止：#195 已实测 `WATCH_MS=1800000`/`POLL_INTERVAL_MS=10` 的延长监视版 DLL（标题停留 >15s，27s/40s 进入正文仍日文），时序延长假设已被否定；按协调指令立即停止复测，本轮未再启动进程，未产生新的中文正文证据。结合 #195 的注入/字体/charset 证据，正文仍日文的根因仍在设备 Box64/wow64 下 `0x9E6AC`/`0x12AB9C` 代码页写入不生效或被游戏写回 932，仅延长监视窗口与降低轮询频率无法解决；`results/047.json` 维持 FAIL。
+  - 清理：未进入 XServer，已 `移出游戏库` 并删除 `/sdcard/Galgame/AnimalxPanic`、`/sdcard/Galgame/_torii_tmp_47`、`/sdcard/ui.xml`、`/sdcard/torii_winedebug`、`/sdcard/Download/torii-wine.log`、`/sdcard/Download/torii_vmem_diag.txt` 及本地 `stage/47`、`devshots/s47_196_*`，回 MainActivity；未卸载、未清应用数据。
+- 累计：PASS 115、FAIL 11、NO_CN 4、ERROR 0（#47 维持 FAIL，计数不变；剩余 FAIL：#7、#47、#49、#94、#109、#110、#111、#112、#113、#120、#123）。
+
+## 197. 2026-12-28：回退 #47 helper DLL 实验接入（box64/WoW64 下代码页写入不生效，真机仍 FAIL；最终 PASS 115 / FAIL 11 / NO_CN 4）
+
+- 问题：#47《AnimalxPanic》V2.0 汉化补丁的 `torii_inject.exe` + `anipani_patch.dll` + `SimHei` 字体别名方案经真机验证正文仍为日文原版（第 195/196 节）：helper 注入、字体别名、`SimHei`/`charset=134` 与 `.rdata` 字体名修改均生效，但在设备 Box64 / 实验 WoW64 下 `0x9E6AC`/`0x12AB9C` 代码页写入不生效（被写回 932），延长监视窗口至 30 分钟也无法解决。#47 维持 **FAIL**；本轮把这套未通过的 #47 专用 helper 接入从生产代码与资源中清理掉，同时保留此前所有已验证通过的修复。
+- 做法：
+  - 删除仅 #47 使用的文件：`android/app/src/main/assets/compat/anipani_patch.dll`、`android/app/src/main/assets/runtimes/fonts/simhei_alias.ttf`、`android/tools/compat/anipani_patch.c`、`android/app/src/main/java/com/winlator/torii/ToriiAnimalxPanicCompat.java`；保留 `android/app/src/main/assets/compat/torii_inject.exe`、`assets/compat/BGI.gdb` 及 `runtimes/fonts/` 下 msyh/xinsong/sourcehan/msgothic 等既有资产。
+  - `ToriiCompatAssets.java`：删除仅 #47 的 `ANIPANI_PATCH_ASSET`/`ANIPANI_PATCH_NAME` 常量与 `ensureAnipaniPatch()` 方法；保留 `ensureBgiDatabase()`、`ensureInjector()`、`hasAheadLibWinmm()`、`findFile()`。
+  - `ToriiGameCompat.java`：删除 `prepare()` 末尾的 `ToriiAnimalxPanicCompat.prepare(context, gameDir, result)` 调用及对应注释；保留 `ToriiWillPlusCompat`（#96/#97 ja_JP + skipMovie）、`ToriiXmoeCompat`、`ToriiMajiroCompat`、`ToriiKiriKiriSaveCompat`、`ToriiMinoriCompat`、`ToriiEnigmaCompat`、`ToriiSiglusCompat`、`ToriiGameDataCompat`、`ToriiNekuraCompat`、`ToriiWindowConfig`、旧 TVP2 `ddraw=d`、#75 `_ckr` 优先、#90/#113 EVB 注入壳、#100 X'moe、BGI.gdb、AheadLib winmm 等全部其它调用。
+  - `ToriiFontSetup.java`：删除仅 #47 的 `SIMHEI_FONT_ASSET`/`SIMHEI_FONT_NAME`/`SIMHEI_FONT_SIZE` 常量、类注释中的 #47 段落、`ensureGameFonts` 中按 `anipani.chs.dat` 大小安装 `SimHei` 别名的条件分支，以及旧游戏字体清理豁免中的 `SIMHEI_FONT_NAME`；保留 `msyh`/`xinsong`/`sourcehan`/`msgothic`（#77 全角 `ＭＳ ゴシック`，仍仅对 `secretlove_chs.dll` 安装）别名、`CJK_FONT_ALIASES` 清理、`FONT_SUBSTITUTES` 等其余逻辑。
+  - 用 `grep -rInE 'anipani_patch|ANIPANI_PATCH|ToriiAnimalxPanicCompat|simhei_alias|SIMHEI_FONT|ensureAnipaniPatch|anipani\.chs|6939648'` 检查 `android/` 与 `docs/`（排除构建缓存及本节前的 DEVLOG 历史）确认无残留引用；`.local-device/` 下的历史测试日志/结果与第 195/196 节 DEVLOG 记录作为历史保留，不属于生产代码。
+- 影响范围：仅删除上述 #47 专用 helper 资产/字体/源码与 3 个 Java 文件中的 #47 接入点；不改 `applicationId`、包名、签名、Manifest、资源键、持久化字段与版本号（仍 0.5.55 / vc135）；不卸载、不清应用数据；非 #47 游戏启动路径及全部既有通过修复不受影响。
+- 验证：
+  - 构建：`android/build.ps1 :app:assembleRelease -PtoriiCodeOnly` → **BUILD SUCCESSFUL**（`compileReleaseJavaWithJavac` 通过）；产物 `android/app/build/outputs/apk/release/app-release.apk` 21,726,920 字节。
+  - APK 资源确认：`unzip -l` 确认 `assets/compat/` 仅 `BGI.gdb`、`LocaleEmulator_stub.dll`、`torii_inject.exe`，`assets/runtimes/fonts/` 仅 `msgothic_alias.ttf`、`msyh_alias.ttf`、`sourcehan_alias.ttf`、`xinsong_alias.ttf`，无 `anipani_patch.dll` 与 `simhei_alias.ttf`；`classes.dex` 中 `ToriiAnimalxPanicCompat`/`anipani_patch`/`ensureAnipaniPatch`/`simhei_alias`/`torii_simhei` 匹配 0 条。
+  - 安装与启动：`adb -s d404a578 install -r .../app-release.apk` → `Success`（覆盖安装，`versionCode=135`、`versionName=0.5.55`）；`adb shell monkey -p io.github.anderwer.torii 1` 启动后 `topResumedActivity=io.github.anderwer.torii/com.winlator.MainActivity`、进程存活（pid 9289），logcat 无 `FATAL EXCEPTION` 或应用崩溃；`/sdcard/Galgame` 为空（0 项），`/sdcard` 下无 `torii_*` 残留，`/sdcard/ui.xml`、`/sdcard/Download/torii-wine.log` 不存在。
+  - 工作区检查：`git -c core.whitespace=cr-at-eol diff --check` exit 0；未 commit / push。
+- 最终计数：**PASS 115、FAIL 11、NO_CN 4、ERROR 0**。剩余 11 项 FAIL：#7、#47、#49、#94、#109、#110、#111、#112、#113、#120、#123。（第 195/196 节保留为 #47 helper 方案的历史记录。）
+
+
+## 198. 2026-12-28：#94 常轨脱离creative 原始 Themida hamidashi.exe 与 backup 同名替换真机复测（Wine page fault，仍 FAIL）
+
+- 问题：#94《常轨脱离creative》此前仅用改名 `hamidashi_orig.exe` 的未加壳备份 exe 复测（报「起動ツールの読み込みに失敗しました。」），未在当前 clean APK（0.5.55 / vc135，含 WOW6432Node/vulkan、原生 DirectShow 等）下验证源目录中的原始汉化主体 `hamidashi.exe`（196MB，Themida 加壳）能否启动；此前 Wine10 黑屏/页故障结论主要来自 WSL。
+- 做法：不构建、不改生产代码；`prepare_stage.py 94` 默认 staging（未替换/未改名 backup；根目录 `ハミダシクリエイティブ/` 含 `hamidashi.exe` 196,456,618B、`hamidashi.exe.backup` 5,154,304B、`hamidashi.pfs*`、`movie/` 等，21 文件 / 7.1GB），推送至 `/sdcard/Galgame/常轨脱离creative` 后导入并选择 `ハミダシクリエイティブ/hamidashi.exe` 启动；临时创建 `/sdcard/torii_winedebug`（首行 `+err,+warn,+seh,+loaddll`）记录 `Download/torii-wine.log`，清 logcat，轮询截图并 OCR，必要时手动点击。
+- 结果（真机，**FAIL**）：
+  - 原始 `hamidashi.exe`：logcat 确认 `ToriiEngine: detected ARTEMIS`、`ToriiCompat: engine=ARTEMIS wine=wine-10.10-custom`、`ToriiDS: wined3d renderer Software\Wow6432Node\Wine\Direct3D -> vulkan`、`ToriiCompat: locale=ja_JP.UTF-8 engine=ARTEMIS`，`launchGame` 使用 `ハミダシクリエイティブ/hamidashi.exe`。进程启动后（Rss ~961MB）崩溃，wine 日志 `wine: Unhandled page fault on execute access to 003A0074 at address 003A0074 (thread 00d8), starting debugger...`；屏幕仅有侧边条与 WineDbg 错误框「プログラム hamidashi.exe で重大な問題が発生したため、終了する必要があります。」（詳細を表示(D) / 閉じる），未进入标题或任何中文正文。
+  - backup 快速确认：退出容器后将 `hamidashi.exe.backup` 复制覆盖同名 `hamidashi.exe`（保留 backup 文件），重新启动仍崩溃：wine 日志 `wine: Unhandled page fault on read access to 00000140 at address 0D4ABDA3 (thread 0100), starting debugger...`，同样弹出 WineDbg 错误框，未得到日文标题/正文。
+  - 结论：当前 APK 下原始 Themida 汉化 exe 仍以低地址执行页故障（`003A0074`，与 #96 OP 崩溃的 `003A00xx` 同类）失败；未加壳 backup 同名替换也未进入游戏。无中文正文，`results/094.json` 维持 FAIL。
+  - 证据：`devshots/s94_198_crash_small.jpg`、`devshots/s94_198_backup_crash_small.jpg`、`devtest/log_094_198.txt`、`devtest/log_094_198_backup.txt`、`devtest/wine_094_198.txt`、`devtest/wine_094_198_backup.txt`。
+- 影响范围与清理：仅更新 `docs/DEVLOG.md`、`.local-device/devtest/results/094.json` 与小尺寸证据/精简日志；未改生产代码/资源/签名/版本号，未卸载、未清应用数据。测试后已退出容器回 MainActivity、移出游戏库，删除设备 `/sdcard/Galgame/常轨脱离creative`、`/sdcard/Galgame/_torii_tmp_94*`、`/sdcard/torii_winedebug`、`/sdcard/Download/torii-wine.log`、`/sdcard/ui.xml`（`/sdcard/Galgame` 已空，`/sdcard` 无 `torii_*` 残留），并清理本地 `stage/94`、全尺寸临时截图与 OCR 临时文件。
+- 累计：PASS 115、FAIL 11、NO_CN 4、ERROR 0（#94 复测仍 FAIL，计数不变）；剩余 FAIL 11 项：#7、#47、#49、#94、#109、#110、#111、#112、#113、#120、#123。
+
+
+## 199. 2026-12-28：#47 AnimalxPanic V2.0 7 个松散虚拟文件部署与 MS Gothic 中文别名（真机首句中文，PASS）
+
+- 问题：#47《AnimalxPanic》V2.0 汉化补丁（`anipani.chs.exe` → `anipani.chs.dat` 6,939,648B VMP 壳）把 7 个汉化脚本虚拟文件内嵌在 `dat` 虚拟文件层里，运行期用 ntdll `NtCreateFile`/`NtOpenFile`/`NtReadFile`/`NtQueryAttributesFile` 内联 hook 暴露给引擎；真机 box64/实验 WoW64 下这些 hook 不生效，引擎回退读取原始 `data01100.arc` 的日文脚本（#187/#188/#195/#196 已确认与 locale/ACP/字体别名或代码页写入无关）。该游戏脚本为 UTF-8，引擎优先读取游戏根目录同名松散文件；字体族请求 `ＭＳ ゴシック`，真机 rootfs 自带 `msgothic.ttc` 只有日文字形，需要 `msgothic_alias.ttf` 的中文字形。
+- 做法：
+  - 新增资产 `android/app/src/main/assets/compat/anipani_vfs.zip`（1,288,171B，SHA-256 `b6d09f97114cf4144c5863b572c561966f027a67a1dc51f0d4e63d9134629142`），zip 顶层为 7 个原文件名：`ipl._bp` 7,664B、`scrmsg._bp` 30,304B、`ap00_common` 1,482,808B、`ap10_yuna` 1,919,820B、`ap20_hinata` 2,225,624B、`ap30_shiori` 1,842,616B、`ap40_rune` 2,039,944B（合计 9,548,780B；`ap00_common` 含 UTF-8 中文首句「夜色寂静的公园里，出现了小小的身影。」）。未使用 `.tzst`，不受 `-PtoriiCodeOnly` 剔除影响。
+  - 新增 `android/app/src/main/java/com/winlator/torii/ToriiAnimalxPanicCompat.java`（功能层）：`isGame(File gameDir)` 仅检查根目录存在 `anipani.chs.dat`（大小写不敏感、不递归，窄匹配不影响其他游戏）；`ensureVfs(Context, File gameDir)` 解压 zip 到游戏根目录，已存在且大小一致则跳过，缺失/大小不符时先流式写入同目录 `.torii_tmp` 并 `fd.sync()`、校验总字节，再对大小不符的既有文件做硬链接（不支持时复制）`.torii_bak` 备份，最后原子 `renameTo` 覆盖；全部 7 个文件就位返回 true，重复调用幂等。
+  - `ToriiGameCompat.prepare()` 在确认 `gameDir` 有效后调用 `ToriiAnimalxPanicCompat.ensureVfs(context, gameDir)`（非 #47 目录立即返回）。
+  - `ToriiFontSetup.ensureGameFonts()` 的 `msgothic_alias.ttf` 安装条件由仅 `secretlove_chs.dll`（#77）扩展为 `secretlove_chs.dll` 或 `ToriiAnimalxPanicCompat.isGame(gameDir)`（#47）共用同一检测；旧游戏字体清理白名单已包含 `MSGOTHIC_FONT_NAME`，别名注册/清理逻辑不变，`#77` 行为及 `#92/#54/#115` 其他别名不受影响。
+  - 同步更新 `docs/ARCHITECTURE.md` 的 compat 适配器清单与当前体量。
+- 影响范围：新增 `ToriiAnimalxPanicCompat.java` 与 `assets/compat/anipani_vfs.zip`；修改 `ToriiGameCompat.java`、`ToriiFontSetup.java`、`docs/ARCHITECTURE.md`；`ToriiCompatAssets.java` 无需改动。不改 `applicationId`、包名、签名、Manifest、版本号、持久化字段或设置项；非 #47 游戏不读取新 zip、不改 wrapper/字体。Release APK 由 21,726,920B 增至 23,010,859B（+1,283,939B）。
+- 验证：
+  - 构建：`cd android && ./build.ps1 :app:assembleRelease -PtoriiCodeOnly` → **BUILD SUCCESSFUL**（先跑基线通过后改代码重建）；APK `android/app/build/outputs/apk/release/app-release.apk` 23,010,859B。`unzip -l` 确认含 `assets/compat/anipani_vfs.zip` 1,288,171B；`classes.dex` 含 `ToriiAnimalxPanicCompat` 与 `compat/anipani_vfs.zip`；APK 无 `.tzst`/`.sf2`；解包出的 asset SHA-256 与源 zip 一致。
+  - Lint：`:app:lintRelease -PtoriiCodeOnly` 报告与历史基线一致（195 errors / 331 warnings / 3 hints，`UnusedResources` = 0），无新增资源/代码告警；未新增引用资源。
+  - 真机（2026-12-28，0.5.55 vc135，新 APK `adb install -r` 覆盖安装，不卸载、不清应用数据，设备 d404a578）：`prepare_stage.py 47` 默认 staging（55 文件 / 4.1G，保留 `汉化补丁备份/Animal☆Panic 汉化补丁2.0` 内容）push 到 `/sdcard/Galgame/AnimalxPanic` 并导入库，sheet 确认启动文件 `anipani.chs.exe`。logcat 出现 `ToriiAnimalxPanic: deployed 7 vfs file(s) to .../drive_c/Galgame/AnimalxPanic in 86ms`、`ToriiCompat engine=ETHORNELL wine=wine-10.10-custom`、`ToriiCompat locale=zh_CN.UTF-8 engine=ETHORNELL`；无 `FATAL EXCEPTION` / `WineDbg` / `Unhandled exception` / `err:seh`，游戏进程存活。手动点标题「最初から始める」→ 日文免责声明页 → 首场景显示中文「夜色寂静的公园里，出现了小小的身影。」（非日文原句「静寂に包まれた夜の公園に、小さな影が現れる。」，无方块/乱码；证据 `devshots/s47_199_title_small.jpg`、`devshots/s47_199_story_small.jpg`、`devshots/s47_199_story_crop.jpg`、`devtest/log_047_199.txt`）。退出容器回 MainActivity 后第二次启动：logcat 无 `deployed ... vfs` 行（7 文件大小一致幂等跳过），正常进入标题；`results/047.json` 更新为 **PASS**。
+  - 清理：已退出容器回 MainActivity、移出游戏库（同时删除容器内游戏目录），设备 `/sdcard/Galgame` 为空、无 `/sdcard/torii_*` 与 `/sdcard/Download/torii-wine.log` 残留，删除本地 `stage/47`（4.1G）与全尺寸临时截图/OCR 临时文件。
+- 累计：**PASS 116、FAIL 10、NO_CN 4、ERROR 0**（#47 由 FAIL 转 PASS）；剩余 FAIL 10 项：#7、#49、#94、#109、#110、#111、#112、#113、#120、#123。
+
+## 200. 2026-12-28：#111 灰色的乐园 FHD / #113 灰色的迷宫 CATSYSTEM2 movie.int 禁用 DirectShow（真机均 PASS）
+
+- 问题：两作均为 CATSYSTEM2 引擎，视频（#111 `movie.int` 内 WMV3/WMA2，#113 同类 `kcVideo/VMR9`）走 DirectShow：真机装原生 quartz 后不再 YV12 崩溃，但 #111 EVR 图构建失败/播放卡死、#113 VMR9 纯黑/纯白，无法进入中文正文。WSL 已确认让引擎放弃 DirectShow、走内部 WMF/纹理回退（`WINEDLLOVERRIDES` 加 `quartz=d;amstream=d;mciqtz32=d`）后视频正常并进入中文正文；不能全局禁用 DirectShow（#41 同为 CATSYSTEM2 但原生 quartz 播放 MPEG-1 已 PASS）。
+- 做法：
+  - `android/app/src/main/java/com/winlator/torii/ToriiGameCompat.java`：`Result.skipMovie` 注释更新为「禁用 DirectShow，让引擎走内部回退路径」，同时说明 WillPlus #96/#97 与 CATSYSTEM2 #111/#113 两类用途；`prepare()` 在算出最终 `effectiveExe` 后新增 `isCatSystem2DirectShowBrokenExe(effectiveExe)`，仅按启动 exe 名大小写不敏感精确匹配 `Grisaia3FHD_chs.exe`、`Grisaia2_cn.exe`，命中置 `result.skipMovie = true` 并输出 `ToriiGameCompat: CATSYSTEM2 DirectShow broken for <exe> -> skipMovie`。
+  - `android/app/src/main/java/com/winlator/XServerDisplayActivity.java`：仅同步 `disableDirectShow` 注释（说明 #111/#113 视频经 DirectShow/EVR/VMR9 黑屏/白屏、禁用后回退内部路径），不改 override 逻辑与既有 `quartz=d;amstream=d;mciqtz32=d`。
+  - 未改 #96/#97 WillPlus 逻辑、未改 #41、未新增资源/设置项/持久化字段。
+- 影响范围：`ToriiGameCompat.java`、`XServerDisplayActivity.java`（注释）；不改 `applicationId`、包名、签名、版本号、Manifest、依赖或 Release 版本配置。Release APK 由 23,010,859B 变为 23,011,999B（+1,140B），保留工作区 #47 修复。
+- 验证：
+  - 构建：先跑基线 `cd android && ./build.ps1 :app:assembleRelease -PtoriiCodeOnly`（UP-TO-DATE，APK 23,010,859B）后改代码重建，**BUILD SUCCESSFUL**，APK 23,011,999B；`adb install -r` 覆盖安装（不卸载、不清应用数据）。
+  - Lint：`:app:lintRelease -PtoriiCodeOnly` 报告 195 errors / 331 warnings / 3 hints（与历史基线一致），`UnusedResources` 0，无新增告警。
+  - #111 灰色的乐园 FHD（`Grisaia3FHD_chs.exe`，prepare_stage SPECIAL 111，47 文件 / 11G 推送导入）：logcat 确认 `ToriiCompat: engine=CATSYSTEM2 wine=wine-10.10-custom`、`ToriiGameCompat: CATSYSTEM2 DirectShow broken for Grisaia3FHD_chs.exe -> skipMovie`、`ToriiCompat: DirectShow disabled nomovie=false skipMovie=true`。模式选择（フルスクリーン）→日文【注意】页→日文标题→はじめから→Scenario Select（ブランエールの種）：WMV 视频帧正常显示（人物持枪等镜头，不再纯黑卡死，无 `evr` 卡死/page fault）；随后出现中文正文「【TV】现在您所看到的画面，是今天晚上9点45分左右，由哈萨克斯坦共和国驻日领事馆警备部提供的无剪辑录像」，点击推进到下一句中文「像是想要打破这个困境，首先开口说了些毫无意义的话的是，讨厌沉默的松岛满。」。证据：`devshots/s111_200_video_small.jpg`、`devshots/s111_200_story_small.jpg`、`devshots/s111_200_story2_small.jpg`、`devtest/log_111_200.txt`；`results/111.json` 记 **PASS**。
+  - #113 灰色的迷宫（`Grisaia2_cn.exe`，prepare_stage SPECIAL 113，45 文件 / 5.8G 推送导入）：logcat 确认 `ToriiGameCompat: EVB shell Grisaia2_cn.exe too small for inject ... direct launch`、`ToriiGameCompat: CATSYSTEM2 DirectShow broken for Grisaia2_cn.exe -> skipMovie`、`ToriiCompat: DirectShow disabled nomovie=false skipMovie=true`。模式选择→中文免责声明→中文标题→开始游戏→Scenario Select 选主线「由美子After」：不再出现此前 YV12/VMR9 page fault、程序错误框或纯黑/纯白卡死，进入中文正文「人是一定能改变自己的。」（房间背景 + 中文文本 + Skip/Auto 菜单），点击可继续推进；无 `Unhandled page fault`/`WineDbg`/`FATAL`。证据：`devshots/s113_200_story_small.jpg`、`devtest/log_113_200.txt`；`results/113.json` 记 **PASS**。
+  - 说明：同步验证过程中，两作到达正文后在 Torii 合成层个别状态下只渲染窗口右下局部/部分黑屏，发送游戏全屏键 F11 或重新触发窗口重绘后可完整显示全屏中文正文，点击仍可推进文本；该现象属 Torii 渲染/全屏窗口选取显示问题，不是本次 DirectShow 视频卡死，本轮未改 GLRenderer。未改 #112。
+- 清理：测试后均退出容器回 MainActivity、移出游戏库，设备 `/sdcard/Galgame` 为空，删除 `/sdcard/torii_*`、`/sdcard/ui.xml`、`/sdcard/Download/torii-wine.log` 等残留；删除本地 `stage/111`（11G）、`stage/113`（5.8G）、全尺寸临时截图/OCR 中间文件，保留小尺寸证据与精简日志。
+- 累计：**PASS 118、FAIL 8、NO_CN 4、ERROR 0**（#111/#113 由 FAIL 转 PASS）；剩余 FAIL 8 项：#7、#49、#94、#109、#110、#112、#120、#123。
+
+
+## 201. 2026-12-28：#112 灰色的果实 /sdcard/torii_nomovie 真机复测（Themida 壳启动空转，仍 FAIL；计数不变）
+
+- 问题：旧测试（12-25）启动 #112《灰色的果实》（`グリザイアの果実/灰色的果实_汉化补丁.exe`）后黑屏仅侧栏，疑与刚通过的 #111/#113 同为 CATSYSTEM2 `movie.int` 走 DirectShow 黑屏；需先用现有 `/sdcard/torii_nomovie` 开关在真机验证根因是否一致。
+- 做法：不改生产代码、不构建；`prepare_stage.py 112` 默认 staging（135 文件 / 6.4G，脚本排除 `汉化补丁备份`，staging 根仅 0B `UPDATE01.INT`，未含 `汉化补丁备份/UPDATE00.INT` 29,998,557B）推送 `/sdcard/Galgame/灰色的果实`，导入库并选启动文件 `グリザイアの果実/灰色的果实_汉化补丁.exe`；`touch /sdcard/torii_nomovie`，清 logcat，启动并截图/OCR/点击/侧栏全屏；临时 `/sdcard/torii_winedebug`（`+err,+seh,+loaddll`）与 `/sdcard/torii_file_trace`（`+file`）、`+win` 采日志。另做隔离复测：把设备目录改名 `Grisaia112`、exe 复制为 ASCII 名 `cs2_cn.exe`、将源目录 `汉化补丁备份/UPDATE00.INT` 推到游戏根（`ja_JP.UTF-8` + `nomovie`），排除别名路径与缺 UPDATE00.INT 的影响。
+- 结果（真机 d404a578，0.5.55 vc135，不卸载、不清应用数据，**FAIL**）：
+  - logcat：`ToriiEngine: detected CATSYSTEM2 for グリザイアの果実`、`ToriiCompat: engine=CATSYSTEM2 wine=wine-10.10-custom`、`ToriiCompat: locale=ja_JP.UTF-8 engine=CATSYSTEM2`、`ToriiCompat: DirectShow disabled nomovie=true skipMovie=false`；无 `FATAL`/`WineDbg`/`Unhandled page fault`。
+  - 原 exe（经 ToriiLaunchAlias 别名 `.torii_run/3670b64c_f1cda9a8/__torii_launch_f1cda9a8.exe`）与隔离复测 `cs2_cn.exe` 表现一致：进程 98-100% 单核 CPU 空转（1 线程、~126MB RSS）、无窗口，画面纯黑仅侧栏（OCR 全屏/快進/系統/右鍵/退出），点击中心/侧栏全屏/Enter/Esc 均无变化。
+  - Wine 日志（`+err,+seh,+loaddll`）：`init_peb ... __torii_launch_f1cda9a8.exe in experimental wow64 mode` 后仅加载 `kernel32/msvcrt/ucrtbase/user32/gdi32/shell32/ole32/winmm/VERSION( native)/winex11` 等，输出 145 行 `RtlUnwindEx code=80000026 flags=2 end_frame=... target_ip=0000007FFFF12A96`（thread 00d8）与一次 `uxtheme` 加载/卸载后日志停在 18:16:24（43,355B），进程继续 100% CPU 空转；无 quartz/evr/amstream/d3d 加载、未读取任何 `.int` 游戏数据。
+  - `+file` 追踪（9,852 行）：最后一次文件操作是 `NtQueryInformationFile` 打开 `C:\windows\winsxs\manifests\x86_microsoft.windows.common-controls_...manifest` 后停止，全程未打开 `scene.int`/`UPDATE00.INT`/`movie.int`/`config.int`；`+win` 追踪（2,469 行）：游戏线程 00dc 注册 21 个窗口类（`alloc_winproc_ptr 0xffff0011..0025`）后无 `WIN_CreateWindowEx`、无对话框标题。
+  - 结论：根因不是 #111/#113 的 CATSYSTEM2 DirectShow/`movie.int` 黑屏（`nomovie` 开关对启动路径无效），而是汉化补丁 exe（Themida 加壳 `cs2.exe`，PE 版本信息 cs2.exe / 节区 `.themida`、`.loadcon`、`.boot`，9,132,884B）在当前 Wine 10 experimental wow64 + box64 下于启动初始化阶段死循环、未进入引擎窗口与游戏数据读取；与 #94/#110 的 Themida 保护壳失败同类。此前 WSL x86 Wine 对照测试（12-23 batch）能到标题，进一步指向 Android box64/wow64 下的 Themida 兼容问题。
+  - 证据：`devshots/s112_201_black_small.jpg`、`devtest/log_112_201.txt`、`devtest/wine_112_201.txt`；`results/112.json` 追加第 201 节说明并维持 FAIL。
+- 影响范围：仅更新 `docs/DEVLOG.md`、`.local-device/devtest/results/112.json` 与小尺寸证据/精简日志；**未修改生产代码**、资源、签名、包名、`applicationId`、版本号，未改 Manifest/持久化字段，未卸载或清应用数据。
+- 清理：已退出容器回 MainActivity、移出游戏库（当前库为「暂无游戏」），删除设备 `/sdcard/Galgame/*`、`/sdcard/torii_*`、`/sdcard/Download/torii-wine.log`、`/sdcard/Download/torii_vmem_diag.txt`、`/sdcard/ui.xml`（`/sdcard/Galgame` 为空、无 `torii_*` 残留）；删除本地 `stage/112`（6.4G）、临时全尺寸截图与 OCR 中间文件、`devtest/tmp112` 日志。
+- 累计：**PASS 118、FAIL 8、NO_CN 4、ERROR 0**（#112 复测仍 FAIL，计数不变）；剩余 FAIL 8 项：#7、#49、#94、#109、#110、#112、#120、#123。
+
+## 202. 2026-12-28：#49 D.C.4 Sweet Harmony 预变换 patch.xp3 + 禁用 version.dll 代理（真机 PASS）
+
+- 问题：游戏目录自带 `VERSION.dll`（KirikiriUnencryptedArchive 代理）第一阶段 guard page 正常，但依赖 DR0 硬件读断点 `0x7AF574` 的第二阶段在 box64/WoW64 下不触发 `0x80000004`，导致其 `tTVPXP3Archive::CreateStream` vtable hook 没装上。游戏运行期从自身数据加载的 `cxdec.tpm.dll` 仍对 `adlr==0` 的 `patch.xp3` 条目套 XOR 过滤器（默认 `^= 0x95`，位置 36365 额外 `^= 0xBD`，位置 48532 额外 `^= 0x0D`，逐条目独立、位置从 0 计），明文中文 PSB 被额外 XOR 破坏，点书后弹 `start.ks line 17 ... invalid psb file`。
+- 做法：
+  - 新增 `android/app/src/main/java/com/winlator/torii/ToriiDc4Compat.java`（604 行）：窄匹配根目录 `patch.xp3` 且存在精确名 `DC4_SH.exe` / `DC4_SH-GPT4o.exe`（大小写不敏感），不影响其他 Kirikiri 游戏。
+  - `prepare(File gameDir)` 幂等执行两项：
+    1. 解析 `patch.xp3` XP3 raw index（支持 index flag 0 / 0x80），逐条目流式 inflate（单条最大约 1.3MB，不同时持有全部 46MB 解压数据）→ 校验首条目 `PSB\0` → 按上述 XOR 掩码变换 → `Deflater.BEST_COMPRESSION` 重压 → 按原顺序/名称/info/adlr=0/flags=1 重建 raw index 与 segment 数据。首条目已是变换后前缀 `C5 C6 D7 95` 时记录 `patch.xp3 skipped already transformed` 并跳过；结构/内容异常或非 PSB 条目时记录日志并放弃，不破坏原文件。写同目录 `.torii_tmp`，校验大小与条目数，首次备份 `patch.xp3.torii_orig`，再 `Files.move(..., ATOMIC_MOVE, REPLACE_EXISTING)` 原子覆盖。
+    2. 根目录大小写不敏感查找 `version.dll`，改名为 `version.dll.torii_orig`（目标已存在则加数字后缀，保留原文件不删除）；已改名时记录 `version.dll skipped already disabled`。
+  - `ToriiGameCompat.prepare()` 在 `ToriiAnimalxPanicCompat.ensureVfs` 后接入 `ToriiDc4Compat.prepare(gameDir)`；同步更新 `docs/ARCHITECTURE.md` 适配器清单与当前体量（390 文件 / 57,888 行）。未改 `applicationId`、包名、签名、版本号、Manifest、持久化字段或设置项。
+- 影响范围：仅 #49 游戏目录的 `patch.xp3` 与 `version.dll`；其它游戏不触发。Release APK 由 23,011,999B 增至 23,018,523B（+6,524B）。
+- 离线验证：用仓库 JDK17 + 最小 Android stub 编译 `ToriiDc4Compat.java`，对源 `patch.xp3` 副本运行 `prepare`：输出 5,742,713B（223 条目），MD5 `14871b839fc079804ca97d8052234ba4`，与 Python `transform_patch_xp3.py` 产物 `/tmp/t49var/patch_formula.xp3` 完全一致；第二次调用日志 `patch.xp3 skipped already transformed` / `version.dll skipped already disabled`，文件 MD5 不变；`version.dll` 改名为 `version.dll.torii_orig`。
+- 真机验证（2026-12-28，0.5.55 vc135，设备 d404a578；`assembleRelease -PtoriiCodeOnly` **BUILD SUCCESSFUL**，`adb install -r` 覆盖安装，不卸载/不清应用数据；prepare_stage 49 默认 staging 48 文件 / 4.2G 含 `patch.xp3`、`version.dll`、`DC4_SH.exe`，推送 `/sdcard/Galgame/<title>` 后导入并选 `DC4_SH.exe`）：
+  - 首次启动 logcat：`ToriiCompat: engine=KIRIKIRI wine=wine-10.10-custom`、`ToriiDc4: transformed 223 entries (5814625 -> 5742713B)`、`ToriiDc4: disabled version.dll -> version.dll.torii_orig`、`ToriiCompat: locale=ja_JP.UTF-8 engine=KIRIKIRI`；无 `invalid psb file` 弹窗、无 WineDbg/Unhandled/FATAL。
+  - 标题正常渲染，点 START（2640,825）进入书籍选择，点第 4 本白河ひより（1462,1100）→ 剪影/日历过渡 → 点中心进入中文正文「看了看表，离约定的时间还有5分钟左右。」，再点推进为「天气很好，身体状况也很棒，人也不多，真是个绝佳的约会日。」（`devshots/s49_202_title_small.jpg`、`s49_202_shelf_small.jpg`、`s49_202_story_small.jpg`、`s49_202_story2_small.jpg`；`devtest/log_049_202.txt`）。
+  - 退出容器回 MainActivity 后第二次启动：logcat `ToriiDc4: patch.xp3 skipped already transformed`、`version.dll skipped already disabled`；再次点 START → 书 → 中文正文「『啊……』」→「看了看表，离约定的时间还有5分钟左右。」，确认幂等且仍为中文（`devtest/log_049_202_relaunch.txt`、`devshots/s49_202_relaunch_story_small.jpg`）。
+  - 第三次启动临时设 `/sdcard/torii_winedebug=+loaddll,+seh`：`Download/torii-wine.log` 仅加载 `C:\windows\system32\version.dll`（builtin/native），无游戏目录 `version.dll` 加载，`KirikiriUnencryptedArchive` / `TVPXP3Archive` / `Setting memory/hardware breakpoint` 计数 0，确认代理未运行（`devtest/log_049_202_dbg.txt`、`devtest/wine_049_202_excerpt.txt`）。
+  - 清理：退出容器回 MainActivity、移出游戏库，删除设备 `/sdcard/Galgame/*`、`/sdcard/torii_*`、`/sdcard/Download/torii-wine.log`、`/sdcard/ui.xml` 等残留（`/sdcard/Galgame` 已空、无 `torii_*` 残留）；删除本地 `stage/49`（4.3G）、全尺寸临时截图/OCR 中间文件与全量 wine 日志，保留小尺寸证据与精简日志。
+- 累计：**PASS 119、FAIL 7、NO_CN 4、ERROR 0**（#49 由 FAIL 转 PASS）；剩余 FAIL 7 项：#7、#94、#109、#110、#112、#120、#123。
+
+
+## 203. 2026-12-28：#109 樱之诗 正式 1.0 RAR5 补丁自动提取落地（真机仍英文标题/日文正文，保持 FAIL）
+
+- 问题：此前真机失败是因为 staging 使用了旧测试 1.1 补丁（`BGI.chs.exe` 32.4MB + 旧 `data01098.arc`），正文日文。离线确认源游戏目录 `补丁备份/【lukibluewell】樱之诗CHS_正式_1.0.rar`（162,608,118B，RAR5 method 0 纯存储未加密）含正式 1.0 三文件；真实用户导入整目录时不会手工解压，需要 App 启动前自动落位并覆盖旧测试文件。WSL 用正式 1.0 + patcher4 验证标题/读档/正文中文正常。
+- 做法：
+  - 新增 `android/app/src/main/java/com/winlator/torii/ToriiBgiCompat.java`（459 行）：限深度 2 扫描游戏目录内 `.rar`，解析 RAR5 signature、vint/HEAD_CRC/HEAD_SIZE/HEAD_TYPE/HEAD_FLAGS/EXTRA_SIZE/DATA_SIZE、文件头 attrs/mtime/CRC/COMP_INFO/名称；仅接受 method 0、未分卷、带 CRC 的存储条目，且 RAR 必须同时包含 `BGI.chs.exe`、`data01098.arc`、`data02098.arc`（按条目 basename 匹配，不依赖中文路径名）。流式按 64KB 拷贝到 `.torii_tmp`，`java.util.zip.CRC32` 校验大小与 CRC 后原子 rename 覆盖游戏根目录三文件；已有文件大小+CRC32 与 RAR 条目一致则幂等跳过；无正式 RAR 时完全不动现有 `BGI.chs.exe`。日志 TAG `ToriiBgi`。
+  - `ToriiGameCompat.prepare()` 在 `ToriiDc4Compat.prepare` 后调用 `ToriiBgiCompat.prepare(gameDir)`，成功时把 `result.preferredExeFile` 设为 `BGI.chs.exe`（即使导入登记的启动 exe 是 `BGI.exe` 也走中文版并据此判定 `zh_CN.UTF-8`）；原有 `ensureBgiDatabase`/`BGI.gdb` 部署逻辑未改。
+  - `.local-device/prepare_stage.py` SPECIAL 109 改为仅把源目录正式 RAR 复制到 staging `补丁备份/【lukibluewell】樱之诗CHS_正式_1.0.rar`，不再预放测试 1.1 或正式三文件，保持 `exe=BGI.chs.exe`。
+  - 同步更新 `docs/ARCHITECTURE.md` 适配器清单与体量（391 文件 / 58,354 行）。
+- 影响范围：新增 `ToriiBgiCompat.java`，修改 `ToriiGameCompat.java`、`docs/ARCHITECTURE.md`、本地 `prepare_stage.py` 与测试记录；不改签名/包名/applicationId/版本号/Manifest/设置项/资源。Release APK 由 23,018,523B 增至 23,038,989B（+20,466B），仅当游戏目录存在同时含三目标条目的 RAR 时触发，不影响其它 BGI 游戏。
+- 离线验证：JDK17 + `android.util.Log`/`android.system.Os` stub 编译通过；对正式 RAR 副本首跑提取三文件并校验：`BGI.chs.exe` 149,906,944B MD5 `4160b43c31bab5827e467f381cdcf3d6` CRC32 `3ed25132`、`data01098.arc` 3,976,248B MD5 `c2449e95bbce42a8713c266c57b35b28` CRC32 `091f7982`、`data02098.arc` 8,724,200B MD5 `5a42b77584d919b7c47096daa38c0011` CRC32 `17a8874f`，全部匹配；第二次调用 3 项 skip 且文件不变；无 RAR 目录下既有 `BGI.chs.exe` 保持原样；保留的 `BGI.gdb` 未改动。
+- 真机验证（2026-12-28，0.5.55 vc135，设备 d404a578；`assembleRelease -PtoriiCodeOnly` **BUILD SUCCESSFUL**；`adb install -r` 覆盖安装，不卸载/不清应用数据）：
+  - staging 5.6G（含正式 RAR、无预解压三文件）推送 `/sdcard/Galgame/樱之诗` 并导入。首次启动 logcat：`ToriiBgi: found 【lukibluewell】樱之诗CHS_正式_1.0.rar entries=3`、三条 `extracted ... crc=...`、`done extracted=3 skipped=0 in 366ms`、`ToriiGameCompat: prefer BGI formal chs exe BGI.chs.exe`、`ToriiCompat: locale=zh_CN.UTF-8 engine=ETHORNELL`；进程命令行确认 `C:\Galgame\樱之诗\BGI.chs.exe`，无崩溃/WineDbg。
+  - 第二次启动：`ToriiBgi: skipped BGI.chs.exe/data01098.arc/data02098.arc (up-to-date)`、`done extracted=0 skipped=3 in 53ms`，幂等正常。
+  - 结果（**FAIL**）：标题菜单显示英文 `Start / Load / Config / Exit`（WSL 正式 1.0 为中文 `开始 / 读档 / 设置 / 退出`），点 Start 后正文仍为日文（「周りの人たちはどうなんだろうか？」等），未出现中文「所以我才没有哭吗？」。临时 `/sdcard/torii_file_trace` 确认引擎已打开 `C:\Galgame\樱之诗\data01098.arc` 与 `data02098.arc`；删除源目录 `BGI.sdb`/`BGI.kdb` 后重新导入（首次生成新 `BGI.sdb`）仍为英文标题/日文正文，排除旧缓存影响。
+  - 对照：WSL clean109 正式 1.0（含 patcher4）在 `zh_CN.UTF-8`/`ja_JP.UTF-8`/新建 en_US prefix 下标题均为中文菜单（曾验证正文中文）；WSL 直接运行未补丁 exe 黑屏，仅保留 p1 或 p2 单处内存补丁也黑屏，两处都需 patcher4 持续重打（推测为反 VM/反调试相关，真机 box64/wow64 路径与 WSL 行为不同；按约束不把 patcher 放入生产）。根因未完全定位，可能是设备运行期未进入正式 1.0 汉化分支。
+  - 证据：`devshots/s109_203_title_en_small.jpg`、`devshots/s109_203_story_jp_small.jpg`、`devtest/log_109_203.txt`；`results/109.json` 记 **FAIL**。生产改动 `ToriiBgiCompat` 保留（负责正式 1.0 自动提取这一必要环节）。
+- 清理：已退出容器回 MainActivity、移出游戏库，设备 `/sdcard/Galgame` 为空，无 `torii_*`、`Download/torii-wine.log`、`ui.xml` 残留；删除本地 `stage/109`（5.7G）、全尺寸临时截图/OCR 中间文件及 WSL 临时测试目录与 patcher 变体，保留小尺寸证据与脚本。
+- 累计：**PASS 119、FAIL 7、NO_CN 4、ERROR 0**（#109 仍 FAIL，计数不变）；剩余 FAIL 7 项：#7、#94、#109、#110、#112、#120、#123。
+
+
+## 204. 2026-12-28：#109 樱之诗 旧 BGI.sdb/BGI.kdb 一次性备份验证（真机仍英文标题/日文正文，保持 FAIL）
+
+- 问题：第 203 节真机仍显示英文标题/日文正文，而 WSL 用正式 1.0 显示中文；源游戏目录仍带旧 `BGI.sdb`（207,107B）和 `BGI.kdb`（276,606B），staging 默认 `copytree` 会一起带进游戏目录，怀疑旧 BURIKO GDB 缓存让引擎回退旧语言分支。需要验证并自动备份旧缓存，同时不能误移引擎之后新生成的缓存，也不能影响 #54/#92 等 BGI 游戏。
+- 做法：
+  - `ToriiBgiCompat` 增加正式三文件大小/CRC32 常量（`BGI.chs.exe` 149,906,944B/`3ed25132`、`data01098.arc` 3,976,248B/`091f7982`、`data02098.arc` 8,724,200B/`17a8874f`），无 RAR 时也能按精确大小+CRC 确认 `isFormalPatchInstalled`，只命中 #109 正式 1.0。
+  - 正式三文件提取/确认完成后调用 `cleanupStaleDatabases`：大小写不敏感查找游戏根目录 `BGI.sdb`、`BGI.kdb`，改名为 `BGI.sdb.torii_orig` / `BGI.kdb.torii_orig`（重名自动加 `.1`..`.99` 序号，不删除用户数据），成功后写 `.torii_bgi_clean` marker（含 `formal1.0`）并打 `ToriiBgi` 日志；之后启动看到 marker 直接跳过，保留引擎自己新生成的 `BGI.sdb`。改名失败不写 marker，便于重试。
+  - 同步在 `docs/ARCHITECTURE.md` 的 `ToriiBgiCompat` 说明补一句旧缓存一次性备份。
+- 影响范围：仅 `ToriiBgiCompat.java`（459 → 580 行）与 `docs/ARCHITECTURE.md` 一行说明；只在游戏目录存在正式 1.0 三文件（RAR 含三条目或三文件精确大小+CRC 匹配）时触发，#54（仅 BGI.gdb）/#92（BGI.gdb+BGI.hvl）不受影响；不改签名/包名/applicationId/版本号/Manifest/资源。Release APK 23,038,989B → 23,039,997B（+1,008B）。
+- 真机验证（2026-12-28，0.5.55 vc135，设备 d404a578；`assembleRelease -PtoriiCodeOnly` **BUILD SUCCESSFUL**；`adb install -r` 覆盖安装，不卸载/不清数据）：
+  - staging 5.7G 含旧 `BGI.sdb`/`BGI.kdb`，推送 `/sdcard/Galgame/樱之诗` 导入并启动（导入副本到容器 `C:\Galgame\樱之诗`）。首次启动 logcat：`ToriiBgi: backed up BGI.sdb -> BGI.sdb.torii_orig (207107B)`、`backed up BGI.kdb -> BGI.kdb.torii_orig (276606B)`、`wrote .torii_bgi_clean`，随后 `prefer BGI formal chs exe`、`locale=zh_CN.UTF-8`。
+  - 第二次启动：`skipped ... (up-to-date)` ×3、`stale database cleanup already done (.torii_bgi_clean)`，幂等且不会误移引擎新缓存。
+  - 结果（**FAIL**）：移走旧缓存后真机标题仍是英文 `Start / Load / Config / Exit`，进入正文仍是日文（开场独白「それが虚無ならば虚無自身がこのとほりで…」及「ただ、舞い散る桜を見ている。」），界面按钮 Auto/Skip/Log/Save/Load/Q.Save/Q.Load/System/Voice/Hide 也是英文；未进入 WSL 的 5 按钮中文标题（开始/读档/设置/鉴赏/退出）。
+  - 对照验证：把旧 `BGI.sdb`/`BGI.kdb` 复制进 WSL clean109 后用 patcher4 复测，标题仍为中文（开始/读档/设置/鉴赏/退出），且旧 `BGI.sdb` 未被引擎覆盖；结合真机移除旧缓存仍失败，可确认**旧 `BGI.sdb`/`BGI.kdb` 不是根因**。正式 `BGI.chs.exe` 是带 `0`/`1` 超大保护段的反 VM/反调试壳（WSL 需运行期两处补丁：cpuid hypervisor 位处理 + cpuid 指令），推测设备 box64/wow64 + Wine 10 下保护壳分支与 WSL 不同，未能进入正式 1.0 汉化逻辑；按约束不把运行期 patcher 放入生产。保留本次备份逻辑（安全、幂等、保留用户原缓存）。
+  - 证据：`devshots/s109_204_title_en_small.jpg`、`devshots/s109_204_story_jp_small.jpg`、`devtest/log_109_204.txt`；`results/109.json` 记 **FAIL**。
+- 清理：已退出容器回 MainActivity、移出游戏库（删除容器内副本），设备 `/sdcard/Galgame` 为空，无 `torii_*`、`torii_vmem_diag.txt`、`Download/torii-wine.log`、`ui.xml` 残留；删除本地 `stage/109`（5.7G）、全尺寸临时截图/OCR 中间文件，保留小尺寸证据。
+- 累计：**PASS 119、FAIL 7、NO_CN 4、ERROR 0**（#109 仍 FAIL，计数不变）；剩余 FAIL 7 项：#7、#94、#109、#110、#112、#120、#123。
+
+
+## 205. 2026-12-28：#123 闪耀青春追逐记 独立 EVB update.pck 覆盖解包/改名（真机 PASS）
+
+- 问题：汉化 EVB 主壳（`闪耀青春追逐记.exe`，87,206,912B）在 Torii 的 Wine 运行时可正常解出 1,515 个虚拟文件，但游戏根目录还有独立的 Enigma 包 `update.pck`（1,915,916B，文件头 `EVB\0`，`main_size=689`、`main_objects=1`，含 `Project/default.tjs` 30,036B、`Project/system/10745.tlg` 143,049B 与 3 张 `Project/zsd*.png` 共 5 个节点）。Torii 的 experimental WoW64 下 EVB 运行时对 `update.pck` 虚拟文件的 ReadFile 拦截参数异常，导致磁盘上的 `Project/default.tjs` 被错误遮蔽/读不完整，`GetTitleState()` 缺失并弹出 KiriKiri 异常（旧记录 `GetTileState` 为 OCR 误差）。WSL 用 `/opt/wine-devel` 正常，Torii 运行时复现失败。
+- 做法：
+  - `ToriiEnigmaCompat.java`（457 → 645 行）抽出可复用的 `readNodes()`（按传入 `tableBase` 读取任意偏移的 EVB 表并复用现有 `parseChildren`/`extractNode`/aPLib 解压），`extractMissingFiles` 行为不变。
+  - 新增 `ToriiEnigmaCompat.extractExternalPacks(File gameDir)`：扫描游戏根目录 `*.pck`，只处理文件头 4 字节 `EVB\0` 的包，跳过超 512MB 的包（`video.pck` 虽头同为 `EVB\0` 但 908MB，只读头后跳过、不改动）；节点解压保持 `.exe`/`.dll` 过滤，先写入同目录 `.torii_tmp<idx>`（校验 canonical 路径在 gameDir 内），全部节点与体积校验成功后再用 `Files.move(REPLACE_EXISTING, ATOMIC_MOVE)` 原子覆盖磁盘同名文件；任一节点失败清理临时文件、保持原 pck 不重命名并返回 0；成功后把 pck 改名为 `<name>.torii-bak`（已存在则加 `.1`..`.99` 序号，幂等），日志 `ToriiEnigma: extracted external EVB pack update.pck files=5` / `renamed update.pck -> update.pck.torii-bak`；再次调用时 pck 已不在，不会重复解包。
+  - `ToriiGameCompat.java`（409 → 414 行）在现有 EVB 块内（`extractMissingFiles` 之后、`prepareEnigmaInjectShell` 之前）接入调用 `ToriiEnigmaCompat.extractExternalPacks(gameDir)`，不影响 #90/#113 主壳提取/注入注入逻辑。
+  - 同步更新 `docs/ARCHITECTURE.md` 适配器说明与源码行数（391 文件 / 58,669 行）；未改 `applicationId`、包名、签名、版本号、Manifest、资源或持久化字段。
+- 影响范围：仅当游戏根目录存在文件头 `EVB\0` 且不超过 512MB 的 `.pck` 时触发；Release APK 由 23,039,997B 增至 23,041,429B（+1,432B）。
+- 真机验证（2026-12-28，0.5.55 vc135，设备 d404a578；`assembleRelease -PtoriiCodeOnly` **BUILD SUCCESSFUL**，`adb install -r` 覆盖安装，不卸载/不清应用数据；`prepare_stage.py 123` 默认整目录 staging 96 文件 / 6.87GB，含 `update.pck`、`video.pck`、`闪耀青春追逐记.exe`、`plugin`/`savedata`，推送 `/sdcard/Galgame/闪耀青春追逐记` 后导入并选 `闪耀青春追逐记.exe`）：
+  - 首次启动 logcat：`ToriiCompat: engine=KIRIKIRI wine=wine-10.10-custom`、`ToriiGameCompat: extracted 1515 Enigma virtual file(s)`、`ToriiEnigma: extracted external EVB pack update.pck files=5`、`ToriiEnigma: renamed update.pck -> update.pck.torii-bak`、`ToriiEnigma: external EVB pack too large or empty: video.pck`（跳过未动）、`ToriiCompat: locale=zh_CN.UTF-8 engine=KIRIKIRI`；无 `GetTitleState`/`GetTileState` 弹窗、无 `FATAL`/`WineDbg`/`Unhandled page fault`。
+  - 画面：中文 WARNING 页自动进入中文标题（闪耀青春追逐记 + PROLOGUE/START/CONTINUE/LOAD/AFTER/EXTRA/CONFIG/EXIT），点 START 进入 Scenario Select（6 名角色卡），点角色卡进入正文并显示可推进中文对话（文本略），不再出现 KiriKiri 异常退出。
+  - 幂等复测：退出容器回 MainActivity 后再次启动，logcat 无 `extracted 1515`/`extracted external EVB pack`/`renamed` 日志（只有 `video.pck` 超限跳过），再次自动进入中文标题，标题小图 MD5 与首次完全一致（`179ba7598b1e0a5c3f3ef8b11e7ca46b`），确认 `update.pck` 已改名且不重复解包（退出后立即重启曾短暂回 MainActivity，无解包/异常，间隔数秒重试正常）。
+  - 证据：`devshots/s123_205_02_small.jpg`（免责声明）、`s123_205_03_small.jpg`（中文标题）、`s123_205_04_small.jpg`（Scenario Select）、`s123_205_05_small.jpg`/`s123_205_06_small.jpg`（中文正文）、`s123_205_relaunch_03_small.jpg`（二次启动标题）；`devtest/log_123_205.txt`、`devtest/log_123_205_relaunch.txt`；`results/123.json` 记 PASS。
+- 清理：已退出容器回 MainActivity、移出游戏库（当前库为「暂无游戏」）；设备 `/sdcard/Galgame` 为空，无 `torii_*`、`/sdcard/Download/torii-wine.log`、`/sdcard/Download/torii_vmem_diag.txt`、`/sdcard/ui.xml` 残留；删除本地 `stage/123`（6.87G）、全尺寸临时截图/OCR 中间文件与全量 logcat，保留小尺寸证据与精简日志。
+- 累计：**PASS 120、FAIL 6、NO_CN 4、ERROR 0**（#123 由 FAIL 转 PASS）；剩余 FAIL 6 项：#7、#94、#109、#110、#112、#120。
+
+
+## 206. 2026-12-28：#109《樱之诗》真机跨进程 patcher 实验（p1/p2 写入成功但仍英文标题，未通过；已回退实验改动）
+
+- 问题：#109 正式 1.0 三文件已在真机正确提取（CRC 匹配），但 box64/Wine10 下显示英文按钮 Start/Load/Config/Exit + 日文正文。WSL x86 Wine 中 patcher4.exe（启动 BGI.chs.exe，等 section0 就绪后在 0x1362537b/0xa97e1cb 重打两处补丁）可进入中文覆盖层；需验证同样 patcher 在真机 box64/实验 WoW64 能否生效，否则回退实验改动并如实记录。
+- 做法：
+  - 新增实验资产 `assets/compat/bgi109_patcher.exe`（由 `.local-device/extras/109/patcher4.exe` 编译出带日志/等待子进程的变体），在 `ToriiCompatAssets` 增加 `ensureBgi109Patcher` 原子部署到 gameDir（ASCII 名 `bgi_chs_patcher.exe`，含 `_chs` 使 `ToriiEnginePolicy` 继续判 zh_CN），`ToriiGameCompat` 在正式 1.0 场景把 `preferredExeFile` 指向 patcher；`-PtoriiCodeOnly` 保留该资源（APK 约 +25KB）。
+  - 诊断变体通过 `OutputDebugStringA`/stdout（`/sdcard/torii_winedebug=+err,+seh`）记录阶段；后续做远程线程内 `VirtualProtect(PAGE_NOACCESS)->PAGE_READWRITE->写补丁->恢复 PAGE_EXECUTE_READ`，尝试强制 box64 目标进程刷新该页 dynarec 缓存。
+  - 真机（d404a578，0.5.55 vc135，adb install -r 不卸载/不清数据）staging（5.7G，含源 BGI.sdb/kdb 与正式 rar）→ push/import/启动，验证后回退。
+- 结果（真机，实验 **FAIL**）：
+  - Torii 日志确认 `ToriiBgi: extracted BGI.chs.exe / data01098.arc / data02098.arc`（CRC `3ed25132/091f7982/17a8874f`）、旧 `BGI.sdb`/`BGI.kdb` 备份并写 `.torii_bgi_clean`、`ToriiCompat: deployed BGI 109 patcher`、`ToriiGameCompat: prefer BGI 109 patcher bgi_chs_patcher.exe -> BGI.chs.exe`、`locale=zh_CN.UTF-8`。
+  - patcher 真机运行：`CreateProcessW` 启动 `BGI.chs.exe` 成功，`OpenProcess` 成功；探测 0x400000=`4d 5a 90 00`；0x554000 初始为 0，约 4944-5186ms 出现签名 `56 8b f1 33`（section0 populated）；读取到原始 p1=`66 f7 d3 f8 89 4e 04 c1 d9 71`、p2=`0f a2`，成功写入 p1=`0f ba f1 1f 89 4e 04 90 90 90`、p2=`66 90` 并回读 match=1（60s 保持）。
+  - 但等待 ~60s 进入标题后仍为日文警示页 + 英文标题 `Start / Load / Config / Exit`，无中文覆盖层。补充实验：`CREATE_SUSPENDED` 启动前补丁在 2738ms 以 `ec=0xDEADCAFE` 退出；WSL 直接把补丁写到 `BGI.chs.exe` 文件（偏移 0x8cbf77b / 0x185cb）启动立即 `rc=222`，说明保护壳有完整性检查，必须 section0 后写内存。
+  - 为排除 box64 JIT 缓存未刷新：在目标进程 `CreateRemoteThread` 内执行 `VirtualProtect(PAGE_NOACCESS)`→`PAGE_READWRITE`→写补丁→恢复 `PAGE_EXECUTE_READ`，6 次 VirtualProtect 均返回 1（oldProt=0x20），stub 线程 exit 0，p1/p2 回读 match=1；标题仍英文。直接远程 store 到只读代码页会触发 `EXCEPTION_ACCESS_VIOLATION`（已规避）。结论：两处字节在真机确实写入且尝试刷新过页级 JIT 缓存，仍不能激活中文层，差异不止这两处字节/缓存（保护壳在 box64/实验 WoW64 下可能还存在其他环境或反调试分支）。
+- 回退与影响范围：已删除 `assets/compat/bgi109_patcher.exe`，从 `ToriiCompatAssets.java` 移除 patcher 部署方法/常量/import，从 `ToriiGameCompat.java` 恢复 `preferredExeFile = bgiExe`；无其他生产改动，不再新增资源/设置/持久化字段。重建干净 Release APK `23,041,429B` 并 `adb install -r` 覆盖安装（不卸载、不清数据），APK 确认只含原有 `BGI.gdb`/`LocaleEmulator_stub.dll`/`anipani_vfs.zip`/`torii_inject.exe`，无 `bgi109_patcher`。未改 `applicationId`/包名/签名/版本号；#47/#49/#111/#113/#123 等既有逻辑未动。
+- 验证：`cd android && ./build.ps1 :app:assembleRelease -PtoriiCodeOnly` → **BUILD SUCCESSFUL**（最终干净 APK 23,041,429B）；真机设备已退出容器回 MainActivity、通过 UI 移出游戏库（库显示「暂无游戏」），删除 `/sdcard/Galgame/*`、`/sdcard/torii_*`、`/sdcard/Download/torii-wine.log`、`/sdcard/Download/torii_vmem_diag.txt`、`/sdcard/ui.xml` 等残留；删除本地 `stage/109`（5.7G）、全尺寸临时截图/OCR 中间文件与实验 patcher 变体，保留小证据 `devshots/s109_206_title_en_small.jpg`、`devtest/log_109_206.txt`；`results/109.json` 维持 FAIL 并补充实验记录。
+- 累计：**PASS 120、FAIL 6、NO_CN 4、ERROR 0**（计数不变）；剩余 FAIL 6 项：#7、#94、#109、#110、#112、#120。
+
+## 207. 2026-12-29：#112《灰色的果实》汉化补丁 box64 解释器 + zh_CN + UPDATE00.INT 部署（真机 PASS）
+
+- 问题：旧记录认为 #112 汉化补丁 exe（`グリザイアの果実/灰色的果实_汉化补丁.exe`，Themida 加壳 `cs2.exe`）在 box64 dynarec 下启动即卡在 `RtlUnwindEx code=80000026`（wow64.dll+0x2A96）死循环 100% CPU 空转；离线单测改用 `BOX64_DYNAREC=0`（仅解释器）可绕过该硬停点。同时确认源目录把 `UPDATE00.INT`（29,998,557B）放在 exe 同目录 `汉化补丁备份/` 中，staging/容器游戏根缺该文件；`ToriiEnginePolicy` 对所有 CATSYSTEM2 固定返回 `ja_JP.UTF-8`，而本作汉化补丁在 `game_list` 登记为 `zh_CN.UTF-8`。
+- 做法：
+  - `android/app/src/main/java/com/winlator/torii/ToriiGameCompat.java`：`Result` 新增 `disableBox64Dynarec`；`prepare()` 在最终 `effectiveExe` 算出后仅按精确文件名（大小写不敏感）匹配 `灰色的果实_汉化补丁.exe`（不影响 #111 `Grisaia3FHD_chs.exe`、#113 `Grisaia2_cn.exe`、#41 等 CATSYSTEM2），命中时置位并输出 `ToriiGameCompat: BOX64_DYNAREC=0 for ...`。同时调用 `ensureGrisaia1Update00(effectiveExe)`：只有当游戏根缺少/为空 `UPDATE00.INT` 且 exe 同目录存在 `汉化补丁备份/UPDATE00.INT` 时才硬链接（失败则复制）到 exe 目录，保留备份文件；目标已存在时直接跳过，幂等且失败不阻塞启动。
+  - `android/app/src/main/java/com/winlator/XServerDisplayActivity.java`：`setupXEnvironment()` 在容器/launchArgs 环境变量合并之后检查 `gameCompat.disableBox64Dynarec`，设置 `BOX64_DYNAREC=0`（覆盖 `GuestProgramLauncherComponent` 默认 `BOX64_DYNAREC=1`）并输出 `ToriiCompat: BOX64_DYNAREC=0 for ...`；仅精确命中该 exe 时生效。
+  - `android/app/src/main/java/com/winlator/torii/ToriiEnginePolicy.java`：`localeForGame()` 在 CATSYSTEM2 固定 `ja_JP.UTF-8` 规则之前增加精确 exe 名例外，仅 #112 使用 `zh_CN.UTF-8`，不影响 kotokonatsu 等要求日区运行的 CATSYSTEM2 汉化补丁。
+  - 未改 `applicationId`、包名、签名、版本号、Manifest、资源、持久化字段；未新增 debug 开关或死代码。
+- 影响范围：仅启动文件精确名为 `灰色的果实_汉化补丁.exe` 时生效；其它游戏仍走 `BOX64_DYNAREC=1` 与原 locale/数据部署逻辑。Release APK 由 23,041,429B 变为 23,042,049B（+620B）。风险：解释器模式较 dynarec 慢（该作启动到标题约 2 分钟、CPU 偏高），仅作为该 Themida 壳补丁的窄兼容绕过，不全局关闭 dynarec。
+- 验证：
+  - 构建：`cd android && ./build.ps1 :app:assembleRelease -PtoriiCodeOnly` → **BUILD SUCCESSFUL**，APK 23,042,049B；`adb install -r` 覆盖安装（不卸载、不清应用数据）。
+  - 真机（d404a578，0.5.55 vc135，`prepare_stage.py 112` 整目录 135 文件/6.4G，另把源 `汉化补丁备份/UPDATE00.INT` 推到 staging 的 `グリザイアの果実/UPDATE00.INT` 后重导入容器 6.3G）：logcat 确认 `ToriiGameCompat: BOX64_DYNAREC=0 for 灰色的果实_汉化补丁.exe`、`ToriiCompat: BOX64_DYNAREC=0 for 灰色的果实_汉化补丁.exe`、`ToriiCompat: locale=zh_CN.UTF-8 engine=CATSYSTEM2`；无 `FATAL`/`WineDbg`/`Unhandled page fault`。
+  - 画面：启动约 100s 出现 Front Wing logo，约 115s 到标题（グリザイアの果実，菜单 はじめから/つづきから/環境設定/おまけ/インフォメーション/ゲーム終了；日文标题与英文系统菜单属该汉化补丁保留原 UI，不影响中文剧本）；用临时 `/sdcard/torii_locale.txt=zh_CN.UTF-8` 与生产逻辑均复现。点侧栏「全屏」→点 はじめから→约 35s 黑屏，点中心 1-2 次后出现中文正文尾部「的人吧。」，再点击推进为「放弃。」，确认汉化版中文剧本已运行并可点击推进（不是日文正文）。
+  - 显示限制：进入正文后 Torii 合成层同 #111/#113 一样只渲染右下局部（系统菜单 Esc 可全屏刷新，但返回正文仍是局部），因此截图仅能看到对话框右侧尾部中文；此外首次带 `/sdcard/torii_winedebug=+err,+warn,+seh` 采集到启动阶段约 127 次 `RtlUnwindEx code=80000026` 与 Themida `c000008e`/`c0000096` 检查后不再输出异常，解释器模式下标题后无 SEH 崩溃。证据：`devshots/s112_207_01_small.jpg`（Front Wing）、`devshots/s112_207_36_small.jpg`（标题）、`devshots/s112_207_37_small.jpg`（中文「的人吧。」）、`devshots/s112_207_38_small.jpg`（中文「放弃。」）、`devtest/log_112_207.txt`、`devtest/wine_112_207.txt`；`results/112.json` 记 **PASS**。
+- 清理：已退出容器回 MainActivity、通过 UI 移出游戏库（库显示「暂无游戏」），删除设备 `/sdcard/Galgame/*`、`/sdcard/torii_*`、`/sdcard/ui.xml`、`/sdcard/Download/torii-wine.log`、`/sdcard/Download/torii_vmem_diag.txt`、`/sdcard/Download/torii_*.reg`；删除本地 `stage/112`（6.4G）、`stage/tmppush`、全尺寸临时截图/OCR 中间文件与全量调试日志，仅保留小证据与精简日志。
+- 累计：**PASS 121、FAIL 5、NO_CN 4、ERROR 0**（#112 由 FAIL 转 PASS）；剩余 FAIL 5 项：#7、#94、#109、#110、#120。
+
+## 208. 2026-12-29：#94《常轨脱离creative》Themida 汉化 exe box64 解释器 A/B 实验（仍 execute 003A0074 页故障，FAIL；已回退实验改动）
+
+- 问题：#94 源目录 `ハミダシクリエイティブ/hamidashi.exe`（196,456,618B，Themida 加壳汉化版）在当前 dynarec 下启动崩溃（DEVLOG 198：execute page fault 003A0074 后 WineDbg）；#112 同类 Themida 壳在 `BOX64_DYNAREC=0` 解释器模式下行为改变并最终 PASS，因此 #94 尚未验证解释器模式，需做最小 A/B 实验确认是否同样可绕过。
+- 做法：
+  - `android/app/src/main/java/com/winlator/torii/ToriiGameCompat.java`：复用 #112 的 `disableBox64Dynarec` 窄机制，在 `prepare()` 的 `effectiveExe` 处按精确条件匹配 #94：文件名 `hamidashi.exe`（大小写不敏感）+ 所在目录名含 `ハミダシクリエイティブ` + 原 exe 大小 196,456,618B（避免误命中 `hamidashi.exe.backup` 5,154,304B 或其它游戏），命中时置位并输出 `ToriiGameCompat: BOX64_DYNAREC=0 for hamidashi.exe`；`XServerDisplayActivity.setupXEnvironment()` 既有 `disableBox64Dynarec` 分支输出 `ToriiCompat: BOX64_DYNAREC=0 for hamidashi.exe`。未改 locale（保持 `ja_JP.UTF-8`）、未改 #112 匹配、未改资源/签名/版本号/持久化字段。
+  - 构建并 `adb install -r` 覆盖安装（实验 APK 23,042,077B，不卸载、不清应用数据）。`prepare_stage.py 94` 默认 staging（21 文件 / 7.1GB，保留原始 `hamidashi.exe` 196,456,618B 与 `hamidashi.exe.backup`，未替换/未改名 backup）→ 推送 `/sdcard/Galgame/常轨脱离creative` → 导入并选择 `ハミダシクリエイティブ/hamidashi.exe` 启动。
+  - 首轮无 wine debug（默认 `WINEDEBUG=-all`）；二轮临时创建 `/sdcard/torii_winedebug`（首行 `+err,+warn,+seh`）抓 `Download/torii-wine.log` 并允许 `BOX64_WINEDBG=1` 拉起 winedbg。
+- 结果（真机，**FAIL**）：
+  - logcat 确认 `Torii: launchGame: ToriiGame{常轨脱离creative, exe=ハミダシクリエイティブ/hamidashi.exe, container=1}`、`ToriiGameCompat: BOX64_DYNAREC=0 for hamidashi.exe`、`ToriiCompat: BOX64_DYNAREC=0 for hamidashi.exe`、`ToriiCompat: locale=ja_JP.UTF-8 engine=ARTEMIS`、`ToriiDS: wined3d renderer Software\Wow6432Node\Wine\Direct3D -> vulkan`。
+  - 首轮：解释器模式进程 `hamidashi.exe` 存活约 155-165s（RSS 约 700MB，期间加载 winevulkan 并打开音频输出），随后进程自行退出、容器回到 MainActivity；全程黑屏仅侧边条，无标题/无正文。
+  - 二轮：约 150s 后 wine 日志出现 `wine: Unhandled page fault on execute access to 003A0074 at address 003A0074 (thread 00d8), starting debugger...`，随后 WineDbg 对话框「プログラム hamidashi.exe で重大な問題が発生したため、終了する必要があります。」；崩溃前可见 Themida 反 VM 异常 `c000008e`（FLT_DIVIDE_BY_ZERO）/`c0000096`（PRIV_INSTRUCTION，VMX 端口检测）被正常处理后继续，wined3d Vulkan renderer 与窗口已初始化，但最终执行页故障地址与 DEVLOG 198 dynarec 完全相同（`003A0074`）。未出现日文/中文标题或正文，判定 `BOX64_DYNAREC=0` 不能绕过 #94 的 Themida 执行页故障。
+  - 证据：`devshots/s94_208_crash_small.jpg`（WineDbg 错误框）、`devshots/s94_208_win_small.jpg`（启动后窗口画面）、`devtest/log_094_208.txt`、`devtest/wine_094_208.txt`。
+- 回退与影响范围：已从 `ToriiGameCompat.java` 删除 #94 分支与 `isHamidashiThemidaCnExe` 辅助方法，恢复为仅 #112 `灰色的果实_汉化补丁.exe` 逻辑（无死代码/死资源/新设置项/新资源）；重建干净 Release APK 并 `adb install -r` 覆盖安装（干净 APK 23,042,049B）。未改 `applicationId`/包名/签名/版本号/Manifest；#112、#111/#113、#41 等现有逻辑未动。本次实验表明解释器模式对超大 Themida 壳（196MB）仅延迟崩溃/暴露相同低地址执行页故障，无生产收益，故不保留慢速/高内存的兼容分支。
+- 验证：`cd android && ./build.ps1 :app:assembleRelease -PtoriiCodeOnly` → **BUILD SUCCESSFUL**（实验 APK 23,042,077B；回退后干净 APK 23,042,049B，与 DEVLOG 207 一致）；真机 d404a578（0.5.55 vc135）安装前后不卸载/不清数据。
+- 清理：已通过侧栏退出容器回 MainActivity、通过 UI 移出游戏库（库显示「暂无游戏」）；删除设备 `/sdcard/Galgame/*`（已空）、`/sdcard/torii_*`、`/sdcard/ui.xml`、`/sdcard/Download/torii-wine.log` 等残留；删除本地 `stage/94`（7.1GB）、全尺寸临时截图/OCR 中间文件与全量调试日志，仅保留小证据与精简日志；`results/094.json` 维持 **FAIL** 并补充第 208 节实验记录。
+- 累计：**PASS 121、FAIL 5、NO_CN 4、ERROR 0**（计数不变）；剩余 FAIL 5 项：#7、#94、#109、#110、#120。
+
+## 209. 2026-12-29：#109《樱之诗》测试 1.1 BGI.chs.exe + 正式 1.0 arcs 真机实验（仍英文标题/日文正文，FAIL；已回退实验改动）
+
+- 问题：正式 1.0 的 149.9MB `BGI.chs.exe` 在真机 box64/Wine10 下回退英文标题（Start/Load/Config/Exit）与日文正文；旧测试 1.1 的 32,354,304B `BGI.chs.exe` 同属 VMProtect 保护壳家族、真机可运行，但旧测试 arcs 不完整。本次验证候选组合：正式 RAR 中的完整中文 `data01098.arc` / `data02098.arc` + 测试 1.1 的 `BGI.chs.exe`（不部署 149.9MB 正式 exe）。
+- 做法（实验，已在结论后全部回退）：
+  - `.local-device/prepare_stage.py` SPECIAL 109 在保留正式 RAR 的同时显式复制 `补丁＆附件/【lukibluewell】樱之诗汉化补丁_测试_1.1/BGI.chs.exe` 到 staging 相同相对路径。
+  - `ToriiBgiCompat.java` 增加限深扫描子目录、精确文件名 + 大小 32,354,304B 的测试 1.1 exe 识别；命中时仅从正式 RAR 提取 `data01098.arc`（3,976,248B CRC `091f7982`）与 `data02098.arc`（8,724,200B CRC `17a8874f`），原子部署根目录 `BGI.chs.exe` 为测试 1.1 并跳过旧 `BGI.kdb`/`BGI.sdb` 清理；找不到测试 1.1 exe 时保持原正式三文件逻辑。另加 `resolveGameDir` 处理在启动文件选择器里选中补丁子目录 `..._测试_1.1/BGI.chs.exe` 时向上回到游戏根目录（ToriiGameCompat 同步调用）。
+  - 改动前先校验源 RAR5 条目：`BGI.chs.exe` 149,906,944B CRC `3ed25132`、`data01098.arc` 3,976,248B CRC `091f7982`、`data02098.arc` 8,724,200B CRC `17a8874f`（method 0 存储）。
+- 真机验证（d404a578，0.5.55 vc135，`adb install -r` 不卸载/不清数据；staging 5.7G 含正式 RAR 与测试 1.1 exe，推送 `/sdcard/Galgame/樱之诗` 导入并在启动文件选择 `..._测试_1.1/BGI.chs.exe`）：
+  - 首次启动 logcat：`ToriiGameCompat: BGI patch exe dir -> game root 樱之诗`、`ToriiBgi: found 【lukibluewell】樱之诗CHS_正式_1.0.rar entries=3`、`using test1.1 BGI.chs.exe (32354304B) from 补丁＆附件/..._测试_1.1/BGI.chs.exe`、`extracted data01098.arc (3976248B crc=091f7982)`、`extracted data02098.arc (8724200B crc=17a8874f)`、`deployed test1.1 BGI.chs.exe (32354304B)`、`kept BGI.kdb/BGI.sdb for test1.1 engine (cleanup skipped)`、`done extracted=3 skipped=0 in 77ms`、`prefer BGI formal chs exe BGI.chs.exe`、`locale=zh_CN.UTF-8 engine=ETHORNELL`，无崩溃/WineDbg。
+  - 二次启动幂等：`skipped data01098.arc/data02098.arc/BGI.chs.exe (up-to-date)`、`done extracted=0 skipped=3 in 7ms`。
+  - 临时 `/sdcard/torii_file_trace` 确认进程实际从容器根目录 `C:\Galgame\樱之诗` 打开 `BGI.chs.exe`、`BGI.kdb`、`data01098.arc`、`data02098.arc`（不是子目录旧文件）。
+  - 结果（**仍 FAIL**）：标题仍为英文 `Start / Load / Config / Exit`，Config 页面仍日文（文字表示速度等），点 START 后诗句/正文仍为日文（「それが虚無ならば虚無自身がこのとほりで」「彼の世界の終わり。」等），未出现中文标题「开始/读档/设置/退出」或中文正文。额外把 `/sdcard/Galgame/樱之诗` 的旧 `BGI.kdb`/`BGI.sdb` 删除后移出并重新导入，仍英文标题/日文正文（且标题菜单 Extra/IV/V/VI 消失），排除旧缓存因素。结论：测试 1.1 exe 与正式 1.0 exe 在当前真机 box64/Wine10 下同样未激活中文补丁分支，候选组合无效。
+- 回退与影响范围：已回退 `prepare_stage.py` 测试 exe 复制、`ToriiBgiCompat.java` 测试 1.1 识别/部署与 `resolveGameDir`、`ToriiGameCompat.java` 调用，恢复原正式 1.0 三文件自动提取（`ToriiBgiCompat.java` 580 行，无死代码）；未改 `applicationId`/包名/签名/版本号/Manifest/资源/持久化字段。重建干净 Release APK **23,042,049B** 并 `adb install -r` 覆盖安装（不卸载、不清数据）。`docs/ARCHITECTURE.md` 无需变更。
+- 证据与清理：`devshots/s109_209_title2_small.jpg`（英文标题）、`s109_209_after_start_small.jpg`（日文 Config）、`s109_209_story2_small.jpg`（日文诗句）、`s109_209_step12_small.jpg`（日文正文）、`s109_209_nokdb_title_small.jpg`（删缓存后仍英文标题）、`devtest/log_109_209.txt`（logcat 与 file trace 摘录）；`results/109.json` 保持 **FAIL** 并记录本次实验。已退出容器回 MainActivity、通过 UI 移出游戏库（库显示「暂无游戏」）；清空设备 `/sdcard/Galgame/*`、`/sdcard/torii_*`、`/sdcard/Download/torii-wine.log`、`/sdcard/ui.xml` 等；删除本地 `stage/109`（5.7G）、全尺寸截图/OCR 与全量日志，仅保留小证据与精简日志。
+- 累计：**PASS 121、FAIL 5、NO_CN 4、ERROR 0**（计数不变）；剩余 FAIL 5 项：#7、#94、#109、#110、#120。
+
+## 210. 2026-12-29：#110/#94/#109 box64 dynarec `BOX64_DYNAREC_DIRTY=2` 真机实验（全部仍失败，实验分支已回退）
+
+- 问题：box64 0.4.5 dynarec 对跨 4K 页边界的 32 位代码块做写保护/解保护循环；WSL 离线发现 `BOX64_DYNAREC_DIRTY=2`（加 `BOX64_DYNAREC_NOHOTPAGE=1` 时首次检测即把热页置 NEVERCLEAN/hash 校验）可绕开该循环。本次在真机验证该 env 组合对 #110 Soikano.exe、#94 hamidashi.exe、#109 BGI.chs.exe 是否有效，仅按精确 exe 名 + 大小/父目录窄匹配，放在 container/launchArgs 之后覆盖，保留 #112 现有 `BOX64_DYNAREC=0` 路径。
+- 做法（实验，结论后全部回退）：
+  - `ToriiGameCompat.Result` 增加 `box64DynarecDirty2`，匹配规则：`Soikano.exe`（大小写不敏感）；`hamidashi.exe` + 父目录 `ハミダシクリエイティブ` + 大小 196,456,618B；`BGI.chs.exe` + 大小 149,906,944B 或 32,354,304B。
+  - `XServerDisplayActivity` 启动 env 设置 `BOX64_DYNAREC_DIRTY=2`、`BOX64_DYNAREC_NOHOTPAGE=1`，日志 `ToriiCompat: BOX64_DYNAREC_DIRTY=2 NOHOTPAGE=1 for <exe>`。
+- 真机验证（d404a578，0.5.55 vc135，`assembleRelease -PtoriiCodeOnly` 后 `adb install -r` 不卸载/不清数据；逐游戏默认 `prepare_stage.py` staging 推送 `/sdcard/Galgame/<标题>`，导入选启动 exe；每次测完移出库并清空设备）：
+  - #110 添いカノ（3.2G，110 文件，启动 exe `Soikano.exe`）：首次 logcat 命中 `ToriiGameCompat: BOX64_DYNAREC_DIRTY=2 for Soikano.exe`、`ToriiCompat: BOX64_DYNAREC_DIRTY=2 NOHOTPAGE=1 for Soikano.exe`、`locale=ja_JP.UTF-8 engine=PC`；约 13s 仍弹 Settec 错误框「An internal exception occured (Address: 0x7BF5C353)」，无标题/中文正文。随后临时改为仅 `BOX64_DYNAREC_DIRTY=2`（不带 `NOHOTPAGE=1`）重建重测，logcat 确认仅 DIRTY=2 env，仍约 13s 弹同地址 Settec 错误框。加 `+err,+warn,+seh` Wine 日志复测仍见 `RtlUnwindEx code=80000026`×194、`c0000096`×249、`c0000005`×113、`c00000fd`×4，无标题/中文正文。FAIL。
+  - #94 常轨脱离creative（7.1G，21 文件，保留原版 196,456,618B `ハミダシクリエイティブ/hamidashi.exe`，未替换 backup）：logcat 命中 `BOX64_DYNAREC_DIRTY=2 for hamidashi.exe`、`BOX64_DYNAREC_DIRTY=2 NOHOTPAGE=1 for hamidashi.exe`、`locale=ja_JP.UTF-8 engine=ARTEMIS`；约 18-21s 出现白色窗口，约 26s 退出，无标题/中文正文。加 `+err,+warn,+seh` Wine 日志复测仍 `Unhandled page fault on execute access to 003A0074 at address 003A0074`（与 DEVLOG 198/208 相同），`RtlUnwindEx code=80000026`×100、`c0000096`×10、`c0000005`×16、`c000008e`×4。FAIL。
+  - #109 樱之诗（5.7G，66 文件，含正式 1.0 RAR，自动提取正式三文件）：logcat 确认 ToriiBgi 提取 `BGI.chs.exe`(149,906,944B crc=3ed25132)/`data01098.arc`/`data02098.arc`、备份 `BGI.sdb`/`BGI.kdb`、`prefer BGI formal chs exe BGI.chs.exe`、`BOX64_DYNAREC_DIRTY=2 for BGI.chs.exe`、`BOX64_DYNAREC_DIRTY=2 NOHOTPAGE=1 for BGI.chs.exe`、`locale=zh_CN.UTF-8 engine=ETHORNELL`（导入时启动文件登记 BGI.exe，启动实际为 BGI.chs.exe）。约 93s 出现日文注意页，点击后约 2min 到标题仍为英文 `Start / Load / Config / Exit`；点击 Start 后诗句/正文仍日文「それが虚無ならば虚無自身がこのとほりで」「ある程度まではみん。に共通いたします」，未出现中文标题/中文正文。FAIL。
+- 结论：`BOX64_DYNAREC_DIRTY=2`（无论是否带 `BOX64_DYNAREC_NOHOTPAGE=1`）不能绕过 #110/#94/#109 的启动失败；#110 另在 `.local-device/extras/110/evidence_notes.txt` 记录 WSL 下 Torii rootfs Wine 10.10 原生 x86_64 也复现崩溃，根因不只在 box64 dynarec。
+- 回退与影响范围：已删除三项实验分支（`ToriiGameCompat.Result` 的 `box64DynarecDirty2`/`box64DynarecDirty2Exe`、精确匹配函数 `needsBox64DynarecDirty2`、`XServerDisplayActivity` 的 DIRTY env 覆盖），恢复仅保留 #112 `BOX64_DYNAREC=0` 与既有全部兼容逻辑；未改 `applicationId`/包名/签名/版本号/Manifest/资源/持久化字段。重建干净 Release APK **23,042,049B** 并 `adb install -r` 覆盖安装。
+- 证据与清理：`devshots/s110_210_dialog_small.jpg`、`s110_210_dirties_only_small.jpg`、`devtest/log_110_210.txt`、`devtest/wine_110_210.txt`；`devshots/s94_210_21s_small.jpg`、`s94_210_wine8_small.jpg`、`devtest/log_094_210.txt`；`devshots/s109_210_title_small.jpg`、`s109_210_story_small.jpg`、`devtest/log_109_210.txt`；`results/110.json`、`results/094.json`、`results/109.json` 均已追加实验记录并保持 FAIL。已通过 UI 移出游戏库（设备显示「暂无游戏」）、清空 `/sdcard/Galgame/*`，删除 `/sdcard/torii_*`、`/sdcard/Download/torii-wine.log`、`/sdcard/ui.xml`，本地删除 `stage/110`、`stage/94`、`stage/109` 全尺寸截图/OCR 与原始日志，设备回到 MainActivity。
+- 累计：**PASS 121、FAIL 5、NO_CN 4、ERROR 0**（计数不变）；剩余 FAIL 5 项：#7、#94、#109、#110、#120。
+
+## 211. 2026-12-29：#110《添いカノ》WineHQ 非 SSE user32/xinput9_1_0 + rootfs patched win32u 三文件替换真机实验（仍失败，已全部回退）
+
+- 问题：Torii rootfs Wine 10.10 的 32 位 PE builtins（`/opt/wine/lib/wine/i386-windows`）是 Winlator 定制构建且按 SSE2 编译，Themida 保护壳 `Soikano.exe` 在动态页 0388/0389 崩溃；WSL 离线验证过用 WineHQ 10.10 的非 SSE `user32.dll` / `xinput9_1_0.dll` 替换，并把 rootfs 原 `win32u.dll` 的 `NtUserRegisterWindowMessage` stub（RVA 0x81c0）改 13 字节为 `B8 79 11 00 00 E8 DA 4E 00 00 C2 04 00`（调用自身 syscall dispatcher），可让 #110 通过自动更新提示并出现 GIGA 启动画面。本次在真机验证该最小三文件方案能否进入标题/中文正文。
+- 做法（实验，结论后全部回退）：
+  - 从 WSL `/opt/wine-devel/lib/wine/i386-windows` 取 10.10 `user32.dll`（原 5,858,726B，sha256 `d2a6730b…`，`strip --strip-debug` 后 2,513,116B，sha256 `536e834b…`）与 `xinput9_1_0.dll`（原 229,014B，sha256 `47168b76…`，strip 后 80,384B，sha256 `858e442f…`）；从 rootfs 取原 `win32u.dll`（225,280B，sha256 `a97a31ea…`）只 patch 0x81c0 起 13 字节（patch 后 sha256 `a326ce30…`，仅 13 字节差异）。三文件放 `assets/runtimes/wine_fix/`，不与 `RuntimeDllInstaller` 自动安装目录混用。
+  - 新增 `ToriiWinePeFixCompat`：`apply()` 把 prefix `syswow64` 原 `user32.dll`、`win32u.dll`、`XINPUT9_1_0.DLL` 备份到 `drive_c/windows/.torii_winepe_orig/`（不覆盖旧备份）后部署三文件，`restore()` 按备份恢复；`ToriiGameCompat.Result` 增加 `winePeFix`，仅精确匹配启动 exe 名 `Soikano.exe`（大小写不敏感）；`XServerDisplayActivity` 在 XInput 空桩检查前对非目标调用 restore，检查后对目标调用 apply，目标启动时跳过 XInput 空桩覆盖。
+- 真机验证（d404a578，0.5.55 vc135，`adb install -r` 不卸载/不清数据；`prepare_stage.py 110` staging 3.2G 推送 `/sdcard/Galgame/添いカノ` 导入并选 `Soikano.exe`）：
+  - 首次启动 logcat：`ToriiGameCompat: wine PE fix enabled for Soikano.exe`、`ToriiWinePeFix: backup user32.dll (1753088B)` / `deployed user32.dll (2513116B)`、`backup win32u.dll (225280B)` / `deployed win32u.dll (225280B)`、`backup XINPUT9_1_0.DLL (3072B)` / `deployed XINPUT9_1_0.DLL (80384B)`、`apply done backedUp=3 deployed=3`，locale=ja_JP.UTF-8 engine=PC；二次启动 `apply done backedUp=0 deployed=0` 幂等。
+  - dynarec 启动后黑屏、`Soikano.exe` 100% CPU 持续 200s+；`+loaddll,+err,+warn,+seh` 日志依次出现 c0000096（B5C0C9→7B0D26/7B1E8D/7B2427/7F1401/7F18AB/7F4F5E/7FAB6E/7FA7E0），在 7FA7E0 的 handler 0xB5C0A5 返回 0 后日志不再增长，无窗口/标题/正文。临时把目标 exe 也置 `BOX64_DYNAREC=0` 后约 24s 出现 WineDbg 错误框「Unhandled page fault on read access to 00000082 at address 0324073E」，仍无标题/中文正文。
+  - WSL rootfs Wine 复测同三文件：fresh prefix 只能到自动更新提示（いいえ/はい 均按钮可见）；点 いいえ 后 page fault write 00000030 at 038607BD，点 はい 后 Unhandled exception 0xc0000409，均无 GIGA logo→标题/正文，说明三文件只能过启动早期、不足以完成游戏流程；真机同样失败。
+  - 恢复回归：把启动文件临时改为同目录非目标 `Launcher.exe` 启动，logcat：`ToriiWinePeFix: restored user32.dll (1753088B)` / `restored win32u.dll (225280B)` / `restored XINPUT9_1_0.DLL (3072B)`、`restore done restored=3 skipped=0 missing=0`，GIGA 启动器窗口正常显示（`s110_211_restore_launcher_small.jpg`），确认非目标启动会恢复 prefix 原文件。
+- 回退与影响范围：已删除 `ToriiWinePeFixCompat.java` 与 `assets/runtimes/wine_fix/` 三个 DLL，移除 `ToriiGameCompat` 的 `winePeFix`/`isWinePeFixExe`、`XServerDisplayActivity` 的 restore/apply 调用及 XInput 跳过逻辑，并移除临时 `BOX64_DYNAREC=0` 覆盖；未改 `applicationId`/包名/签名/版本号/Manifest/资源/持久化字段。`ToriiWinePeFixCompat.restore` 已在真机把 prefix 三个 DLL 恢复为原大小（user32 1,753,088B、win32u 225,280B、XINPUT9_1_0 3,072B）；prefix 内 `.torii_winepe_orig/` 备份目录留存但已无代码引用、不影响其它游戏。重建干净 Release APK **23,042,049B** 并 `adb install -r` 覆盖安装。
+- 证据与清理：`devshots/s110_211_winedbg_small.jpg`（解释器模式 WineDbg 错误框）、`s110_211_restore_launcher_small.jpg`（恢复后 Launcher.exe 正常窗口）、`wsl_fix2_prompt_small.jpg`（WSL 仅到自动更新提示）、`devtest/log_110_211.txt`、`devtest/wine_110_211.txt`；`results/110.json` 保持 **FAIL** 并追加本次实验记录。已退出容器回 MainActivity、通过 UI 移出游戏库（显示「暂无游戏」）；清空设备 `/sdcard/Galgame/*`、`/sdcard/torii_*`（含 `torii_winedebug`）、`/sdcard/Download/torii-wine.log`、`/sdcard/ui.xml` 等；删除本地 `stage/110`、全尺寸截图与 WSL 临时目录，仅留小证据。`docs/ARCHITECTURE.md` 无需同步（实验类与资源已删除）。
+- 累计：**PASS 121、FAIL 5、NO_CN 4、ERROR 0**（计数不变）；剩余 FAIL 5 项：#7、#94、#109、#110、#120。
+
+## 212. 2026-12-29：#120《近月》BoxedApp 包装 exe 强制 zh_CN + ASCII 别名/ASCII 目录别名真机验证（PASS）
+
+- 问题：#120 的 `2.2/近月少女的礼仪2.2_v1.0.exe`（107MB，BoxedApp Packer）内含 190 个虚拟文件，中文剧情 `.s` 与 UI 资源名按 GBK 字节保存；只有进程 ACP=936（`zh_CN.UTF-8`）时 BoxedApp 才能匹配非 ASCII 虚拟路径并覆盖磁盘日文 `data6.pack`。此前 `ToriiEnginePolicy.localeForGame` 只靠文件名/PE 简体字标记判断中文，`近月少女的礼仪2.2_v1.0.exe` 的「礼仪」不在标记表里，实际以 `ja_JP.UTF-8` 启动，表现为中文 UI + 日文剧情。另经真机定位：即使 ACP=936，BoxedApp 仍会把含中文的目录 `C:\Galgame\近月` 按错误代码页转成 `ﾝ・ﾂ` 去探测/打开文件并弹出「指定されたファイルが見つかりません。」；必须同时使用 ASCII exe 文件名别名（`game22.exe`）与 ASCII 目录路径（WSL `/tmp/tuki22/game22.exe` 已验证）。
+- 做法：
+  - `ToriiGameDataCompat`：精确识别 `近月少女的礼仪2.2_v1.0.exe`（及同目录同长度 ASCII 别名），幂等创建同目录硬链接别名 `game22.exe`（冲突/失败回退 `torii_game22.exe`，`Os.link` 失败再复制），`preferredExeFile` 指向别名；`findPackedWrapperExe` 优先精确原名并跳过别名；保留原有 `GameData/System/config.txt` 三键修补（BitBltMode=4/StartupBltDialog=0/StartupSizeCheckDialog=0）与备份，不影响其它 GameData/QLIE/近月其它 exe。
+  - `ToriiEnginePolicy.localeForGame`：对 #120 包装 exe 或其 ASCII 别名返回 `zh_CN.UTF-8`（`ToriiGameDataCompat.isNearMoonWrapper`，仅精确匹配），不影响其它游戏、CATSYSTEM2、WillPlus。
+  - `XServerDisplayActivity.getWineStartCommand`：对 #120 强制 `ToriiLaunchAlias` 使用 ASCII 目录别名（`C:\Galgame\.torii_run\<hash>\game22.exe`），避免非 ASCII 目录名被 BoxedApp 转错码；其它游戏仍只在超出当前代码页时走别名。
+- 真机验证（d404a578，0.5.55 vc135，`assembleRelease -PtoriiCodeOnly` 后 `adb install -r` 不卸载/不清数据；默认 `prepare_stage.py 120` staging 1.8G/33 文件含 `近月少女的礼仪2.2_v1.0.exe` 与 `GameData/System/config.txt`，推送 `/sdcard/Galgame/近月` 导入并选择启动文件 `近月少女的礼仪2.2_v1.0.exe`）：
+  - 首次启动 logcat：`ToriiGameData: near-moon ascii alias game22.exe -> 近月少女的礼仪2.2_v1.0.exe`、`config keys patched=3 dir=... wrapper=近月少女的礼仪2.2_v1.0.exe launch=game22.exe`、`ToriiCompat: locale=zh_CN.UTF-8 engine=PC`；diag：`alias need locale=zh_CN.UTF-8 dirOk=true fileOk=true path=C:\Galgame\近月\game22.exe`、`launch alias C:\Galgame\.torii_run\87f693c1_e95967d6\game22.exe -> C:\Galgame\近月\game22.exe`。
+  - 约 40s 进入中文标题/主菜单（Continue 继续游戏 / After 后日谈 / Atre 亚十礼篇 / Load / Config / Gallery / Exit）；点 After 后日谈 → Story Select（弟なるもの / 八日堂さんは舐める）→ 点左侧卡进入正文，中文对话框【山县大瑛】「我们打算在下个月情人节那天举办音乐独奏会，所以昨天排练了下」，无「指定されたファイルが見つかりません。」/Boxfile 错误，OCR 亦确认该句。
+  - 对照：仅 ASCII exe 别名 `game22.exe` 而目录仍为 `C:\Galgame\近月` 时仍弹「指定されたファイルが見つかりません。」（`+file` 追踪见 BoxedApp 把目录转成 `ﾝ・ﾂ`）；用 ASCII 目录 `tuki22` 验证 ACP=936 下剧情为中文，再加 ASCII 目录别名后正式标题 `近月` 复测通过。故 ASCII 目录别名 + `game22.exe` 缺一不可。
+- 影响范围：仅 #120 精确包装 exe/别名路径；保留原有 `ToriiGameDataCompat` config 修补；未改 `applicationId`/包名/签名/版本号/Manifest/资源/持久化字段。改动 Java：`ToriiGameDataCompat.java`（259 行）、`ToriiEnginePolicy.java`、`XServerDisplayActivity.java`；`docs/ARCHITECTURE.md` 同步 `ToriiGameDataCompat` 说明。Release APK **23,042,457B** 并 `adb install -r` 覆盖安装。
+- 证据与清理：`devshots/s120_212_title_small.jpg`（中文标题/主菜单）、`s120_212_story_select_small.jpg`（Story Select）、`s120_212_story_small.jpg`（中文正文）、`devtest/log_120_212.txt`（logcat + diag 摘录）；`results/120.json` 更新为 **PASS**。已退出容器回 MainActivity、通过 UI 移出游戏库（显示「暂无游戏」）；清空设备 `/sdcard/Galgame/*`、`/sdcard/torii_*`、`/sdcard/Download/torii-wine.log`、`/sdcard/Download/torii_vmem_diag.txt`、`/sdcard/Download/torii_user.reg`、`/sdcard/Download/torii_system.reg`、`/sdcard/ui.xml`；删除本地 `stage/120`、全尺寸截图/OCR 与全量调试日志，仅保留小证据与精简日志。
+- 累计：**PASS 122、FAIL 4、NO_CN 4、ERROR 0**；剩余 FAIL 4 项：#7、#94、#109、#110。
+
+## 213. 2026-12-29：#110《添いカノ》rootfs tree PE 三文件修复 + 禁用 .NET SRL 代理 d3d9 + box64 解释器真机验证（PASS）
+
+- 问题：#110《添いカノ》`Soikano.exe` 是 Themida/Settec 保护壳，此前一直黑屏/崩溃/未进标题。改用 rootfs tree 三文件替换（非 SSE `user32.dll`/`xinput9_1_0.dll` + patched `win32u.dll`）后已越过 Themida 早期黑屏/崩溃，但停在 **Wine Mono インストーラー**（「wine-mono パッケージが見つかりません…」）。离线确认游戏目录 `d3d9.dll` 是 .NET Framework 4.5 SRLWrapper 7.7 代理（导入 `mscoree!_CorDllMain`），Torii rootfs 无 wine-mono；而游戏中文正文实际在根目录 `Script.pac`，完全不需要 SRL/d3d9 运行时翻译。另需确认 `BOX64_DYNAREC=0` 解释器是否仍必要。
+- 做法：
+  - 保留 `ToriiWinePeFixCompat` 与 `assets/runtimes/wine_fix_rootfs/` 三个 DLL（`user32.dll` 2,513,116B、`xinput9_1_0.dll` 80,384B、`win32u.dll` 225,280B 仅 13 字节 patch）：只按精确 exe 名 `Soikano.exe` 在 Wine 启动前替换 rootfs tree `opt/wine/lib/wine/i386-windows`，原三文件备份在 rootfs 父目录 `.torii_winefix_orig/` 并写 marker；非目标启动时校验 SHA-256 后恢复原三文件，幂等且带恢复回归。
+  - `ToriiWinePeFixCompat.disableSrlProxy(gameDir)`：对 #110 目标启动前在游戏目录幂等改名 `d3d9.dll` → `d3d9.dll.torii_srl_off`（保留原文件，仅精确文件名匹配，不改其它文件/游戏），让 Wine 使用内置 d3d9；`ToriiGameCompat` 对该目标追加 `mscoree=d` 兜底禁用 .NET loader。未移动 `StringReloads/`/`SRL.ini`/`Cache.srl`，已足够消除 Mono 安装器。
+  - 保留 `XServerDisplayActivity` 对 #110 的 `BOX64_DYNAREC=0`（解释器，放在 container/launchArgs 之后覆盖）：实测去掉后 dynarec 仍黑屏（`Soikano.exe` 单核 113s CPU 空转、无窗口/画面），故保留解释器。
+  - 同步 `docs/ARCHITECTURE.md` 兼容适配器与资源说明。
+- 真机验证（d404a578，0.5.55 vc135，`assembleRelease -PtoriiCodeOnly` 重建 Release APK **23,902,130B** 后 `adb install -r` 覆盖安装，不卸载/不清应用数据；设备已有导入的 `添いカノ`，库中选 `Soikano.exe` 启动）：
+  - 首次启动 logcat：`ToriiWinePeFix: disabled SRL d3d9 proxy -> d3d9.dll.torii_srl_off`、`ToriiGameCompat: rootfs wine PE fix enabled for Soikano.exe`、`ToriiWinePeFix: applied rootfs tree ... backedUp=0 deployed=0 already=3 failed=0`（上轮已部署过 tree fix；更早首装日志为 `backedUp=3 deployed=3`）、`ToriiCompat: BOX64_DYNAREC=0 for Soikano.exe`、`locale=ja_JP.UTF-8 engine=PC`；全程无 Wine Mono 安装器、无 `Unhandled`/`WineDbg`。
+  - 现象：约 30s 出现游戏 `Now Loading...` 窗口（黑底 GIGA 图标），约 50s 进入《添いカノ》标题画面（最初から始める/途中から始める/おまけモード/追加エピソード/設定/終了）；点「最初から始める」后约 10s 进入中文正文，首句「——在一片蔚藍的天空中，似乎無止境地下落 chatgpt4 by Koreyash, 未經允許禁止轉載。」，再点击后「但是，感覺有點暈暈的，抓不住任何東西。与其说是在下落，不如说是在浮动。就像自己失去了体重一样。」（与离线 `/opt/wine-devel` 参考图 `03_story_cn_wine1010_classic.jpg` 画面/文字一致）。
+  - dynarec 对照：临时移除 #110 的 `BOX64_DYNAREC=0` 条件重建安装启动，logcat 无 `BOX64_DYNAREC=0`，60s/120s 画面仍纯黑、`Soikano.exe` 状态 R、CPU TIME 1:53，确认 dynarec 不可用，已恢复解释器条件并重建最终 APK。
+  - 恢复回归：库中把启动文件改为同目录非目标 `Launcher.exe` 启动，logcat：`ToriiWinePeFix: restored user32.dll (1753088B)` / `restored xinput9_1_0.dll (49152B)` / `restored win32u.dll (225280B)`、`restored rootfs tree ... restored=3 skipped=0 missing=0`，GIGA Launcher 窗口正常显示（「起動」等菜单可操作）。再把启动文件改回 `Soikano.exe` 启动，logcat：`applied rootfs tree ... deployed=3 already=0`，再次经 Now Loading 正常进入游戏，证明恢复/再应用双向可用；测试结束再以 `Launcher.exe` 启动恢复原三文件，设备最终 rootfs tree 保持原版状态、marker 已清除。
+- 影响范围：仅精确 `Soikano.exe`（及同目录非目标启动恢复）；未改 `applicationId`/包名/签名/版本号/Manifest/持久化字段。改动 Java：`ToriiWinePeFixCompat.java`（rootfs tree 三文件 sync + `disableSrlProxy`）、`ToriiGameCompat.java`（目标分支调用 disableSrlProxy 与 `mscoree=d`）、`XServerDisplayActivity.java`（保留 sync 调用与 `BOX64_DYNAREC=0`）；资源：保留 `assets/runtimes/wine_fix_rootfs/` 三文件（约 2.7MB），Release APK **23,902,130B**。本轮未测 #94/#109 的扩展（当时保持精确目标 #110 only；后续扩展实验另行记录）。
+- 证据与清理：`devshots/s110_213_title_small.jpg`（标题）、`s110_213_story_small.jpg`（中文首句）、`s110_213_story2_small.jpg`（中文第二句，与离线参考一致）、`s110_213_restore_small.jpg`（恢复后 Launcher 窗口）、`devtest/log_110_213.txt`（logcat 摘录）；`results/110.json` 更新为 **PASS** 并追加记录。已退出容器回 MainActivity、通过 UI 移出游戏库（显示「暂无游戏」）；清空设备 `/sdcard/Galgame/*`、`/sdcard/torii_*`、`/sdcard/Download/torii-wine.log`、`/sdcard/Download/torii_vmem_diag.txt`、`/sdcard/Download/torii_user.reg`、`/sdcard/Download/torii_system.reg`、`/sdcard/ui.xml`；删除本地 `stage/110`（3.2G）、全尺寸截图/OCR 与旧调试日志，仅保留小证据与精简日志。
+- 累计：**PASS 123、FAIL 3、NO_CN 4、ERROR 0**；剩余 FAIL 3 项：#7、#94、#109。
+
+## 214. 2026-12-29：#94《常轨脱离creative》与 #109《樱之诗》rootfs tree PE 三文件修复真机实验（均 FAIL，已回退 #110 only）
+
+- 问题：#110 通过 rootfs tree 三文件修复（非 SSE `user32.dll`/`xinput9_1_0.dll` + patched `win32u.dll`）解决了 Themida 保护壳启动早期问题。本次想验证同一修复能否解决同为 32 位保护壳的 #94 `ハミダシクリエイティブ/hamidashi.exe`（196,456,618B，ARTEMIS/Themida，此前 execute `003A0074` 崩溃）与 #109 `BGI.chs.exe`（正式 1.0，149,906,944B，VMProtect，此前英文标题/日文正文）。两者此前未在 rootfs tree 修复条件下测过。
+- 做法（临时实验，测试后已全部回退）：
+  - 扩展 `ToriiWinePeFixCompat.isTargetExe` 精确匹配：`hamidashi.exe` + 父目录名含 `ハミダシクリエイティブ` + 大小 196,456,618B（不替换 `hamidashi.exe.backup`，不影响其它同名 exe）；`BGI.chs.exe` + 大小精确 149,906,944B（不影响 #54/#92 等 BGI）。
+  - `disableSrlProxy` / `mscoree=d` 仍只对 #110 `Soikano.exe` 生效；`XServerDisplayActivity` 的 `BOX64_DYNAREC=0` 与 `Soikano.exe` 绑定，#94/#109 仅设 `wineRootfsPeFix`，默认保持 dynarec。
+  - #94 dynarec 仍崩溃后，临时给 #94 加 `disableBox64Dynarec` 试一次解释器；#109 同样先测 dynarec，再临时加解释器试一次。
+- 真机验证（d404a578，0.5.55 vc135，`adb install -r` 不卸载/不清数据，逐项清理后单独测试）：
+  - #94：`prepare_stage.py 94` 21 文件/7.1G（保留原版 196,456,618B `hamidashi.exe` 与 `.backup`），推送 `/sdcard/Galgame/常轨脱离creative`，导入选 `ハミダシクリエイティブ/hamidashi.exe`。dynarec 启动 logcat：`ToriiEngine: detected ARTEMIS`、`ToriiGameCompat: rootfs wine PE fix enabled for hamidashi.exe`、`ToriiWinePeFix: deployed user32/xinput9_1_0/win32u`、`applied rootfs tree ... deployed=3`、`locale=ja_JP.UTF-8`，无 `BOX64_DYNAREC=0`；约 12-15s 后崩溃，+err,+warn,+seh 日志 `wine: Unhandled page fault on execute access to 003A0074 at address 003A0074 (thread 00d8)`，出现 WineDbg 对话框，无标题/中文正文。临时改为解释器后：`applied rootfs tree ... already=3`、`BOX64_DYNAREC=0 for hamidashi.exe`，约 165s 后同样在 `003A0074` execute 崩溃并弹 WineDbg，无标题/中文正文。
+  - #109：`prepare_stage.py 109` 66 文件/5.7G（`补丁备份/` 含正式 1.0 rar），推送 `/sdcard/Galgame/樱之诗`，导入后启动文件 `BGI.exe`，由 `ToriiBgiCompat` 自动提取。dynarec 首次启动 logcat：`ToriiBgi: found ...rar entries=3`、`extracted BGI.chs.exe (149906944B crc=3ed25132)` / `data01098.arc` / `data02098.arc`（348ms）、`backed up BGI.sdb / BGI.kdb`、`prefer BGI formal chs exe BGI.chs.exe`、`ToriiGameCompat: rootfs wine PE fix enabled for BGI.chs.exe`、`ToriiWinePeFix: applied rootfs tree ... deployed=3`、`locale=zh_CN.UTF-8 engine=ETHORNELL`，无 `BOX64_DYNAREC=0`；约 82s 出现日文注意页，约 108s 到标题仍为英文 `Start/Load/Config/Exit`（无中文 开始/读档/设置/退出），未进入中文标题/中文正文。临时解释器二次启动：`skipped 3 up-to-date`、`applied rootfs tree ... already=3`、`BOX64_DYNAREC=0 for BGI.chs.exe`、`locale=zh_CN.UTF-8`；约 156s 画面仍纯黑、`BGI.chs.exe` 存活但推进极慢，无标题/中文正文。
+- 结论与回退：rootfs tree Wine PE 三文件修复不能解决 #94/#109（dynarec 与解释器均失败）。已移除 #94/#109 扩展目标与临时解释器逻辑，恢复 `ToriiWinePeFixCompat` / `ToriiGameCompat` / `XServerDisplayActivity` 为 #110 only（只精确匹配 `Soikano.exe`，保留 `disableSrlProxy`/`mscoree=d`/`BOX64_DYNAREC=0`）；重建干净 Release APK **23,902,130B** 并 `adb install -r`。以非目标方式启动已安装的 `樱之诗` 触发恢复，logcat：`restored user32.dll (1753088B)` / `restored xinput9_1_0.dll (49152B)` / `restored win32u.dll (225280B)`、`restored rootfs tree ... restored=3 skipped=0 missing=0`，设备 rootfs tree 恢复原版三文件、marker 清除。
+- 影响范围：仅实验期间临时修改 `ToriiWinePeFixCompat.java`、`ToriiGameCompat.java`、`XServerDisplayActivity.java`，测试后已回退；未改 `applicationId`/包名/签名/版本号/Manifest/持久化字段；最终 APK 与资源未增删。
+- 证据与清理：`devshots/s94_214_win_small.jpg`（WineDbg 崩溃框）、`devtest/log_094_214.txt`（dynarec + 解释器精简日志）、`devshots/s109_214_title_en_small.jpg`（英文标题）、`devtest/log_109_214.txt`（提取/修复/解释器/恢复精简日志）；`results/094.json`、`results/109.json` 追加记录并保持 FAIL。已退出容器回 MainActivity、通过 UI 移出游戏库（显示「暂无游戏」）；清空设备 `/sdcard/Galgame/*`、`/sdcard/torii_*`、`/sdcard/Download/torii-wine.log`、`/sdcard/Download/torii_vmem_diag.txt`、`/sdcard/Download/torii_user.reg`、`/sdcard/Download/torii_system.reg`、`/sdcard/ui.xml`；删除本地 `stage/94`（7.1G）、`stage/109`（5.7G）、全尺寸截图/OCR 与临时探测截图，仅保留小证据与精简日志。
+- 累计：**PASS 123、FAIL 3、NO_CN 4、ERROR 0**；剩余 FAIL 3 项：#7、#94、#109。
+
+## 215. 2026-12-29：#109《樱之诗》rootfs tree PE 三文件修复 + patcher4 两处内存补丁真机组合实验（dynarec/解释器均 FAIL，已回退 #110 only）
+
+- 问题：此前 #109 正式 1.0 三文件下单独使用 rootfs tree PE 三文件修复（DEVLOG 214，dynarec/解释器）仍英文标题/日文正文；而在没有 rootfs 修复时 patcher4 跨进程重打两处内存补丁（DEVLOG 206）虽然 p1/p2 写入成功并回读一致，仍为英文标题/日文正文，怀疑是 rootfs 的 SSE2 builtins 同时破坏了保护壳状态。本次验证「rootfs tree 三文件修复 + patcher4 两处内存补丁」组合能否激活中文，并对比 dynarec / 解释器。
+- 做法（临时实验，测试后已全部回退）：
+  - 在 `.local-device/extras/109/` 重新编译 32 位生产候选 patcher（`patcher109.c` → `patcher109.exe`，45,056B；逻辑同 patcher4：`CreateProcessW` 启动同目录 `BGI.chs.exe`，等 `0x554000` 出现 section0 签名 `56 8b f1 33` 后 15s 轮询重打 p1 `0x1362537b` 10B `0f ba f1 1f 89 4e 04 90 90 90` 与 p2 `0xa97e1cb` 2B `66 90`，并加 `OutputDebugStringA` 诊断日志、结束后 `WaitForSingleObject` 等子进程退出），复制为 `assets/compat/bgi109_patcher.exe`。
+  - `ToriiCompatAssets.ensureBgi109Patcher` 原子部署到游戏根 `bgi_chs_patcher.exe`（ASCII 且含 `_chs` 保持 zh_CN locale）；`ToriiGameCompat` 在 `ToriiBgiCompat.prepare` 返回正式 `BGI.chs.exe`（精确大小 149,906,944B）时把 `preferredExeFile` 指向 patcher（日志 `ToriiBgi 109 patcher bgi_chs_patcher.exe -> BGI.chs.exe`），失败则回退直接启动 `BGI.chs.exe`。
+  - `ToriiWinePeFixCompat.isTargetExe` 扩展精确匹配 `BGI.chs.exe`（149,906,944B）与 `bgi_chs_patcher.exe`（45,056B），不影响 #54/#92 等 BGI；`disableSrlProxy`/`mscoree=d`/解释器仍仅 #110 `Soikano.exe`。为便于先测 dynarec，临时把 `XServerDisplayActivity` 的解释器条件从 `disableBox64Dynarec || wineRootfsPeFix` 改为仅 `disableBox64Dynarec`（#110/#112 各设该字段），#109 仅设 `wineRootfsPeFix` 保持 dynarec；解释器 A/B 时临时给 #109 加 `disableBox64Dynarec=true`。
+- 真机验证（d404a578，0.5.55 vc135，`adb install -r` 不卸载/不清应用数据；`prepare_stage.py 109` staging 66 文件/5.7G，推送 `/sdcard/Galgame/樱之诗` 后导入，启动登记 `BGI.exe`，由 ToriiBgi 自动提取正式三文件）：
+  - dynarec 首测（实验 APK 23,926,336B）：logcat `ToriiBgi: found ...rar entries=3`、`extracted BGI.chs.exe (149906944B crc=3ed25132)` / `data01098.arc` / `data02098.arc`、`backed up BGI.sdb/BGI.kdb`、`ToriiCompat: deployed BGI 109 patcher ... (45056B)`、`ToriiGameCompat: ToriiBgi 109 patcher bgi_chs_patcher.exe -> BGI.chs.exe`、`rootfs wine PE fix enabled for bgi_chs_patcher.exe (BGI 109 patcher)`、`ToriiWinePeFix: deployed user32.dll/xinput9_1_0.dll/win32u.dll ... deployed=3`、`locale=zh_CN.UTF-8 engine=ETHORNELL`，无 `BOX64_DYNAREC=0`。
+  - wine 日志（`/sdcard/torii_winedebug` = `+debugstr,+err,+warn,+seh`，`OutputDebugStringA` 被 `+debugstr` 记录）：`started pid=220`、`[5039 ms] section0 populated`、`[5051 ms] p1 patched #1`、`[5054 ms] p2 patched #1`、`[20052 ms] patch results ok1=1 ok2=1 writes=1/1`、`waiting for child`。画面约 80s 出现日文注意页，点击后到标题仍为英文 `Start/Load/Config/Exit`，无中文「开始/读档/设置/退出」覆盖层，未进入中文正文，判 FAIL。
+  - 解释器 A/B（临时加 `disableBox64Dynarec` 重建 APK 23,926,256B 并 `adb install -r`）：logcat `applied rootfs tree ... already=3`、`ToriiCompat: BOX64_DYNAREC=0 for bgi_chs_patcher.exe`、`locale=zh_CN.UTF-8`；wine 日志 `section0 not populated`（30s 轮询未读到签名）、`[31829 ms] p1 patched #1`、`[31841 ms] p2 patched #1`、`[46829 ms] patch results ok1=1 ok2=1 writes=1/1`、`[55937 ms] child exited ec=3735929054`（`0xDEADCAFE`）；画面一直黑屏，约 56s 后 `BGI.chs.exe` 退出并触发 `XServerDisplayActivity` 退出回 `MainActivity`，未出现标题/中文正文，判 FAIL。
+- 结论与回退：rootfs tree PE 三文件修复与 patcher4 两处内存补丁组合在 dynarec 与解释器下均不能激活 #109 中文层。已回退全部实验改动：删除 `assets/compat/bgi109_patcher.exe`，移除 `ToriiCompatAssets.ensureBgi109Patcher`，`ToriiGameCompat`/`ToriiWinePeFixCompat` 恢复 #110 only（仅精确 `Soikano.exe`，保留 `disableSrlProxy`/`mscoree=d`/`BOX64_DYNAREC=0`），`XServerDisplayActivity` 恢复原解释器条件；重建干净 Release APK **23,902,130B** 并 `adb install -r`。以干净 APK 非目标方式启动已安装的 `樱之诗` 触发恢复，logcat：`ToriiWinePeFix: restored user32.dll (1753088B)` / `restored xinput9_1_0.dll (49152B)` / `restored win32u.dll (225280B)`、`restored rootfs tree ... restored=3 skipped=0 missing=0`，设备 rootfs tree 恢复原版三文件、marker 清除。
+- 影响范围：仅实验期间临时修改 `ToriiCompatAssets.java`、`ToriiGameCompat.java`、`ToriiWinePeFixCompat.java`、`XServerDisplayActivity.java` 并临时加入 asset；测试后已全部回退，最终 APK 与资源未增删，未改 `applicationId`/包名/签名/版本号/Manifest/持久化字段。
+- 证据与清理：`devshots/s109_215_title_en_small.jpg`（英文标题）、`devtest/log_109_215.txt`（dynarec 补丁成功日志 + 解释器 0xDEADCAFE 日志 + 恢复日志）；`results/109.json` 追加记录并保持 FAIL。已退出容器回 `MainActivity`、通过 UI 移出游戏库；清空设备 `/sdcard/Galgame/*`、`/sdcard/torii_*`、`/sdcard/Download/torii-wine.log`、`/sdcard/Download/torii_vmem_diag.txt`、`/sdcard/ui.xml`；删除本地 `stage/109`（5.7G）、全尺寸截图/OCR、临时 patcher 变体与 wine 日志，仅保留小证据与精简日志。
+- 累计：**PASS 123、FAIL 3、NO_CN 4、ERROR 0**（计数不变）；剩余 FAIL 3 项：#7、#94、#109。
+
+
+## 216. 2026-12-29：#94《常轨脱离creative》/sdcard/torii_nomovie 禁 DirectShow 与 quartz/GStreamer 加载真机复测（仍 FAIL；无生产改动，保持 #110-only）
+
+- 问题：WSL 下用 Torii rootfs 的 Wine 原生运行 #94 原版 196MB `hamidashi.exe`（未装 GStreamer ASF 插件前会在 `quartz.dll` 读 `0x4C` 崩溃，装 `gstreamer1.0-plugins-ugly:amd64` 后可过 Themida 创建窗口并播放 `movie/logo.dat`）。Torii rootfs 理论含 gstreamer 插件，但真机 #94 当前报 `Unhandled page fault on execute access to 003A0074 at address 003A0074`（dynarec / 解释器 / rootfs tree PE 修复均相同，见 DEVLOG 214/215）。怀疑 003A0074 与 DirectShow/quartz/GStreamer 视频路径或无效回调指针有关（类似 #111/#113 禁 DirectShow 修复）。本次真机验证 `/sdcard/torii_nomovie` 关闭 DirectShow（`WINEDLLOVERRIDES quartz=d;amstream=d;mciqtz32=d`）能否改变 003A0074 或让 #94 进入标题/中文正文，并抓取崩溃时实际加载的 quartz/gstreamer/video DLL。
+- 做法（不改生产代码；测试后无实验改动需要回退）：
+  - 使用当前已安装的干净 Release APK（0.5.55 vc135，`assembleRelease -PtoriiCodeOnly` 产物 23,902,130B，sha256 `62073119e5f5739f2950b73f93f62b8b752c4b57c3c02d556668eddf40041597`，与设备 `/data/app/.../base.apk` 哈希一致；`adb install -r` 不卸载/不清应用数据）。当前 `ToriiWinePeFixCompat` 仍只精确匹配 #110 `Soikano.exe`，故 #94 默认 dynarec 且不应用 rootfs tree 修复；因 nomovie 实验已判定无效，未再临时扩展 #94 tree fix 目标（DEVLOG 214 已验证 tree fix 下 #94 dynarec/解释器均 003A0074）。
+  - `prepare_stage.py 94` staging 21 文件 / 7.1G（保留原版 `ハミダシクリエイティブ/hamidashi.exe` 196,456,618B sha256 `b7690f70...`，`hamidashi.exe.backup` 5,154,304B sha256 `541452b1...` 未替换/未改名），push 到 `/sdcard/Galgame/常轨脱离creative`，导入选 `ハミダシクリエイティブ/hamidashi.exe`。
+  - A) 当前 APK + `/sdcard/torii_nomovie` 存在，无 tree fix，dynarec；通过 `/sdcard/torii_winedebug` 设置 `WINEDEBUG=+err,+warn,+seh,+loaddll,+quartz`。
+  - A2) 移除 `/sdcard/torii_nomovie`，其余相同（无 tree fix，dynarec，相同 WINEDEBUG），对照确认 003A0074 与加载的 quartz/GStreamer DLL。
+- 真机验证（d404a578）：
+  - A（nomovie）：logcat `ToriiEngine: detected ARTEMIS`、`ToriiCompat: locale=ja_JP.UTF-8 engine=ARTEMIS`、`ToriiDS wincomponents=...directshow=1... nativeQuartzMode=true ... quartzLen=1328128,1572352`、`ToriiCompat: DirectShow disabled nomovie=true skipMovie=false`；无 `BOX64_DYNAREC=0`、无 `ToriiWinePeFix`。wine 日志 `apartment_add_dll couldn't load in-process dll L"C:\windows\system32\quartz.dll"` ×2；约 16s 后 `wine: Unhandled page fault on read access to 00000000 at address 005207A2 (thread 00dc), starting debugger...`，屏幕仅侧栏 + WineDbg 对话框（「プログラム hamidashi.exe で重大な問題が発生したため…」），无标题/中文正文。即禁 DirectShow 把 003A0074 execute 崩溃改成游戏空指针读 005207A2（与 WSL `c94_rf3_noquartz.log` 一致），并未解决。
+  - A2（无 nomovie）：logcat 无 `DirectShow disabled`，`nativeQuartzMode=true`，无 tree fix / 无解释器。wine 日志确认 `Loaded L"C:\windows\system32\quartz.dll" at 7A720000: native`、`Loaded L"C:\windows\system32\winegstreamer.dll" at 7A0B0000: builtin`、`[BOX64] Error: loading a needed libs in elf libgstreamer-1.0.so.0`，随后 `wg_init_gstreamer: GStreamer library version GStreamer 1.25.1; wine built with 1.24.2.`，加载 `libgstplayback/coreelements/typefindfunctions/asf/libav/audioconvert/deinterlace/videoconvertscale/videofilter.so` 插件，`wg_format_from_caps: Unhandled caps video/x-ms-asf.`；quartz 创建 `GStreamer splitter filter`，`wg_parser_connect` 解析 `movie/logo.dat`（166540B）并连接音频流引脚（`BaseOutputPinImpl_AttemptConnection Returning 0x8004022a` 多次后成功、`fixme:quartz:amt_to_wg_format_audio Unknown format type {00000000-...}`、`BaseOutputPinImpl_AttemptConnection Returning 0`），紧接着约 39s 出现 `wine: Unhandled page fault on execute access to 003A0074 at address 003A0074 (thread 00dc), starting debugger...`，WineDbg 对话框，无标题/中文正文。相同条件复跑有一次在 quartz 加载前约 40s 于 `read access to 0000014C at address 0D4ABDA3 (thread 00fc)` 崩溃（与 DEVLOG 198 backup 崩溃地址相同，但设备 `hamidashi.exe` 仍为原版 196,456,618B sha256 `b7690f70...`），说明 Themida 启动期崩溃存在非确定性；两次均未进入标题/正文。
+- 结论与回退：DirectShow/quartz/GStreamer 路径确实被 #94 使用，且 Torii rootfs 的 GStreamer 1.25.1 与 ASF/libav 插件在真机可加载并解析 ASF 流；但 quartz 连接音频 pin 后仍在 execute `003A0074` 越界/无效指针崩溃（不同于 WSL 缺 ASF 插件的 quartz read `0x4C`），禁 DirectShow 只是把崩溃位置改为游戏侧 read `005207A2`，不能修复 #94。未修改任何生产代码/资源/Manifest/持久化字段，`ToriiWinePeFixCompat` / `ToriiGameCompat` / `XServerDisplayActivity` 保持 #110-only，无需回退或重建（干净 APK 哈希已核对）；rootfs tree 本轮未应用修复（无 marker/无 `ToriiWinePeFix` 日志），保持原版。
+- 证据与清理：`devshots/s94_216_a_now_small.jpg`（nomovie 的 WineDbg 崩溃框）、`devshots/s94_216_a2_crash_small.jpg`（无 nomovie 的 WineDbg 崩溃框）、`devtest/log_094_216.txt`（A/A2 精简 logcat + wine 关键行，含 quartz native、winegstreamer、GStreamer 版本/插件、ASF caps、amt_to_wg_format_audio、003A0074 与复跑 0D4ABDA3）；`results/094.json` 追加记录并保持 **FAIL**。已退出容器回 `MainActivity`、通过 UI 移出游戏库（显示「暂无游戏」）；清空设备 `/sdcard/Galgame/*`、`/sdcard/torii_*`（含 `torii_nomovie`/`torii_winedebug`）、`/sdcard/Download/torii-wine.log`、`/sdcard/Download/torii_vmem_diag.txt`、`/sdcard/Download/torii_vmem_raw.log`、`/sdcard/Download/torii_user.reg`、`/sdcard/Download/torii_system.reg`、`/sdcard/ui.xml`；删除本地 `stage/94`（7.1G）、全尺寸截图/OCR 与临时拆分日志，仅保留小证据与精简日志。
+- 累计：**PASS 123、FAIL 3、NO_CN 4、ERROR 0**（计数不变）；剩余 FAIL 3 项：#7、#94、#109。
+
+
+## 217. 2026-12-29：#94《常轨脱离creative》/#109《樱之诗》box64 CPUID brand 替换实验（均 FAIL；已回退）
+
+- 问题：假设 #94 `hamidashi.exe`（196,456,618B，Themida）与 #109 `BGI.chs.exe`（149,906,944B，VMProtect）在真机 box64 下因 CPUID brand 固定为 `Box64 v0.4.5 on <ARM CPU> @...` 触发保护壳/反 VM 分支，而在 WSL 原生 x86_64 Wine（真实 Intel brand）下可正常进中文标题/正文。本次验证将 box64 brand 改为真实 Intel 型号后能否修复 #94/#109。
+- 离线验证（WSL qemu-aarch64 + Torii rootfs aarch64 ld-linux/libc + `box64 0.4.5` 20,783,704B）：
+  - 三处 brand 格式串位于文件偏移 `0x455db9`（`Box64 v0.4.5 on %.*s`，20 字符）、`0x485233`（`... @%1.2f GHz`，31 字符）、`0x5672c6`（`... @%04lu MHz`，31 字符），分别原位替换为 20/31/31 字符纯 ASCII 品牌（短格式 `Intel(R) Core i5 CPU`，GHz/MHz 分支 `Intel(R) Core i5-8400 @ 2.80GHz`，不足处 NUL 填充、不越界、不动后续字符串）。
+  - 静态 x86_64 CPUID 探针在 qemu-aarch64 + box64 下：原始输出 `brand=[ Box64 v0.4.5 on ARMv8 Processor rev 0 @1.00 GHz]`（vendor=GenuineIntel, hypervisor=0）；patch 后输出 `brand=[                 Intel(R) Core i5-8400 @ 2.80GHz]`（三个分支均验证，含 `BOX64_SYSINFO_*` 分支），`box64 --version` 仍为 `Box64 arm64 v0.4.5 ba373ab4b with Dynarec built on Aug  7 2026 02:01:04`，正常启动探针（rc=0）。
+  - 说明：box64 `my_cpuid.c` 会把短于 48 字节的品牌左侧用空格补齐，故 31 字符品牌带 17 个前导空格；32 位 guest 实测同见该字符串。
+- 做法（临时实验，测试结束后全部回退）：
+  - 新增临时 `ToriiBox64BrandCompat`：按精确目标在 Wine 启动前备份 rootfs `usr/local/bin/box64` 到 `.torii_box64_orig/box64`，临时文件写入三处替换后 rename 覆盖原文件，退出/非目标启动时恢复原版；`ToriiGameCompat` 为 #94 `hamidashi.exe`（父目录含 `ハミダシクリエイティブ` + 大小 196,456,618B）和 #109 `BGI.chs.exe`（149,906,944B）/`bgi_chs_patcher.exe` 置位；#109 同时复用 rootfs tree PE 三文件修复与临时 asset `compat/bgi109_patcher.exe`（46,080B，启动 `BGI.chs.exe` 并重打 p1 `0x1362537b`/p2 `0xa97e1cb`，新增 32 位 CPUID brand `OutputDebugStringA` 诊断与等待子进程退出），`XServerDisplayActivity` 对 #109 保持 dynarec；#110 `Soikano.exe` 改为显式 `disableBox64Dynarec=true` 以保持其解释器行为。
+  - 实验中发现初版就地写入遇到 `ETXTBSY`、退出时 `exit()/onDestroy()` 并发恢复用同一临时文件导致 box64 损坏；已改为临时文件+rename 并将 `sync/restore` 加 `synchronized`，并在 `stateOf` 异常时从 runtime pack 重新提取原版 box64 自愈后验证通过。
+- 真机验证（d404a578，0.5.55 vc135，`adb install -r` 不卸载/不清数据）：
+  - #94：`prepare_stage.py 94` staging 21 文件/7.1G（保留原版 196,456,618B `hamidashi.exe`），导入选 `ハミダシクリエイティブ/hamidashi.exe`。logcat：`ToriiGameCompat: box64 CPUID brand fix enabled for hamidashi.exe`、`ToriiBox64Brand: backed up original box64 (20783704B)`、`patched box64 CPUID brand offsets=3 brand="Intel(R) Core i5-8400 @ 2.80GHz"`、`locale=ja_JP.UTF-8 engine=ARTEMIS`，无 `BOX64_DYNAREC=0`。第 1 次约 20s 出现 `Unhandled page fault on read access to 00000144 at address 0D4ABDA3 (thread 0100)` + WineDbg；第 2 次约 35s 仍为基线 `Unhandled page fault on execute access to 003A0074 at address 003A0074 (thread 00d8)` + WineDbg，无标题/中文正文，判 FAIL。
+  - #109：`prepare_stage.py 109` staging 66 文件/5.7G，推送导入启动登记 `BGI.exe`，ToriiBgi 自动提取正式三文件（149,906,944B CRC `3ed25132` + 两 arc）、备份旧 `BGI.sdb/BGI.kdb`、部署 `bgi_chs_patcher.exe (46080B)`、应用 rootfs tree 三文件修复、`patched box64 CPUID brand`、`locale=zh_CN.UTF-8 engine=ETHORNELL`。wine 日志（`/sdcard/torii_winedebug` = `+debugstr,+err,+warn,+seh`）确认 32 位 guest CPUID 读到 `cpuid brand=[                 Intel(R) Core i5-8400 @ 2.80GHz] hypervisor=0`，patcher 日志 `started pid=224`、`[5045 ms] section0 populated`、`[5052 ms] p1 patched #1`、`[5054 ms] p2 patched #1`、`[20054 ms] patch results ok1=1 ok2=1 writes=1/1`、`waiting for child`。约 80s 出现日文注意页，点击后到标题仍为英文 `Start/Load/Config/Exit`（无中文 开始/读档/设置/退出），未进入中文标题/正文，判 FAIL。
+  - 结论：即便 32 位 guest 实测 CPUID brand 已替换为 Intel 型号且无 Box64 字样（hypervisor=0），box64 下 #94 仍在 Themida 启动期崩溃、#109 仍回退英文标题/日文分支，说明 CPUID brand 不是两者进入中文/通过保护壳的充分条件（或保护壳还有其它 box64/Wine 环境检测）。
+- 回退与清理：删除临时 `ToriiBox64BrandCompat.java`、asset `compat/bgi109_patcher.exe` 与 #94/#109 生产分支，恢复 `ToriiWinePeFixCompat` / `ToriiCompatAssets` / `ToriiGameCompat` / `XServerDisplayActivity` 为 #110-only；重建干净 Release APK **23,902,130B** 并 `adb install -r`。退出容器日志确认 `ToriiBox64Brand: restored original box64 (20783704B)`；#94 非 tree 目标启动已触发 rootfs tree 恢复（干净 APK 启动 #109 无 tree fix 日志，rootfs tree 保持原版）。已退出容器回 MainActivity，通过 UI 移出两个游戏库条目（显示「暂无游戏」），清空 `/sdcard/Galgame/*`、`/sdcard/torii_*`、`/sdcard/Download/torii*`、`/sdcard/ui.xml`；删除本地 `stage/94`、`stage/109`、全尺寸截图与临时构建文件。
+- 证据：`devshots/s109_217_title_en_small.jpg`（英文标题）、`devshots/s109_217_notice_small.jpg`（日文注意页）、`devshots/s94_217_crash_small.jpg`（WineDbg 崩溃框）、`devtest/log_109_217.txt`（CPUID brand/patcher/extraction 精简日志）、`devtest/log_094_217.txt`（两次崩溃精简日志）；`results/094.json`、`results/109.json` 追加记录并保持 **FAIL**。
+- 累计：**PASS 123、FAIL 3、NO_CN 4、ERROR 0**（计数不变）；剩余 FAIL 3 项：#7、#94、#109。
+
+## 218. 2026-12-29：#94《常轨脱离creative》开场 ASF 视频替换 tiny AVI 真机修复（PASS）
+
+- 问题：#94《常轨脱离creative》`ハミダシクリエイティブ/hamidashi.exe`（196,456,618B，ARTEMIS/Themida）此前一直以 `Unhandled page fault on execute access to 003A0074` 崩溃并弹 WineDbg；加 Wine 日志确认游戏通过 DirectShow/quartz 加载 `movie/logo.dat`（166,540B）/`movie/omt2rs7.dat`（192,351,066B），设备 GStreamer 1.25.1 输出 `wg_format_from_caps: Unhandled caps video/x-ms-asf.` 后崩溃。这两份 `.dat` 实际是 ASF 视频。
+- 做法：
+  - 新增 `ToriiArtemisMovieCompat`：窄匹配 `hamidashi.exe` 且父目录名为 `ハミダシクリエイティブ`（或 exe 大小精确 196,456,618B），同目录 `movie/` 同时存在 `logo.dat` 与 `omt2rs7.dat`；不匹配其它 Artemis/其它游戏。
+  - 对两份视频：已是目标 tiny AVI 则跳过（幂等）；首次把原文件改名保留为 `logo.dat.torii_orig`/`omt2rs7.dat.torii_orig`（备份名冲突时追加序号，rename 不复制大文件），再原子写入 `assets/compat/tiny_movie.avi`（1,692B，SHA-256 `ec894e1586ff5a20a700ba396270e68d4666ef84a31e0fd3e88ba230014e5f2a`）；文件缺失不报错，异常只记日志不影响启动。
+  - `ToriiGameCompat.prepare` 在 `ToriiDc4Compat.prepare` 后调用；不改动 #110 `ToriiWinePeFixCompat`、不启用 rootfs tree fix、不设置 `BOX64_DYNAREC=0`、不影响 #114 等其它 Artemis 的 wmv 目录处理。同步 `docs/ARCHITECTURE.md` 兼容适配器与资源清单。
+- 真机验证（d404a578，0.5.55 vc135，`assembleRelease -PtoriiCodeOnly` 重建 Release APK **23,905,508B**，`adb install -r` 覆盖安装不卸载/不清应用数据）：
+  - `prepare_stage.py 94` 默认 staging 21 文件 / 7.1G，保留原始 `movie/logo.dat` 166,540B（sha256 `0e79e6af...`）与 `movie/omt2rs7.dat` 192,351,066B（sha256 `27f269b7...`），adb push 到 `/sdcard/Galgame/常轨脱离creative`，Torii 导入复制到容器后选 `ハミダシクリエイティブ/hamidashi.exe` 启动（dynarec，无 `torii_nomovie`/`torii_skip_movie`）。
+  - logcat：`ToriiEngine: detected ARTEMIS`、`ToriiCompat: locale=ja_JP.UTF-8 engine=ARTEMIS`、`ToriiArtemisMovie: backup logo.dat (166540B) -> logo.dat.torii_orig`、`deployed tiny movie logo.dat (1692B)`、`backup omt2rs7.dat (192351066B) -> omt2rs7.dat.torii_orig`、`deployed tiny movie omt2rs7.dat (1692B)`、`prepare .../movie deployed=2 already=0`；全程无 `Unhandled`/`WineDbg`/GStreamer ASF 错误，无 `ToriiWinePeFix` 日志（rootfs tree 未改动）。
+  - 约 32-40s 进入中文标题画面（`START 开始游戏` / `CONTINUE` / `LOAD` / `CONFIG` / `SPECIAL` / `EXIT`，「灵感满溢的甜蜜创想」）；点击 START 后进入中文正文（「智宏」「于是就买了一个SSD而不是大容量了吧？」）。
+  - 幂等验证：退出容器回 MainActivity 后从库中再次启动，logcat：`ToriiArtemisMovie: prepare .../movie deployed=0 already=2`，未重复备份/替换；首次日志确认两份原文件已改名保留备份。
+- 影响范围：新增 `ToriiArtemisMovieCompat.java` 与 `assets/compat/tiny_movie.avi`（1,692B），`ToriiGameCompat.java` 增加一次调用；未改 `applicationId`/包名/签名/版本号/Manifest/持久化字段，#110/#94 以外的兼容逻辑不变。
+- 证据与清理：`devshots/s94_218_24_small.jpg`、`s94_218_40_small.jpg`（中文标题）、`s94_218_72_small.jpg`、`s94_218_story1_small.jpg`、`s94_218_story4_small.jpg`（中文正文）、`devtest/log_094_218.txt`、`devtest/log_094_218_relaunch.txt`；`results/094.json` 更新为 **PASS**。已退出容器回 MainActivity、通过 UI 移出游戏库（显示「暂无游戏」）；清空设备 `/sdcard/Galgame/*`、`/sdcard/torii_*`、`/sdcard/Download/torii*`、`/sdcard/ui.xml`；删除本地 `stage/94`（7.1G）、全尺寸临时截图/裁剪图与完整 logcat，仅保留小证据与精简日志。
+- 累计：**PASS 124、FAIL 2、NO_CN 4、ERROR 0**；剩余 FAIL 2 项：#7、#109。
+
+## 219. 2026-12-29：#109《樱之诗》无 rootfs tree 修复 + patcher + box64 解释器真机实验（11.5 分钟仍黑屏未到标题，FAIL；已回退）
+
+- 问题：此前 #109 正式 1.0 在真机的组合为（a）rootfs tree 三文件修复 + patcher + dynarec → 英文标题，（b）rootfs tree 三文件修复 + patcher + 解释器 → 保护壳 `ec=0xDEADCAFE` 退出，（c）无 tree 修复 + patcher + dynarec → 英文标题（DEVLOG 206）；唯一未测的是「无 tree 修复 + patcher + box64 解释器」，怀疑 rootfs 自定义 SSE2 builtins 在解释器下触发保护壳 DEADCAFE，故本次去掉 tree 修复验证。
+- 做法：
+  - 在 `.local-device/extras/109/patcher219.c` 编译 32 位 GUI patcher（19,968B）并从 `assets/compat/bgi109_patcher.exe` 提供；`CreateProcessW` 启动同目录 `BGI.chs.exe`，最长等待 300s 直到 `0x554000` 出现 section0 签名 `56 8b f1 33`（解释器慢，日志记录 `ToriiPatcher109` 心跳），随后写 p1 `0x1362537b` 10B `0f ba f1 1f 89 4e 04 90 90 90` 与 p2 `0xa97e1cb` 2B `66 90` 并持续重打 180s，最后等待子进程退出；`OutputDebugStringA` 日志经 `/sdcard/torii_winedebug=+debugstr,+err,+warn,+seh` 落入 `Download/torii-wine.log`。
+  - `ToriiCompatAssets.ensureBgi109Patcher` 幂等部署为 `gameDir/bgi_chs_patcher.exe`；`ToriiGameCompat` 仅当 `ToriiBgiCompat.prepare` 返回精确 149,906,944B 正式 `BGI.chs.exe` 时将 `preferredExeFile` 指向 patcher 并置 `disableBox64Dynarec=true`，不设置 `wineRootfsPeFix`；`XServerDisplayActivity` 既有条件（`disableBox64Dynarec || wineRootfsPeFix`）对 patcher 置 `BOX64_DYNAREC=0`，patcher 通过 `CreateProcessW` 启动的子进程继承该环境；#110/#112 条件未改。临时实验 APK 23,913,866B。
+  - 真机（d404a578，0.5.55 vc135，`adb install -r` 不卸载/不清数据）：`prepare_stage.py 109` staging 5.7G（含正式 1.0 RAR），push `/sdcard/Galgame/樱之诗` → 导入 → 选 `BGI.chs.exe` → 启动。
+- 真机结果（FAIL，黑屏无进展）：
+  - logcat：`ToriiBgi: found ...正式_1.0.rar entries=3`、`extracted BGI.chs.exe (149906944B crc=3ed25132)` / `data01098.arc` / `data02098.arc`、`backed up BGI.sdb/BGI.kdb`、`wrote .torii_bgi_clean`、`prefer BGI formal chs exe BGI.chs.exe`、`ToriiCompat: deployed BGI 109 patcher bgi_chs_patcher.exe (19968B)`、`ToriiGameCompat: ToriiBgi 109 patcher bgi_chs_patcher.exe -> BGI.chs.exe`、`ToriiCompat: BOX64_DYNAREC=0 for bgi_chs_patcher.exe`、`locale=zh_CN.UTF-8 engine=ETHORNELL`；无任何 `ToriiWinePeFix` 日志（rootfs tree 未改动）。
+  - wine 日志：`started pid=220`；15/30/45/60/75/90/105s 心跳 `waiting section0 sig=00 00 00 00`；`[116793 ms] section0 populated`；`[116808 ms] p1 patched #1`（orig `66 f7 d3 f8 89 4e 04 c1 d9 71`）；`[116824 ms] p2 patched #1`（orig `0f a2`）；此后每 15s `watchdog ok=1/1 writes=1/1`（补丁未被还原），`[296803 ms] patch window done ok=1/1 writes=1/1, waiting for child`。
+  - 子进程未退出（无 `0xDEADCAFE`），`BGI.chs.exe` 持续 99-100% 单核 CPU；启动后约 11.5 分钟（`TIME 11:34`，16:40）进程仍存活但画面仍纯黑（仅 Torii 侧边栏，无游戏窗口/注意页/标题/中文正文）。对比 dynarec 约 5s section0、约 80s 注意页，解释器慢约 20 倍以上，保护壳初始化阶段在 4-5 分钟时间盒及之后数倍时间内仍未结束；按协调要求停止继续等待。
+- 结论：去掉 rootfs tree 三文件修复并等到 section0 就绪后再打 p1/p2 后不再出现 `0xDEADCAFE`，但 box64 解释器下 #109 保护壳初始化极慢，11.5 分钟仍无游戏窗口/标题/中文正文，无法在合理时间盒内验证进入中文层，判 FAIL（黑屏未到标题，非英文标题也非 DEADCAFE 崩溃）。
+- 回退与清理：已删除 `assets/compat/bgi109_patcher.exe`，移除 `ToriiCompatAssets.ensureBgi109Patcher` 与 `ToriiGameCompat` #109 patcher/解释器分支，通过 grep 确认无实验残留；重建干净 Release APK **23,905,508B** 并 `adb install -r` 覆盖安装。已退出容器回 MainActivity、通过 UI 移出游戏库（显示「暂无游戏」）、清空设备 `/sdcard/Galgame/*`、`/sdcard/torii_*`、`/sdcard/Download/torii*`、`/sdcard/ui.xml`；删除本地 `stage/109`（5.7G）、全尺寸截图/OCR 与临时 patcher 源/exe，仅保留小证据 `devshots/s109_219_160_small.jpg`、`s109_219_415_small.jpg`、`s109_219_final_black_small.jpg` 与 `devtest/log_109_219.txt`。未改签名/包名/applicationId/版本号；无生产资源或代码改动；`docs/ARCHITECTURE.md` 无需更新。
+- 累计：**PASS 124、FAIL 2、NO_CN 4、ERROR 0**；剩余 FAIL 2 项：#7、#109。
+
+## 220. 2026-12-29：#109《樱之诗》35 分钟解释器长时验证到中文标题，以及 box64 0.4.2 + 远端线程 patcher 快速中文标题实验（正文仍 GBK→CP932 乱码，维持 FAIL；实验已全部回退）
+
+- 问题：第 219 节 11.5 分钟时间盒内解释器仍在初始化；补充 35 分钟长时验证确认「无 rootfs tree 修复 + patcher + 解释器」能否到中文层；随后按协调快速路径验证候选 CPUID box64、远端线程保护页刷新/FlushInstructionCache、旧 box64 版本、BGI.sdb 删除、LANGUAGE/LC_CTYPE 环境变量与设备代码页（GetACP/注册表/MultiByteToWideChar）对正文乱码的影响。
+- 长时验证（原始 box64 + patcher220 19,968B + `BOX64_DYNAREC=0`，不启用 rootfs tree 修复；staging 5.7G 推送 `/sdcard/Galgame/樱之诗` 导入选择 `BGI.chs.exe`）：
+  - logcat：`ToriiBgi` 提取正式三文件（`3ed25132`/`091f7982`/`17a8874f`）、备份旧 `BGI.sdb/BGI.kdb`、`deployed BGI 109 patcher (19968B)`、`ToriiBgi 109 patcher bgi_chs_patcher.exe -> BGI.chs.exe`、`BOX64_DYNAREC=0 for bgi_chs_patcher.exe`、`locale=zh_CN.UTF-8 engine=ETHORNELL`；无 `ToriiWinePeFix` 日志（rootfs tree 未改）。
+  - wine 日志：`section0 populated [116793 ms]`；`p1 patched #1 [116808 ms]`（orig `66 f7 d3 f8 89 4e 04 c1 d9 71`）；`p2 patched #1 [116824 ms]`（orig `0f a2`）；`watchdog ok=1/1 writes=1/1` 持续保持；`patch window done ... waiting for child`，子进程**未退出**（无 `0xDEADCAFE`）。
+  - 画面：约 27.3 分钟出现游戏窗口黑边；随后日文注意页、版权页、中文汉化组声明页（17:21:45）；**17:22:36（启动后约 31.7 分钟）出现中文标题** `开始 / 读档 / 设置 / 退出`（`devshots/s109_220_cn_title_small.jpg`），Config 页面亦为中文；但樱花场景剧情正文仍显示半角假名乱码（GBK 字节被按 CP932 解码，如 `モ ウ ネ ・ ム ロ チ ァ オ ト セ …`）。
+- 快速 dynarec 实验（均无 rootfs tree 修复，事件日志与精简日志见 `devtest/log_109_220.txt`）：
+  - patcher221（patcher 侧 `VirtualProtectEx`+`FlushInstructionCache`）与 patcher222（目标进程内 `CreateRemoteThread` 执行 `VirtualProtect(PAGE_READWRITE)→写 p1/p2→FlushInstructionCache→VirtualProtect(PAGE_EXECUTE_READ)`，stub 164B，`vp=1/1/1/1 flush=1/1`，p1/p2 回读 match）均在 section0 后立即写入。
+  - 候选 box64 0.4.5（26,110,792B，`ToriiBox64Cand` 部署）+ patcher222 + dynarec：即使显式设置 `TORII_CPUID_LEAF1_*`（`000b06a2/13200800/fffa3223/1f8bfbff`）、`TORII_CPUID_LEAF7_*`（`2/219c27ab/184007a4/bc104410`）、`TORII_CPUID_LEAF80000001_*`（`0/0/121/2c100800`）、brand `13th Gen Intel(R) Core(TM) i9-13900H`、Hv=1/0，patcher 日志确认 guest CPUID 已变为目标值，标题仍为英文 `Start/Load/Config/Exit`（标签 230/232/233）。
+  - 旧 box64 0.4.2 原版（从 `assets/box64/box64-0.4.2.tzst` 解出 31,503,488B，由临时 helper 备份/部署，非候选 CPUID 版本）+ patcher222 远端线程 stub + dynarec：约 100 秒即到中文标题 `开始/读档/设置/退出`（标签 224 18:26:42、231 18:53:11），Config 页中文；但剧情正文仍为同一半角假名乱码。
+  - 正文乱码排除项：临时删除容器内生成的 `BGI.sdb`（标签 227，`TEMP delete BGI.sdb: true`）无变化；`LANGUAGE=zh_CN` + `LC_CTYPE=zh_CN.UTF-8`（标签 228）无变化；patcher 与远端线程在目标 BGI 进程内探测 `GetACP=936`、`GetOEMCP=936`、`GetUser/Thread/SystemDefaultLCID=0804`、`GetUser/SystemDefaultUILanguage/LangID=0804`、`GetLocaleInfo ACP=936`、注册表 `Nls\Language Default=0409`、`Nls\CodePage ACP=936`，且 `MultiByteToWideChar(936/0/3)` 对 GBK 返回正确 `6620 5165 773c 5e18`，而 `MultiByteToWideChar(932)` 恰好产生所见乱码 `ff93 ff73 ff88 30fb`。说明引擎正文显式按 CP932 解码，与 Windows ACP/注册表/语言环境/BGI.sdb 无关；WSL native 32 位 Wine 与设备 64 位 experimental WoW64 下正文编码差异尚未定位。
+- 结论与回退：快速组合（box64 0.4.2 + 远端线程 p1/p2 写入 + dynarec + 无 tree fix）可在约 100 秒进入中文标题和中文菜单，但剧情正文仍不可读，未达到可用中文版标准；第 219/220 次实验均维持 **#109 FAIL**。已删除实验 asset `compat/bgi109_patcher.exe` 与 `ToriiBox64CandidateCompat.java`，回退 `ToriiCompatAssets`/`ToriiGameCompat`/`XServerDisplayActivity` 全部 #109 patcher、候选/旧 box64 部署、BGI.sdb 删除与 CPUID/语言环境改动；删除前已通过 helper 恢复 rootfs 原版 box64（logcat `ToriiBox64Cand: restored original box64 (20783704B)`）。重建干净 Release APK **23,905,508B** 并 `adb install -r` 覆盖安装；退出容器、UI 移出游戏库（显示「暂无游戏」），清空设备 `/sdcard/Galgame/*`、`/sdcard/torii_*`、`/sdcard/Download/torii*`、`/sdcard/Download/box64_candidate.bin`、`/sdcard/ui.xml`；删除本地 `stage/109`（5.7G）、全尺寸截图/OCR 与实验脚本/patcher 源文件，仅保留小证据 `devshots/s109_220_cn_title_small.jpg`、`s109_224_cn_title_small.jpg`、`s109_231_scene_small.jpg`、`s109_231_textbox.jpg` 与 `devtest/log_109_220.txt`。未改签名/包名/applicationId/版本号；#110/#94 等既有修复未动；`docs/ARCHITECTURE.md` 无需更新。
+- 累计：**PASS 124、FAIL 2、NO_CN 4、ERROR 0**；剩余 FAIL 2 项：#7、#109。
+
+## 221. 2026-12-29：全量改动审查与兼容层拆分/安全加固（构建通过，Lint 基线不变）
+
+- 问题：工作区累积多轮兼容修复后，`XServerDisplayActivity` 增长到 2,527 行，`ToriiBgiCompat`/`ToriiDc4Compat`/`ToriiEnigmaCompat` 把格式解析与游戏业务部署混在一起，多个新兼容类重复实现原子写/备份/字节处理；审查还发现 rootfs PE 备份失败仍覆盖、EVB 解包内存/路径边界、`RuntimeDllInstaller.isReady()` 只判断存在等安全风险，以及文档体量/适配器清单滞后。
+- 做法：
+  - 新增 `com.winlator.torii.compat` 纯解析/工具包：`ToriiCompatIo`（原子写、唯一备份名、安全路径、前缀读取）、`ToriiRar5Reader`（从 `ToriiBgiCompat` 拆出 RAR5 解析，并在接受正式 1.0 前校验条目大小/CRC）、`ToriiXp3Transformer`（从 `ToriiDc4Compat` 拆出 XP3 解析与 XOR 变换）、`ToriiAplib`/`ToriiEvbArchive`（从 `ToriiEnigmaCompat` 拆出 aPLib/EVB 解析；增加 storedSize/溢出/递归深度上限、`resolveInside` 路径校验、`.torii_tmp` 原子写入与半截目标重解、顶层异常日志）。原三个 compat 类保留对外入口，行数降至 340/222/32 行。
+  - `ToriiWinePeFixCompat`：备份失败/原文件不可读时放弃覆盖；首次覆盖前写 `applied` marker；`sync/apply/restore` 同步化；保持 `.torii_winefix_orig/` 与 marker 名不变。`ToriiArtemisMovieCompat` 同样校验备份成功后才替换。`RuntimeDllInstaller.isReady()` 增加 asset 实际大小校验（`version.dll` 等旧文件可刷新，`assetLength` 不再仅依赖 `available()`）。
+  - `XServerDisplayActivity` 从 2,527 行减至 2,337 行：新增 `ToriiMovieCompat`（movie skip / BGI 8.3 影片名还原）与 `ToriiScreenPolicy`（固定桌面/默认分辨率/RIO.INI 策略），Activity 改为静态调用；纯逻辑不再依赖 Activity 字段。`GLRenderer` 恢复原 CRLF 行尾，diff 由整文件重写收敛为真实 88/34 行。
+  - 删除死代码：`FullscreenTransformation.fill()`、`ToriiFontSetup` 无 Context 重载、`ToriiRegistryFile.setDwordValue()`、`ToriiLaunchAlias` 3 参数旧重载；新增 `ToriiRegistryFile.setStringValues()` 让 `ensureFontSubstitutes` 批量写 reg（避免逐条整文件重写）；修正 `WindowRequests.setInputFocus` 注释；`ToriiEnginePolicy` PE 简体标记排除日文常用字“体”；`ToriiGameDataCompat` 统一 `locateEngineDir`/`hasConfig` 与 `isNearMoonWrapper` isFile 校验。
+  - 文档：更新 `docs/ARCHITECTURE.md`（400 文件 / 59,631 行 / 178 res，compat 纯解析包与新增类说明）、同步 `docs/COMPATIBILITY.md` 的 Artemis/ locale / `ToriiLaunchAlias` 规则；保留 `AGENTS.md` 原有不可变约束与已知大头表（Activity 2.3k 与现状一致）。清理根目录误生成的 Wine prefix 文件。
+- 影响范围：兼容入口公共方法签名、marker/备份名、日志 TAG 与已验证游戏路径保持不变；不涉及 applicationId/签名/包名/Manifest/资源键/版本号。新增/调整文件见上；未 commit/push，未真机回归 124 款通过游戏。
+- 验证：`android/build.ps1 :app:assembleRelease -PtoriiCodeOnly` **BUILD SUCCESSFUL**，APK `23,907,780B`；`:app:lintRelease -PtoriiCodeOnly` 与历史基线一致（195 errors / 331 warnings / 3 hints，`UnusedResources` = 0）。
+- 未修复项保持前节记录：#7（源数据缺 WhiteEternity FHD 基础 `.bin`）、#109（保护壳/CP932 正文解码）。
+
+## 222. 2026-12-29：兼容规则泛化：通用 .NET SRL d3d9 代理禁用与通用 ASF `.dat` 视频替换（构建通过）
+
+- 问题：此前 #110 的 .NET SRLWrapper `d3d9.dll` 禁用只在精确匹配 `Soikano.exe` 时调用，而其他带同类 `mscoree.dll` 导入代理的游戏同样会因 Torii rootfs 无 wine-mono 弹出 Wine Mono 安装器；#94 的 ASF 开场视频替换也只匹配 `ハミダシクリエイティブ/hamidashi.exe` + `logo.dat`/`omt2rs7.dat`，其他引擎/游戏若把 ASF 视频命名为 `movie/*.dat` 仍会触发设备 GStreamer `Unhandled caps video/x-ms-asf` 崩溃。
+- 做法：
+  - 新增 `ToriiSrlCompat`：在 `ToriiGameCompat.prepare` 中于 `gameDir` 可用后无条件调用 `prepare(gameDir, result)`。对游戏根目录大小写不敏感的 `d3d9.dll` 解析 PE 导入表（PE32/PE32+，并带 `mscoree` ASCII/UTF-16LE 导入名字节兜底），仅当导入 `mscoree.dll`/`mscoree` 才视为 .NET SRL 代理：幂等改名 `d3d9.dll` → `d3d9.dll.torii_srl_off`（保留原文件，目标重名时追加 `.1`…序号），并向 `Result` 追加 `mscoree=d`（已在 `dllOverrides` 时去重）；若仅剩 `*.torii_srl_off` 备份视为已禁用，重复启动仍追加 `mscoree=d`。普通 native `d3d9.dll` 不改名、不加 override；无 `d3d9.dll` 且无备份的游戏不输出日志。
+  - `ToriiWinePeFixCompat.disableSrlProxy` 保留为转发到 `ToriiSrlCompat.disableSrlProxy` 的旧入口；`ToriiGameCompat` 的 #110 分支移除 `disableSrlProxy`/`mscoree=d` 调用，只保留精确 `Soikano.exe` 的 rootfs tree PE 修复与日志，避免重复调用/重复日志。日志 TAG 继续用 `ToriiWinePeFix`，保留 `disabled SRL d3d9 proxy -> ...`、`SRL d3d9 backup ...`、`SRL d3d9 proxy not present (already disabled)` 语义；`mscoree=d` 对已检测游戏在首次及后续启动均生效。
+  - `ToriiArtemisMovieCompat` 改为通用检测：扫描游戏根目录及启动 exe 所在目录的 `movie/` 子目录（大小写不敏感），对 `*.dat`（大小写不敏感）先判断是否已是 tiny AVI（幂等计数），否则仅当文件头前 4 字节为 ASF magic `30 26 B2 75` 才处理；原文件改名备份 `*.torii_orig`（重名追加序号）后原子部署 `assets/compat/tiny_movie.avi`（1,692B，SHA-256 校验不变），普通非 ASF `.dat` 不触碰。保留 #94 原精确兜底 `resolveTargetMovieDir`（`ハミダシクリエイティブ/hamidashi.exe` 目录名或 196,456,618B exe + `logo.dat`/`omt2rs7.dat`），并以 canonical path 去重避免同一文件处理两次；保留 `ToriiArtemisMovie` 日志 TAG 及 backup/deploy/prepare 语义。
+  - 调用顺序不变：`ToriiArtemisMovieCompat.prepare` 仍位于 `ToriiDc4Compat.prepare` 后、`prepareArtemisMovie` 及 `ToriiBgiCompat` 前；`ToriiSrlCompat.prepare` 紧随 `ToriiArtemisMovieCompat.prepare`。同步 `docs/ARCHITECTURE.md` 兼容适配器清单（通用 SRL/ASF 规则与 #94/#110 精确适配说明）。
+- 影响范围：仅修改 `ToriiGameCompat.java`、`ToriiWinePeFixCompat.java`、`ToriiArtemisMovieCompat.java`、新增 `ToriiSrlCompat.java` 与 `docs/ARCHITECTURE.md`/`docs/DEVLOG.md`；资源 `assets/compat/tiny_movie.avi` 与其他 compat/Activity/Manifest/签名/版本号/持久化字段未改。行为兼容风险：此前 #110 即使 `d3d9.dll` 缺失也强制 `mscoree=d`，现在需检测到 `.NET d3d9` 或已有 `.torii_srl_off` 备份（原验证路径首启 `d3d9.dll` 导入 `mscoree.dll` 必命中）；SRL 备份重名时由旧“保留原样”改为追加序号的新备份；通用 ASF 扫描会替换任意游戏 `movie/*.dat` 中 ASF 视频（符合泛化目标，非 ASF `.dat` 不处理）。
+- 验证：`powershell.exe -NoProfile -ExecutionPolicy Bypass -File build.ps1 :app:assembleRelease -PtoriiCodeOnly` **BUILD SUCCESSFUL**，APK `23,910,492B`（未跑设备 adb，未 commit/push）。
+
+## 223. 2026-12-29：兼容规则去游戏名化：PE/内容事实探测与面向用户的兼容架构
+
+- 问题：多轮兼容修复后仍有若干分支按具体 exe/文件名或游戏名判断（#112 汉化 exe 名、#120 包装
+  exe 名与 `game22.exe` 对应关系、#110 `Soikano.exe`、#94 `hamidashi.exe`/目录名/固定大小、
+  #109 RAR 名称加分等），换机/改名/汉化重打包后容易漏判，也不符合「面向所有玩家、不靠游戏名」的目标；
+  文档缺少从事实探测到运行时回退的兼容架构说明。
+- 做法：
+  - 新增 `compat/ToriiPeFacts`：`hasSection`（PE32/PE32+ 节表，大小写不敏感并 trim 空字节）、
+    `is64Bit`、`isThemidaProtected`（只认 `.themida`/`.loadcon`/`.boot` 特征节，不误判
+    `.detour`/`.enigma1`）、`footerMagic`/`hasBoxedAppFooter`（尾部 4 字节 `CA FE BA BE`）、
+    `hasNetSrlProxy`（从 `ToriiSrlCompat` 移入的 `mscoree` 导入检测，16MB 上限）；只读少量头/节表/
+    尾部或小 DLL，异常返回 false。
+  - `ToriiSrlCompat`：公开 `isNetSrlProxy(File)` 委托 `ToriiPeFacts`，新增 `hasSrlProxy(File dir)`
+    （检测 `.NET d3d9` 或 `*.torii_srl_off` 已禁用备份）；保留既有禁用/override/日志语义。
+  - `ToriiGameDataCompat`：识别改为 `GameData/System/config.txt` + 32MB+ exe +
+    `hasBoxedAppFooter`（旧精确文件名仅回退）；`findPackedWrapperExe` 优先尾部魔数且体积最大的 exe；
+    新增 `isBoxedAppWrapper(File)` 与 `resolveBoxedAppWrapperSource(File)`，保留 `isNearMoonWrapper`
+    兼容旧入口；ASCII 别名逻辑通用化但保持 `game22.exe`/`torii_game22.exe` 名称与同目录 hardlink
+    行为；`prepare` 对任何已含三键的 config + 包装 exe 修补并输出 `boxedapp wrapper=...` 日志。
+  - `ToriiEnginePolicy`：移除 #112 精确 exe 名调用；CATSYSTEM2 仅当 `isThemidaProtected` 且
+    `looksChinesePatched` 时 `zh_CN`（#111/#113 的 `.detour`/`.enigma1` 仍 `ja_JP`）；
+    BoxedApp 包装/别名且呈中文特征（`SIMPLIFIED_MARKERS` 新增「仪」，继续排除日文常用「体」）时
+    `zh_CN`；`looksChinesePatched` 公开为可复用 helper，保留 WillPlus 规则与分支顺序。
+  - `ToriiArtemisMovieCompat`：删除 #94 精确 exe 名/目录名/大小兜底与相关常量/方法，只保留通用
+    `gameDir` + 启动 exe 父目录 `movie/` 的 ASF magic 扫描、tiny AVI 部署与备份/marker 日志。
+  - `ToriiWinePeFixCompat`：`isTargetExe` 改为结构规则（Themida 特征节 + 游戏/启动目录存在 .NET SRL
+    d3d9 代理或已禁用备份），新增 `isTargetExe(gameDir, exe)`；保留 rootfs tree PE 修复/恢复与 marker、
+    `disableSrlProxy` 兼容入口及 #110 日志 TAG。
+  - `ToriiGameCompat`：`isGrisaia1ThemidaCnExe` 改为结构 helper `isCatSystem2ThemidaChineseExe(exe, engine)`
+    （CATSYSTEM2 + Themida 节 + 简体中文特征）；`ensureGrisaia1Update00` 改为通用
+    `deployBackupUpdatePacks(gameDir)`，扫描根下 `*备份*/UPDATE*.INT`，根目录缺失/0 字节时幂等
+    hardlink/copy 且保留备份，对所有游戏安全调用；`ToriiWinePeFixCompat.isTargetExe(gameDir, effectiveExe)`
+    接入新结构判定；`isCatSystem2DirectShowBrokenExe` 暂保留为 legacy binary profile 并标注待迁移。
+  - `ToriiBgiCompat`：`archivePriority` 删除 `lukibluewell`/`樱之诗` 游戏名加分，只按通用路径
+    关键词（补丁/备份/正式）排序；候选比较追加文件大小与 mtime，最终仍由 `ToriiRar5Reader`
+    三条目结构/大小/CRC32 校验唯一命中。
+  - 文档：`docs/ARCHITECTURE.md` 新增「面向用户的兼容架构」章节（事实探测层/引擎适配层/规则动作层/
+    运行时回退层/诊断计划日志）并更新适配器说明；`docs/COMPATIBILITY.md` 同步 BoxedApp、SRL、ASF、
+    rootfs PE、BGI RAR、locale 的内容探测规则与待迁移 legacy profile 现状。
+- 影响范围：仅修改 `compat/ToriiPeFacts.java`（新增）、`ToriiSrlCompat.java`、`ToriiGameDataCompat.java`、
+  `ToriiEnginePolicy.java`、`ToriiArtemisMovieCompat.java`、`ToriiWinePeFixCompat.java`、
+  `ToriiGameCompat.java`、`ToriiBgiCompat.java` 与三份文档；未改 `XServerDisplayActivity`、其它
+  compat、资源、Manifest、签名、版本号或持久化字段。兼容风险：#120 别名仍用 `game22.exe` 且
+  `resolveBoxedAppWrapperSource` 使 locale 仍判中文；#110 需在 `.NET d3d9` 被改名后凭
+  `*.torii_srl_off` 备份命中；#94 仅依赖 ASF magic（已验证其 `.dat` 头为 `3026b275`）；#112 依赖
+  Themida 节 + 汉化名；重打包文件若既无 BoxedApp 尾标又改掉旧名则需后续内容指纹补充。
+- 验证方式：按要求用低优先级 `build.ps1 --no-daemon --no-parallel --max-workers=1` 完成 `assembleRelease -PtoriiCodeOnly` **BUILD SUCCESSFUL**（APK 23,911,772B）；未跑 WSL/设备 adb、未 commit；
+  仅静态修改并用 grep 检查旧符号/游戏名逻辑残留与无引用 import（`isGrisaia1ThemidaCnExe`、
+  `ensureGrisaia1Update00`、`resolveTargetMovieDir`、`lukibluewell`/`樱之诗` 逻辑、`Soikano` 判定等已清除，
+  仅在 Bgi 注释保留历史说明）。改动需下次空闲时补 `.\build.ps1 :app:assembleRelease -PtoriiCodeOnly`
+  与 lint/真机回归。
+
+## 224. 2026-12-29：CATSYSTEM2 DirectShow 规则改内容指纹，落地运行时自动回退层
+
+- 问题：`ToriiGameCompat.isCatSystem2DirectShowBrokenExe` 仍按两个 CATSYSTEM2 汉化 exe 文件名
+  匹配（最后一个按 exe 文件名的 legacy 规则），改名/重打包会漏判；自动回退此前只写在文档里，
+  启动早期崩溃或 guest 早退后下次仍用相同配置重试，用户只能反复失败。
+- 做法：
+  - `compat/ToriiPeFacts` 新增 `sha256(File)`：`MessageDigest` + 8KB 缓冲流式读取，限制 512MB，
+    非文件/IO 异常返回 null，不整文件读入内存。
+  - `ToriiGameCompat`：删除 exe 文件名单与 legacy 注释，`isCatSystem2DirectShowBrokenExe`
+    改为 `ToriiPeFacts.sha256` 与已验证二进制常量（#111 `8b579dfb...`、#113 `b70a802a...`）
+    比对，命中日志为 `CATSYSTEM2 DirectShow broken fingerprint=... -> skipMovie`（不含游戏名）；
+    `Result` 新增 `fallbackLevel`/`fallbackKey`；`prepare` 末尾（含异常/无游戏目录分支）调用
+    `ToriiCompatFallback.applyToResult`，与已有精确规则取或叠加，不削弱既有动作。
+  - 新增 `torii/ToriiCompatFallback`：以 exe 内容 SHA-256 为 key（哈希不可用时退化为
+    `meta-<size+lastModified 的 SHA-256>`，无文件返回 null），只写独立 SharedPreferences
+    `torii_compat_fallback` 的整数级别（key 前缀 `level_`），不改已有用户键；提供
+    `getLevel(Context, File)`、`recordFailure(Context, File, String)`、
+    `fingerprintKey(File)`、`applyToResult`、`logPlan`。级别 0 正常；1 `skipMovie`；2 追加
+    `disableBox64Dynarec`；3 追加 `wineRootfsPeFix` 并保留解释器；只升不降，到 3 后保持最高并
+    日志提示；写盘用 `commit()` 确保 exit/重启前落盘；所有入口异常安全、重复记录幂等。
+  - `XServerDisplayActivity` 最小接入：`onStartupFailure` 弹框前记录
+    `resolveLaunchExe()` 失败；`exit()` 标记主动退出；guest 终止回调在会话开始后 20 秒内
+    `status != 0` 且非主动退出时记录 `guest status=...`；`setupXEnvironment` 启动 guest 前记录
+    `sessionStartElapsedRealtime`，正常长时退出/用户退出不递增。
+  - 文档：`docs/ARCHITECTURE.md` 把运行时回退层从“后续方向”改为已实现并补充指纹/级别/记录点/
+    日志说明；`docs/COMPATIBILITY.md` 更新 PE 事实、CATSYSTEM2 指纹规则与自动回退现状。
+- 影响范围：仅 `compat/ToriiPeFacts.java`、`ToriiGameCompat.java`、`XServerDisplayActivity.java`、
+  新增 `ToriiCompatFallback.java` 与 `docs/ARCHITECTURE.md`/`docs/COMPATIBILITY.md`/`docs/DEVLOG.md`；
+  未改其它 compat、资源、Manifest、签名、版本号或现有 marker/备份名/用户已有偏好键。
+  兼容风险：已记录回退级别的游戏会持续使用更保守配置（到 3 不自动降级，清应用数据或后续
+  提供重置入口前保持）；启动失败本身（如 rootfs 异常）也会按当前 exe 指纹加级；20 秒阈值内的
+  非 0 退出会计为失败，用户主动退出已用 `exiting` 标记排除；大 exe 的逐次 SHA-256 有启动开销
+  （512MB 上限，非文件返回 null）。
+- 验证方式：按要求使用低优先级 `build.ps1`（`--no-daemon --no-parallel --max-workers=1`）完成 `assembleRelease -PtoriiCodeOnly` **BUILD SUCCESSFUL**（APK `23,913,448B`）；未跑 WSL/设备 adb、未 commit。

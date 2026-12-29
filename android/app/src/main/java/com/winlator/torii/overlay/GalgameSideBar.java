@@ -25,8 +25,9 @@ import java.util.List;
  * <p>画面是 4:3 或 16:9 而手机屏更宽，两边必然留黑边。这里把黑边用起来，只放最常用的几个：
  * 快进（按住 Ctrl）、历史上下（滚轮）、系统（Esc）、右键（隐藏 UI / 呼菜单）、退出容器。
  *
- * <p>只占黑边，永远不盖住游戏画面；黑边太窄（竖屏或全屏拉伸）就自动隐藏。触摸只在自己画出来的
- * 按钮上消费，其它位置一律放行给下面的 {@code TouchpadViewV4}。
+ * <p>优先放在左右黑边里；3:2 平板等左右没有黑边的场景，贴屏幕左右边缘半透明覆盖，
+ * 保持和手机一致的左右两侧布局。触摸只在自己画出来的按钮上消费，其它位置一律放行给下面的
+ * {@code TouchpadViewV4}。
  */
 public class GalgameSideBar extends View {
 
@@ -134,9 +135,16 @@ public class GalgameSideBar extends View {
         float padding = 6 * density;
         float gap = 8 * density;
         float buttonHeight = 46 * density;
+        float sideWidth = 56 * density;
 
-        layoutColumn(leftButtons, 0, display.left, padding, gap, buttonHeight);
-        layoutColumn(rightButtons, display.right, getWidth(), padding, gap, buttonHeight);
+        // 保持和手机一致的左右两侧布局：有黑边就放在黑边里；3:2 平板上下黑边、
+        // 左右没有黑边时，贴着屏幕左右边缘半透明覆盖，避免整条快捷栏在平板上消失。
+        float leftBar = display.left;
+        float rightBar = getWidth() - display.right;
+        float leftEnd = leftBar >= 44 * density ? display.left : Math.max(sideWidth, display.left);
+        float rightStart = rightBar >= 44 * density ? display.right : Math.min(getWidth() - sideWidth, display.right);
+        layoutColumn(leftButtons, 0, leftEnd, padding, gap, buttonHeight);
+        layoutColumn(rightButtons, rightStart, getWidth(), padding, gap, buttonHeight);
     }
 
     private void layoutColumn(List<Button> buttons, float barStart, float barEnd,

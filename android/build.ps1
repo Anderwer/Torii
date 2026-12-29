@@ -28,7 +28,15 @@ Write-Host "tasks            = $($tasks -join ' ')"
 Write-Host ''
 
 # 经 cmd 调用：PowerShell 5.1 会把原生命令的 stderr 当成异常中断脚本
+# 限制内存/并行度 + 降低进程优先级，避免构建时把用户电脑拖卡：
+#   - Gradle JVM 3g（gradle.properties 的 8g 是给 CI/大资源压缩留的，本机日常构建用不到）
+#   - --no-parallel / --max-workers=1：一次只跑一个任务
+#   - Kotlin 编译器在 Gradle 进程内执行，不再额外拉起一个 Kotlin daemon
 $gradlew = Join-Path $root 'gradlew.bat'
-$cmdLine = [string]::Concat('"', $gradlew, '" ', ($tasks -join ' '), ' --no-daemon --console=plain')
-cmd /c $cmdLine
-exit $LASTEXITCODE
+$cmdLine = [string]::Concat('"', $gradlew, '" ', ($tasks -join ' '),
+    ' --no-daemon --console=plain --no-parallel --max-workers=1',
+    ' -Dorg.gradle.jvmargs=-Xmx3g -Dkotlin.compiler.execution.strategy=in-process')
+$proc = Start-Process -FilePath 'cmd.exe' -ArgumentList '/c', $cmdLine -PassThru -NoNewWindow
+try { $proc.PriorityClass = 'BelowNormal' } catch {}
+$proc.WaitForExit()
+exit $proc.ExitCode

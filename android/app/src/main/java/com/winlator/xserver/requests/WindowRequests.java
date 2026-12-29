@@ -335,23 +335,42 @@ public abstract class WindowRequests {
     }
 
     public static void setInputFocus(XClient client, XInputStream inputStream, XOutputStream outputStream) throws XRequestError {
-        WindowManager.FocusRevertTo focusRevertTo = WindowManager.FocusRevertTo.values()[client.getRequestData()];
+        // X11 SetInputFocus：请求头第 2 字节是 revert_to（client.getRequestData()），
+        // 头之后是 focus(4) + time(4) 共 8 字节。旧实现 readInt() + skip(4) 同样消费 8 字节，
+        // 没有错位；新实现读取 focus 与 time（time 忽略），再按引擎的 honorSetInputFocus 分支处理。
         int windowId = inputStream.readInt();
-        inputStream.skip(4);
-
-        switch (focusRevertTo) {
-            case NONE:
-                client.xServer.windowManager.setFocus(null, focusRevertTo);
-                break;
-            case POINTER_ROOT:
-                client.xServer.windowManager.setFocus(client.xServer.windowManager.rootWindow, focusRevertTo);
-                break;
-            case PARENT:
-                Window window = client.xServer.windowManager.getWindow(windowId);
-                if (window == null) throw new BadWindow(windowId);
-                client.xServer.windowManager.setFocus(window, focusRevertTo);
-                break;
+        inputStream.readInt();
+        WindowManager.FocusRevertTo[] revertValues = WindowManager.FocusRevertTo.values();
+        WindowManager.FocusRevertTo focusRevertTo = revertValues[
+                Math.max(0, Math.min(client.getRequestData() & 0xFF, revertValues.length - 1))];
+        if (!client.xServer.honorSetInputFocus) {
+            switch (focusRevertTo) {
+                case NONE:
+                    client.xServer.windowManager.setFocus(null, focusRevertTo);
+                    break;
+                case POINTER_ROOT:
+                    client.xServer.windowManager.setFocus(client.xServer.windowManager.rootWindow, focusRevertTo);
+                    break;
+                case PARENT:
+                    Window window = client.xServer.windowManager.getWindow(windowId);
+                    if (window == null) throw new BadWindow(windowId);
+                    client.xServer.windowManager.setFocus(window, focusRevertTo);
+                    break;
+            }
+            return;
         }
+        Window window;
+        if (windowId == 0) {
+            window = null;
+        }
+        else if (windowId == 1) {
+            window = client.xServer.windowManager.rootWindow;
+        }
+        else {
+            window = client.xServer.windowManager.getWindow(windowId);
+            if (window == null) throw new BadWindow(windowId);
+        }
+        client.xServer.windowManager.setFocus(window, focusRevertTo);
     }
 
     public static void getInputFocus(XClient client, XInputStream inputStream, XOutputStream outputStream) throws IOException, XRequestError {

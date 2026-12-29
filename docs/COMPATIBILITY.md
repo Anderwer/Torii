@@ -13,7 +13,7 @@
     `ipl._bp` 或 `BGI.hvl` → Ethornell/BGI；`Gameexe.dat|ini`+`Scene.pck` → Siglus；
     `SEEN.TXT` 头 `PACL` → AVG32 否则 RealLive；`System40.ini`/`AliceStart.ini` → System4；
     `.ald`/`System39.*` → System35；`spt/sys.spt` → SystemNNN；`.hcb`/`.bch` → FVP；
-    `data/pack/script.cpz` → CMVS；`UK2.CFG` → UK2；`system.ini`+`.pfs` → Artemis；
+    `data/pack/script.cpz` → CMVS；`UK2.CFG` → UK2；`.pfs`（含 `system.ini` 或单独 `.pfs`）→ Artemis；
     `config/startup.xml`/`.cst`/`.hg3` → CatSystem2；`yscfg.dat`/`.ypf`/`.ymv` → YU-RIS；
     `.xp3`/`startup.tjs` → Kirikiri；`nscript.dat`/`.nsa` → ONScripter；`index.html`+`tyrano/`
     → Tyrano；`.rpa`/`game/script.rpy`/`renpy/` → Ren'Py；`.rgss*`/`rpg_core.js`/`rmmz_core.js`
@@ -28,17 +28,58 @@
 - 运行时统一使用内置 Wine 10（`WineInfo.MAIN_WINE_INFO`），不再区分 Wine 9/10、不再导入
   或选择额外 wine 包；容器里的旧 `wineVersion` 数据不影响启动。
 
+### 内容/结构探测兼容规则
+
+兼容规则优先依据文件内容/结构事实（`compat/ToriiPeFacts` 等），不按游戏名分支；精确文件名只作为
+无法识别内容时的兼容回退，或待迁移的 legacy binary profile。
+
+- **PE 事实（`compat/ToriiPeFacts`）**：解析 PE32/PE32+ 节表（大小写不敏感、trim 空字节）、
+  位数、Themida 特征节（`.themida`/`.loadcon`/`.boot`，不误判 `.detour`/`.enigma1`）、
+  文件末尾 4 字节魔数、`d3d9.dll` 的 `mscoree` 导入，以及 8KB 流式 SHA-256
+  （512MB 上限，异常返回 null）。只读头/节表/尾部/小 DLL，异常返回 false/null。
+- **BoxedApp 包装 exe（`ToriiGameDataCompat`）**：同目录存在 `GameData/System/config.txt` 且
+  exe ≥32MB、末尾为 `CA FE BA BE` 时识别为 BoxedApp 包装，优先选体积最大的该 exe；旧精确文件名
+  仅兼容回退。非 ASCII 名幂等建 `game22.exe` / `torii_game22.exe` ASCII 硬链接别名；配置三键
+  （`BitBltMode=4`/`StartupBltDialog=0`/`StartupSizeCheckDialog=0`）对任意命中引擎修补并备份。
+- **.NET SRL `d3d9.dll` 代理（`ToriiSrlCompat`）**：所有游戏通用检测根目录 `d3d9.dll` 是否
+  PE 导入 `mscoree.dll`（`ToriiPeFacts.hasNetSrlProxy`），命中时幂等改名
+  `d3d9.dll.torii_srl_off` 并追加 `mscoree=d`；普通 native d3d9 不处理。
+- **ASF 视频 `.dat`（`ToriiArtemisMovieCompat`）**：扫描游戏根目录及启动 exe 所在目录的
+  `movie/`，仅对文件头为 ASF magic `30 26 B2 75` 的 `.dat` 备份为 `*.torii_orig` 后替换
+  tiny AVI；不再按游戏/exe 名精确兜底。
+- **Themida + .NET SRL rootfs PE 修复（`ToriiWinePeFixCompat`）**：启动 exe 为 Themida 特征节
+  且游戏/启动目录存在 .NET SRL d3d9 代理（或已禁用备份）时，临时替换 rootfs tree 三文件，
+  非目标启动恢复。
+- **正式 BGI 1.0 补丁（`ToriiBgiCompat`）**：扫描最多两层 `.rar`，按通用路径关键词（补丁/备份/正式）
+  与文件大小/mtime 排序，最终必须通过 `ToriiRar5Reader` 的三条目结构、大小与 CRC32 校验；不靠
+  游戏名加分。
+- **CATSYSTEM2 DirectShow 指纹规则（`ToriiGameCompat`）**：启动 exe 的流式 SHA-256 命中
+  已验证的 CATSYSTEM2 汉化入口内容指纹（#111/#113 样本常量）时 `skipMovie`，不再按 exe
+  文件名匹配。其余 `ToriiMajiroCompat`/`ToriiXmoeCompat`/`ToriiWindowConfig` 等历史适配器
+  仍待逐步按内容事实迁移。
+- **运行时自动回退（`ToriiCompatFallback`）**：以启动 exe 的内容指纹（`ToriiPeFacts.sha256`，
+  不可用时退化为 `size+lastModified` 摘要）为 key，写入独立 SharedPreferences
+  `torii_compat_fallback` 的整数级别（不改已有用户键）：0 正常；1 禁用 DirectShow
+  （`skipMovie`）；2 追加 box64 解释器（`disableBox64Dynarec`）；3 追加 Wine rootfs
+  PE 三文件修复（`wineRootfsPeFix`，并保留解释器）。`XServerDisplayActivity` 的
+  `onStartupFailure` 与 guest 启动后 20 秒内非 0 退出会记录失败并加一级；用户主动退出、
+  正常长时退出不记录；级别只升不降，到 3 后保持最高并日志提示。`ToriiGameCompat.prepare`
+  末尾读取级别与精确规则取或叠加，输出 `ToriiCompatPlan` 计划日志。
+
 ### 区域设置与启动路径（locale 兼容）
 
 - 旧 Windows 游戏用 ANSI 代码页（ACP）访问路径/脚本：日文原版需要 CP932（`ja_JP.UTF-8`），
   汉化补丁需要 GBK（`zh_CN.UTF-8`）。`ToriiEnginePolicy.localeForGame` 按 exe 名
-  （`-chs/_chs/chs/汉化/中文/zhcn`）、`patch.chs`、目录名和 PE 简体字标记判断是否汉化版，
-  否则按日文；也可用 `/sdcard/torii_locale.txt` 首行临时强制指定 locale（调试开关）。
+  （`-chs/_chs/chs/_cn/-cn/汉化/中文/zhcn/_ai/gpt/gpt4o/claude/sonnet/deepseek`）、`patch.chs`、目录名（含汉化/中文/机翻/翻译）和 PE/文件名简体专用字标记判断是否汉化版；
+  结构规则优先：CATSYSTEM2 仅当 exe 含 Themida 特征节且呈简体中文特征时才用 `zh_CN`（其它
+  CATSYSTEM2 仍 `ja_JP`）；BoxedApp 包装（含 ASCII 别名）且呈中文特征时用 `zh_CN`；WillPlus
+  保持 `ja_JP`。也可用 `/sdcard/torii_locale.txt` 首行临时强制指定 locale（调试开关）。
 - 仅改 locale 无法覆盖所有情况：中文路径里的简体字（如「蓝」）在 CP932 下会被 Wine 的 ANSI
-  命令线转换成 `?`（WinHandler 报「ファイルが見つかりません」）。`ToriiLaunchAlias` 在
+  命令线转换成 `?`（WinHandler 报「ファイルが見つかりません」）。`ToriiLaunchAlias` 仅在
   路径或 exe 名超出当前 locale 代码页时，在 `C:\Galgame\.torii_run\<hash>` 建指向真实
-  目录的 ASCII 符号链接，并用 ASCII 文件名的 exe 符号链接启动；WinHandler 看到的整条命令行
-  都是 ASCII，与 locale 无关。能正常编码路径的普通游戏不创建别名，行为不变。
+  目录的 ASCII 符号链接，并用 ASCII 文件名的 exe 符号链接启动；能正常编码的普通游戏保留原路径。
+  BoxedApp 包装 exe（`isBoxedAppWrapper`，含兼容名 `isNearMoonWrapper`）额外强制 ASCII 目录别名
+  + `game22.exe` 别名。
 
 ## 后续路线
 
@@ -57,6 +98,8 @@
 ### P4 社区配置库 + 诊断闭环
 - 规则/配置可导入导出的数据文件；失败分类（缺 DLL、缺注册表、DirectShow、区域、
   加壳/modern wow64、图形后端）；每类对应修复规则；游戏 → 配置 → 回归样本的库。
+- 在现有内容指纹自动回退层上扩展更多失败分类（缺 DLL、缺注册表、DirectShow、区域、
+  加壳/modern wow64、图形后端等）与对应修复动作，继续不以游戏名作为规则键。
 - 参考 Winlator 社区配置、Lutris installer scripts、Proton per-game fixes、
   Wine AppDB 的组织方式。
 

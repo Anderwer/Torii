@@ -125,7 +125,7 @@ public final class ToriiEngineDetector {
         if (s.hasExt(".hcb") || s.hasExt(".bch")) return EngineType.FVP;
         if (s.hasFileIn("data/pack", "script.cpz")) return EngineType.CMVS;
         if (s.has("uk2.cfg")) return EngineType.UK2;
-        if (s.has("system.ini") && s.hasExt(".pfs")) return EngineType.ARTEMIS;
+        if (s.hasExt(".pfs")) return EngineType.ARTEMIS;
 
         // CatSystem2 / YU-RIS
         if (s.hasFileIn("config", "startup.xml") || s.hasExt(".cst") || s.hasExt(".hg3")) {
@@ -220,14 +220,15 @@ public final class ToriiEngineDetector {
 
     public static EngineType ensure(Shortcut shortcut, File gameDir) {
         EngineType stored = parse(shortcut != null ? shortcut.getExtra(EXTRA_ENGINE) : null);
-        if (stored != null) return stored;
+        // PC 是「没认出来」的兜底值：识别规则补充后要能自愈，不能一直沿用旧缓存。
+        if (stored != null && stored != EngineType.PC) return stored;
 
         EngineType detected = detect(gameDir);
-        if (shortcut != null) {
+        if (shortcut != null && detected != stored) {
             shortcut.putExtra(EXTRA_ENGINE, detected.name());
             shortcut.saveData();
         }
-        Log.i(TAG, "detected " + detected.name() + " for " + (gameDir != null ? gameDir.getName() : "?"));
+        if (detected != stored) Log.i(TAG, "detected " + detected.name() + " for " + (gameDir != null ? gameDir.getName() : "?"));
         return detected;
     }
 

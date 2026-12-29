@@ -132,8 +132,19 @@ public abstract class WineUtils {
         }
     }
 
-    public static void overrideWinComponentDlls(Context context, Container container, String wincomponents) {
-        final String dllOverridesKey = "Software\\Wine\\DllOverrides";
+    /**
+     * 按 wincomponents 差异写 DllOverrides。
+     *
+     * @param forcedIdentifier 非 null 时该组件即使新旧值相同也强制重写，
+     *                         用于补装 directshow=1 时 extra 已等于新值的场景
+     */
+    public static void overrideWinComponentDlls(Context context, Container container, String wincomponents, String forcedIdentifier) {
+        // 32 位进程（syswow64 的 quartz 等）走 WOW64 重定向，读的是 Wow6432Node 视图；
+        // 只写 64 位 Software\Wine\DllOverrides 时真机仍加载 builtin quartz 并绕到 winegstreamer。
+        final String[] dllOverridesKeys = {
+                "Software\\Wine\\DllOverrides",
+                "Software\\Wow6432Node\\Wine\\DllOverrides"
+        };
         File userRegFile = new File(container.getRootDir(), ".wine/user.reg");
         Iterator<String[]> oldWinComponentsIter = new KeyValueSet(container.getExtra("wincomponents", Container.FALLBACK_WINCOMPONENTS)).iterator();
 
@@ -141,8 +152,10 @@ public abstract class WineUtils {
             JSONObject wincomponentsJSONObject = new JSONObject(FileUtils.readString(context, "wincomponents/wincomponents.json"));
 
             for (String[] wincomponent : new KeyValueSet(wincomponents)) {
-                if (wincomponent[1].equals(oldWinComponentsIter.next()[1])) continue;
                 String identifier = wincomponent[0];
+                String oldValue = oldWinComponentsIter.next()[1];
+                boolean forced = forcedIdentifier != null && forcedIdentifier.equals(identifier);
+                if (!forced && wincomponent[1].equals(oldValue)) continue;
                 boolean useNative = wincomponent[1].equals("1");
 
                 JSONObject wincomponentJSONObject = wincomponentsJSONObject.getJSONObject(identifier);
@@ -150,9 +163,11 @@ public abstract class WineUtils {
                 for (int i = 0; i < dlnames.length(); i++) {
                     String dlname = dlnames.getString(i);
                     if (useNative) {
-                        registryEditor.setStringValue(dllOverridesKey, dlname, "native,builtin");
+                        for (String key : dllOverridesKeys) registryEditor.setStringValue(key, dlname, "native,builtin");
                     }
-                    else registryEditor.removeValue(dllOverridesKey, dlname);
+                    else {
+                        for (String key : dllOverridesKeys) registryEditor.removeValue(key, dlname);
+                    }
                 }
             }
         }

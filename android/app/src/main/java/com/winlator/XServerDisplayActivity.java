@@ -47,8 +47,14 @@ import com.winlator.contentdialog.VirGLConfigDialog;
 import com.winlator.contentdialog.WineD3DConfigDialog;
 import com.winlator.core.AppUtils;
 import com.winlator.torii.ToriiCompat;
+import com.winlator.torii.ToriiCompatFallback;
 import com.winlator.torii.ToriiEngineDetector;
+import com.winlator.torii.ToriiGameCompat;
+import com.winlator.torii.ToriiGameDataCompat;
 import com.winlator.torii.ToriiLaunchAlias;
+import com.winlator.torii.ToriiMovieCompat;
+import com.winlator.torii.ToriiScreenPolicy;
+import com.winlator.torii.ToriiWinePeFixCompat;
 import com.winlator.torii.core.engine.EngineType;
 import com.winlator.torii.core.game.playtime.GamePlaytimeRepository;
 import com.winlator.torii.overlay.GalgameSideBar;
@@ -123,6 +129,12 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     private static final long XINPUT_STUB_SIZE = 3072L;
     /** assets/runtimes/lib/libEGL.so.1 的字节数；每次启动核对，换了新桥就覆盖旧文件。 */
     private static final long LIB_EGL_SIZE = 87680L;
+    /**
+     * 原生 DirectShow（wincomponents/directshow.tzst）是否已装进当前 prefix。
+     * "1" 表示已按 directshow=1 解压过，"0" 表示已切回 wine builtin；
+     * 缺省/空表示还没按这套逻辑装过，需要强制补解压一次 directshow。
+     */
+    private static final String EXTRA_NATIVE_DIRECTSHOW = "torii_native_directshow";
 
     private XServerView xServerView;
     private TouchpadView touchpadView;
@@ -167,10 +179,14 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     private String customWineDebug;
     /** 本次会话是否把汉化补丁的 LocaleEmulator 换成了空桩（换过就要把语言切成日文） */
     private boolean localeEmulatorPatched;
+    /** 启动前游戏兼容处理结果（DLL 覆盖、Siglus 注入包装器等） */
+    private ToriiGameCompat.Result gameCompat = new ToriiGameCompat.Result();
+    /** 自动回退：guest 启动时刻（elapsedRealtime）与正常退出标记。 */
+    private static final long EARLY_TERMINATION_MS = 20000L;
+    private volatile long sessionStartElapsedRealtime;
+    private volatile boolean exiting;
     /** 这次会话是否已经把「游戏窗口尺寸」学进容器配置（只学一次） */
     private boolean learnedGameScreenSize;
-    /** Torii 建容器时的默认分辨率；没学到过的游戏回到这里 */
-    private static final String TORII_DEFAULT_SCREEN_SIZE = "1280x720";
     private DebugDialog debugDialog;
     public int frameRatingWindowId = -1;
 
@@ -308,11 +324,17 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             if (!explicitScreenSize.isEmpty()) {
                 screenInfo = resolveScreenInfo(explicitScreenSize);
             }
-            else if (learnedScreenSize != null) {
+            else if (learnedScreenSize != null && !ToriiScreenPolicy.usesFixedDesktop(gameEngine, engineDir)) {
                 screenInfo = new ScreenInfo(learnedScreenSize);
             }
             else {
-                screenInfo = resolveScreenInfo(resolveDefaultScreenSize(engineDir));
+                screenInfo = resolveScreenInfo(ToriiScreenPolicy.resolveDefaultScreenSize(
+                        gameEngine, engineDir, AppUtils.getScreenWidth(), AppUtils.getScreenHeight()));
+            }
+            String debugScreenSize = readFirstLine(new File(android.os.Environment.getExternalStorageDirectory(), "torii_screensize"));
+            if (debugScreenSize != null && !debugScreenSize.isEmpty()) {
+                screenInfo = resolveScreenInfo(debugScreenSize);
+                android.util.Log.i("ToriiCompat", "debug screenSize override=" + debugScreenSize);
             }
             screenOrientation = launchArgs.getExtra("screenOrientation", screenOrientation);
             swapResolution = launchArgs.getExtra("swapResolution", String.valueOf(swapResolution)).equals("true");
@@ -338,6 +360,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         }
 
         xServer = new XServer(this, screenInfo);
+        xServer.honorSetInputFocus = gameEngine != EngineType.ETHORNELL;
         xServer.setWinHandler(winHandler);
         final boolean[] flags = {false, hasExecutable()};
         xServer.windowManager.addOnWindowModificationListener(new WindowManager.OnWindowModificationListener() {
@@ -347,7 +370,16 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             }
 
             @Override
+            public void onUpdateWindowGeometry(Window window, boolean resized) {
+                // 有些引擎先 map 再挪窗口（例如 NUKITASHI2 映射后才移到 450,235），
+                // 只在 onMapWindow 挪一次会漏掉；每次几何变化都把越界窗口拉回屏幕内。
+                GameWindowMaximizer.moveIntoView(xServer, window);
+            }
+
+            @Override
             public void onMapWindow(Window window) {
+                GameWindowMaximizer.moveIntoView(xServer, window);
+                if (gameCompat != null && gameCompat.needsFullscreenToggle) scheduleForcedFullscreenToggle();
                 if (!flags[0] && window.isRenderable() && !window.getClassName().isEmpty()) {
                     xServerView.getRenderer().setCursorVisible(!preferences.getBoolean("absolute_touch", true));
                     preloaderDialog.closeOnUiThread();
@@ -401,6 +433,11 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     }
 
     private void onStartupFailure(final PreloaderDialog dialog, final Throwable t) {
+        try {
+            ToriiCompatFallback.recordFailure(this, resolveLaunchExe(), String.valueOf(t));
+        }
+        catch (Throwable ignored) {
+        }
         runOnUiThread(() -> {
             if (dialog != null) dialog.close();
             new androidx.appcompat.app.AlertDialog.Builder(this)
@@ -667,6 +704,31 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     private static final int FULLSCREEN_SWEEP_STEPS = 8;
     private static final long FULLSCREEN_SWEEP_INTERVAL_MS = 1800L;
     private boolean fullscreenSweepRunning;
+    private boolean forcedFullscreenScheduled;
+
+    /**
+     * 某些 D3D11 引擎（新版 Artemis）窗口模式下画面全白，按 Alt+Enter 切到全屏后才正常渲染。
+     * 这类游戏启动加载慢（大 pfs 要几十秒），所以在多个时间点重试，直到窗口真正铺满桌面为止。
+     */
+    private void scheduleForcedFullscreenToggle() {
+        if (forcedFullscreenScheduled) return;
+        forcedFullscreenScheduled = true;
+        final long[] delays = {20000L, 30000L, 40000L, 50000L, 60000L, 70000L, 80000L, 95000L, 110000L};
+        for (long delay : delays) {
+            AppUtils.runDelayed(() -> {
+                if (isFinishing() || xServer == null) return;
+                Window main = GameWindowMaximizer.findMainWindow(xServer);
+                if (main == null) return;
+                int sw = xServer.screenInfo.width, sh = xServer.screenInfo.height;
+                // 这个引擎启动时开的是「桌面+12px 窗口边框」的 1932×1092 窗口（比桌面大一圈），
+                // 画面全白；Alt+Enter 切到真正的 1920×1080 全屏后才正常渲染。
+                boolean oversized = main.getWidth() > sw + 2 || main.getHeight() > sh + 2;
+                if (!oversized && GameWindowMaximizer.isFullscreen(xServer)) return;
+                android.util.Log.i("ToriiCompat", "forced fullscreen Alt+Enter win=" + main.getWidth() + "x" + main.getHeight());
+                sendKeyCombo(XKeycode.KEY_ALT_L, XKeycode.KEY_ENTER);
+            }, delay);
+        }
+    }
 
     private void startFullscreenSweep() {
         if (fullscreenSweepRunning || GameWindowMaximizer.isFullscreen(xServer)) return;
@@ -739,8 +801,9 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
     /**
      * 侧栏「全屏」按钮：走 Torii 自己合成层的全屏放大（类似 Magpie：不依赖引擎）。
-     * 只取游戏客户区窗口铺满 16:9 的 X 屏，把 Wine 标题栏/白边框藏掉；物理屏两侧
-     * 黑边和快捷键条保持不变。只进全屏，不提供还原。
+     * 取游戏客户区窗口（必要时从 Wine 外框画布里裁掉标题栏/白边框），等比居中到 X 屏；
+     * 16:9 游戏铺满，4:3 等游戏两侧留黑不拉伸；快捷键条保持左右两侧布局。
+     * 只进全屏，不提供还原。
      */
     private void toggleGuestFullscreen() {
         if (xServerView == null) return;
@@ -762,6 +825,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     }
 
     private void exit() {
+        exiting = true;
         winHandler.stop();
         if (environment != null) environment.stopEnvironmentComponents();
         // 容器会话结束：停止抓取，文件保留供查看
@@ -821,6 +885,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     private void learnGameScreenSize(Window window) {
         if (learnedGameScreenSize) return;
         learnedGameScreenSize = true;
+        // 固定桌面引擎（Artemis / Ethornell / Yu-Ris 等）的窗口尺寸随桌面变化，学了反而会互相打架。
+        if (ToriiScreenPolicy.usesFixedDesktop(gameEngine, resolveGameDir())) return;
 
         int width = window.getWidth();
         int height = window.getHeight();
@@ -849,14 +915,16 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         // 真正的“转区”改由 LC_ALL=ja_JP.UTF-8 交给 wine 自己（效果等价，且不碰 ntdll 内部）。
         File gameDir = resolveGameDir();
         if (gameDir != null) localeEmulatorPatched = LocaleEmulatorCompat.patch(this, gameDir);
-        applyMovieSkipSwitch();
-        if (ToriiCompat.needsBgiMovieNames(gameEngine)) fixMovieFileNames();
+        gameCompat = ToriiGameCompat.prepare(this, container, gameDir, resolveLaunchExe(), gameEngine);
+        ToriiMovieCompat.applyMovieSkipSwitch(resolveGameDir());
+        if (ToriiCompat.needsBgiMovieNames(gameEngine)) ToriiMovieCompat.fixMovieFileNames(resolveGameDir());
 
         // 常用 Windows 运行库（VC++ 7.1 / 11.0 / 12.0 / 14.x、MFC42、MFC71、ATL）。
         // wine 只自带 2005/2010 两代，现在的 x86 小黄油大多是 VS2015+ 编的：缺 MSVCP140 /
         // VCRUNTIME140 时插件 DLL 进不去 DllMain，表现是「窗口建出来、画面永远是黑的」。
         // 装进 drive_c/windows/syswow64，wine 加载原生 DLL 优先，一次装好长期有效；幂等。
         File winDir = new File(rootFS.getRootDir(), RootFS.WINEPREFIX + "/drive_c/windows");
+
         if (!RuntimeDllInstaller.isReady(this, winDir)) {
             if (RuntimeDllInstaller.install(this, winDir)) containerDataChanged = true;
         }
@@ -934,10 +1002,38 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         if (verifyUserRegistry()) containerDataChanged = true;
         if (extractDXWrapperFiles()) containerDataChanged = true;
 
-        if (!wincomponents.equals(container.getExtra("wincomponents"))) {
-            extractWinComponentFiles();
-            container.putExtra("wincomponents", wincomponents);
-            containerDataChanged = true;
+        boolean nativeQuartzMode = "1".equals(new KeyValueSet(wincomponents).get("directshow"));
+        boolean wincomponentsChanged = !wincomponents.equals(container.getExtra("wincomponents"));
+        // 原生 quartz.dll 的真实大小（syswow64/system32）用来校验上次解压是否真的落地；
+        // 旧容器可能 marker 缺失，也可能 prefix 里 quartz 被 wineboot 还原成 builtin。
+        File quartzWow64 = new File(winDir, "syswow64/quartz.dll");
+        File quartz64 = new File(winDir, "system32/quartz.dll");
+        boolean nativeQuartzFilesOk = quartzWow64.isFile() && quartzWow64.length() == NATIVE_QUARTZ_SIZE
+                && quartz64.isFile() && quartz64.length() == NATIVE_QUARTZ_SIZE_64;
+        // ToriiContainerProfile.ensureNativeDirectShow() 在首页就把容器 wincomponents 的
+        // directshow 改成 1 并保存；进入这里时 wincomponents 与 extra 已经相等，原来只按
+        // wincomponents 变化触发提取，已有容器会永远跳过 directshow.tzst 的解压，prefix 里
+        // 仍是 wine builtin quartz（绕到 winegstreamer 后 box64 缺 gstreamer/gtk 死锁）。
+        // 用独立 marker + quartz 文件大小双校验：缺 marker 或大小不符时强制补解压一次；
+        // 切换 directshow=0/1 时 wincomponentsChanged 仍会照常提取并更新 marker。
+        boolean forceNativeDirectShow = nativeQuartzMode
+                && (!"1".equals(container.getExtra(EXTRA_NATIVE_DIRECTSHOW, "")) || !nativeQuartzFilesOk);
+
+        if (wincomponentsChanged || forceNativeDirectShow) {
+            boolean directShowOk = extractWinComponentFiles(forceNativeDirectShow);
+            if (wincomponentsChanged) {
+                container.putExtra("wincomponents", wincomponents);
+                containerDataChanged = true;
+            }
+            // directshow=1 只有解压成功才记 "1"，失败下次启动继续重试；directshow=0 记 "0"，
+            // 这样之后切回 1 仍会重新提取原生 quartz。
+            if (!nativeQuartzMode || directShowOk) {
+                String marker = nativeQuartzMode ? "1" : "0";
+                if (!marker.equals(container.getExtra(EXTRA_NATIVE_DIRECTSHOW, ""))) {
+                    container.putExtra(EXTRA_NATIVE_DIRECTSHOW, marker);
+                    containerDataChanged = true;
+                }
+            }
         }
 
         // 两套 DirectShow 方案互斥：
@@ -946,9 +1042,12 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         //                                否则 CoCreateInstance(CLSID_FilterGraph) 返回 NULL，
         //                                游戏直接崩在 0x515112（已反汇编确认：eax=[this+0xc]==0，
         //                                紧接着 mov ecx,[eax] 读空指针）。
-        boolean nativeQuartzMode = "1".equals(new KeyValueSet(wincomponents).get("directshow"));
         android.util.Log.i("ToriiDS", "wincomponents="+wincomponents
                 +" nativeQuartzMode="+nativeQuartzMode
+                +" forceNativeDirectShow="+forceNativeDirectShow
+                +" nativeDirectShowMarker="+container.getExtra(EXTRA_NATIVE_DIRECTSHOW, "")
+                +" quartzFilesBefore="+nativeQuartzFilesOk
+                +" quartzLen="+quartzWow64.length()+","+quartz64.length()
                 +" containerPrefix="+container.getRootDir().getAbsolutePath());
         // 整包原生时不需要单独注入解码器（会造 pitch 不一致 → 拷贝越界崩溃）
         if (!nativeQuartzMode && installNativeMpegDecoder()) containerDataChanged = true;
@@ -980,6 +1079,11 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             container.putExtra("openAndroidBrowserFromWine", openAndroidBrowserFromWineStr);
             containerDataChanged = true;
         }
+
+        // #110 等精确目标的 rootfs tree 32 位 PE builtins 临时替换 / 非目标恢复。
+        // rootfs 已就绪、Wine 尚未启动（setupXEnvironment 在此之后调用）。
+        ToriiWinePeFixCompat.sync(this, rootFS.getRootDir(),
+            gameCompat != null && gameCompat.wineRootfsPeFix);
 
         if (containerDataChanged) container.saveData();
     }
@@ -1062,6 +1166,15 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 String tz = launchArgs.getOverride("tz", "");
                 if (!tz.isEmpty()) envVars.put("TZ", tz);
             }
+            if (gameCompat != null && (gameCompat.disableBox64Dynarec
+                || gameCompat.wineRootfsPeFix)) {
+                // #112 汉化补丁（Themida 壳 cs2.exe）在 box64 dynarec 下启动即死循环，
+                // 本次启动改用 box64 解释器（较慢）。放在 container/launchArgs 之后覆盖默认 BOX64_DYNAREC=1。
+                envVars.put("BOX64_DYNAREC", "0");
+                File launchExe = resolveLaunchExe();
+                android.util.Log.i("ToriiCompat", "BOX64_DYNAREC=0 for "
+                    + (launchExe != null ? launchExe.getName() : "?"));
+            }
 
             // 日系 Galgame 默认按日文区域跑。
             //
@@ -1085,18 +1198,74 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             // 兜一层：环境变量优先级最高。n,b = 原生优先、加载失败再回退 builtin，不会把游戏卡死。
             String xinputOverride = envVars.get("WINEDLLOVERRIDES");
             envVars.put("WINEDLLOVERRIDES", xinputOverride.isEmpty() ? "xinput9_1_0=n,b" : xinputOverride+";xinput9_1_0=n,b");
+            // user.reg 里的 DllOverrides 在部分容器里读不到，Wine 会退回内置 d3d9 → wined3d/OpenGL，
+            // BGI 等 D3D9 游戏容易在 wined3d 路径上黑屏死锁。选了 DXVK 时用环境变量强制原生 DXVK。
+            if (dxwrapper.equals(DXWrappers.DXVK)) {
+                String cur = envVars.get("WINEDLLOVERRIDES");
+                if (cur == null) cur = "";
+                for (String d3d : new String[]{"d3d8", "d3d9", "d3d10core", "d3d11", "dxgi"}) {
+                    String entry = d3d + "=n,b";
+                    if (!cur.contains(d3d + "=")) cur = cur.isEmpty() ? entry : cur + ";" + entry;
+                }
+                envVars.put("WINEDLLOVERRIDES", cur);
+            }
+            // 原生 version.dll 提供 GetFileVersionInfoByHandle；不少游戏自带 Version.dll 代理会调用它，
+            // Wine 内置版没有这个导出（#22/#45/#46）。RuntimeDllInstaller 已把它放进 syswow64。
+            String versionOv = envVars.get("WINEDLLOVERRIDES");
+            if (versionOv == null || !versionOv.contains("version=")) {
+                envVars.put("WINEDLLOVERRIDES", (versionOv == null || versionOv.isEmpty() ? "" : versionOv + ";") + "version=n,b");
+            }
             if (vmemShim) {
                 String ov = envVars.get("WINEDLLOVERRIDES");
                 envVars.put("WINEDLLOVERRIDES", ov + ";dinput=n,b");
             }
+            if (gameCompat != null) {
+                for (String extra : gameCompat.dllOverrides) {
+                    String cur = envVars.get("WINEDLLOVERRIDES");
+                    if (cur == null) cur = "";
+                    if (!cur.contains(extra)) {
+                        envVars.put("WINEDLLOVERRIDES", cur.isEmpty() ? extra : cur + ";" + extra);
+                    }
+                }
+            }
 
-            // 实验开关：/sdcard/torii_nomovie 存在时禁掉 DirectShow。
+            // 实验开关：/sdcard/torii_nomovie 存在时禁掉 DirectShow；
+            // WillPlus AdvHD #96/#97 开场 OP.DAT 播放崩溃、CATSYSTEM2 #111/#113 movie.int
+            // 经 DirectShow/EVR/VMR9 播放黑屏/白屏卡死，由 ToriiGameCompat 自动设置 skipMovie。
             //
             // 有些 Galgame 在剧情里插 OP/过场动画，走 quartz → DirectShow → 视频渲染器；
-            // 容器里只有 gladio 的 GL，没有 libEGL，渲染器初始化失败就卡在全黑。
-            // 禁掉 quartz 之后 CoCreateInstance 失败，引擎通常按「没有动画」处理直接跳过。
-            if (new File(android.os.Environment.getExternalStorageDirectory(), "torii_nomovie").exists()) {
-                envVars.put("WINEDLLOVERRIDES", envVars.get("WINEDLLOVERRIDES")+";quartz=d;amstream=d;mciqtz32=d");
+            // 禁掉 quartz 之后 CoCreateInstance 失败，引擎通常回退到内部 WMF/纹理或按
+            // 「没有动画」处理，不再卡在全黑/纯白。
+            boolean nomovieFlag = new File(android.os.Environment.getExternalStorageDirectory(), "torii_nomovie").exists();
+            boolean skipMovie = gameCompat != null && gameCompat.skipMovie;
+            boolean disableDirectShow = nomovieFlag || skipMovie;
+            if (disableDirectShow) {
+                android.util.Log.i("ToriiCompat", "DirectShow disabled nomovie=" + nomovieFlag
+                    + " skipMovie=" + skipMovie);
+            }
+            // 原生 quartz 整包模式：prefix 的 DllOverrides 在部分 32 位视图/容器里读不到，
+            // 实测 WSL 原生 quartz + 这组 WINEDLLOVERRIDES 才能让启动视频正常、不再加载
+            // winegstreamer（box64 缺 libgstreamer/libgtk 会死锁）。放在 nomovie 的 d 覆盖之前，
+            // nomovie/skipMovie 开启时由下面的 quartz=d... 接管，不覆盖 d。
+            boolean nativeQuartzEnv = "1".equals(new KeyValueSet(
+                    wincomponents != null ? wincomponents : container.getWinComponents()).get("directshow"));
+            if (nativeQuartzEnv && !disableDirectShow) {
+                String cur = envVars.get("WINEDLLOVERRIDES");
+                if (cur == null) cur = "";
+                for (String dll : new String[]{"amstream", "qasf", "qcap", "qdvd", "qedit", "quartz"}) {
+                    if (cur.contains(dll + "=")) continue;
+                    String entry = dll + "=n,b";
+                    cur = cur.isEmpty() ? entry : cur + ";" + entry;
+                }
+                envVars.put("WINEDLLOVERRIDES", cur);
+            }
+            if (disableDirectShow) {
+                String cur = envVars.get("WINEDLLOVERRIDES");
+                if (cur == null) cur = "";
+                if (!cur.contains("quartz=d;amstream=d;mciqtz32=d")) {
+                    envVars.put("WINEDLLOVERRIDES", (cur.isEmpty() ? "" : cur + ";")
+                        + "quartz=d;amstream=d;mciqtz32=d");
+                }
             }
 
             if (!envVars.has("WINEESYNC")) envVars.put("WINEESYNC", "1");
@@ -1104,7 +1273,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             // 把汉化补丁的 LocaleEmulator 换成空桩后，转区这件事交给 wine：
             // LC_ALL=ja_JP.UTF-8 会让 GetACP() 返回 932，游戏看到的代码页就是日文，
             // 和 LE 想达到的效果一样，但不用碰 ntdll 内部 / 不需要 LEProc 宿主。
-            if (localeEmulatorPatched) {
+            if (localeEmulatorPatched && readDebugLocale() == null) {
                 envVars.put("LC_ALL", "ja_JP.UTF-8");
                 envVars.put("LANG", "ja_JP.UTF-8");
                 envVars.put("TZ", "Asia/Tokyo");
@@ -1149,7 +1318,20 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         }
 
         guestProgramLauncherComponent.setEnvVars(envVars);
-        guestProgramLauncherComponent.setTerminationCallback((status) -> exit());
+        guestProgramLauncherComponent.setTerminationCallback((status) -> {
+            try {
+                long start = sessionStartElapsedRealtime;
+                if (start > 0 && status != 0 && !exiting
+                    && SystemClock.elapsedRealtime() - start < EARLY_TERMINATION_MS) {
+                    ToriiCompatFallback.recordFailure(this, resolveLaunchExe(),
+                        "guest status=" + status);
+                }
+            }
+            catch (Throwable t) {
+                android.util.Log.w("ToriiFallback", "termination record failed: " + t);
+            }
+            exit();
+        });
         environment.addComponent(guestProgramLauncherComponent);
 
         if (isGenerateWineprefix()) {
@@ -1160,6 +1342,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             envVars.putAll(overrideEnvVars);
             overrideEnvVars = null;
         }
+        sessionStartElapsedRealtime = SystemClock.elapsedRealtime();
         environment.startEnvironmentComponents();
 
         winHandler.start();
@@ -1371,7 +1554,16 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
         String ddrawWrapper = dxwrapperConfig[0].get("ddrawWrapper", DXWrappers.WINED3D);
         cacheId += "-"+DXWrappers.VKD3D+"-"+dxwrapperConfig[1].get("version", DefaultVersion.VKD3D)+"-"+ddrawWrapper;
-        boolean changed = !cacheId.equals(container.getExtra("dxwrapper"));
+        File rootDir = rootFS.getRootDir();
+        File windowsDir = new File(rootDir, RootFS.WINEPREFIX+"/drive_c/windows");
+        File dxvkD3D9 = new File(windowsDir, "syswow64/d3d9.dll");
+        // DXVK 的 d3d9.dll 约 3.5MB，Wine 内置版 < 2MB。容器 extra 记录过 cacheId 但文件实际丢失/被还原成
+        // 内置 DLL 时也必须重装 DXVK，否则 D3D9 游戏会走 WineD3D/OpenGL 的路径。
+        boolean dxvkFilesOk = !dxwrapper.equals(DXWrappers.DXVK)
+            || (dxvkD3D9.isFile() && dxvkD3D9.length() > 2000000L);
+        boolean changed = !cacheId.equals(container.getExtra("dxwrapper")) || !dxvkFilesOk;
+        android.util.Log.i("ToriiDX", "dxwrapper="+dxwrapper+" cached="+container.getExtra("dxwrapper")
+            +" changed="+changed+" d3d9Len="+dxvkD3D9.length());
         VKD3DConfigDialog.setEnvVars(dxwrapperConfig[1], envVars);
 
         if (ddrawWrapper.equals(DXWrappers.CNC_DDRAW)) envVars.put("CNC_DDRAW_CONFIG_FILE", "C:\\ProgramData\\cnc-ddraw\\ddraw.ini");
@@ -1379,8 +1571,6 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         if (!changed) return false;
         container.putExtra("dxwrapper", cacheId);
 
-        File rootDir = rootFS.getRootDir();
-        File windowsDir = new File(rootDir, RootFS.WINEPREFIX+"/drive_c/windows");
 
         if (dxwrapper.equals(DXWrappers.WINED3D)) {
             String version = dxwrapperConfig[0].get("version", DefaultVersion.WINED3D);
@@ -1438,10 +1628,18 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         return true;
     }
 
-    private void extractWinComponentFiles() {
+    /**
+     * 按 wincomponents 变化解压/恢复组件文件。
+     *
+     * @param forceNativeDirectShow true 时即使 directshow 新旧值相同，也强制把 directshow=1
+     *                              的原生 quartz 重新解压一遍（补装旧容器）
+     * @return directshow 对应的解压是否成功；未涉及 directshow 时返回 true
+     */
+    private boolean extractWinComponentFiles(boolean forceNativeDirectShow) {
         File rootDir = rootFS.getRootDir();
         File windowsDir = new File(rootDir, RootFS.WINEPREFIX+"/drive_c/windows");
         File systemRegFile = new File(rootDir, RootFS.WINEPREFIX+"/system.reg");
+        boolean directShowOk = true;
 
         try {
             JSONObject wincomponentsJSONObject = new JSONObject(FileUtils.readString(this, "wincomponents/wincomponents.json"));
@@ -1449,12 +1647,17 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             ArrayList<String> builtinDlls = new ArrayList<>();
 
             for (String[] wincomponent : new KeyValueSet(wincomponents)) {
-                if (wincomponent[1].equals(oldWinComponentsIter.next()[1])) continue;
+                String oldValue = oldWinComponentsIter.next()[1];
                 String identifier = wincomponent[0];
+                boolean changed = !wincomponent[1].equals(oldValue);
+                boolean forceDirectShow = forceNativeDirectShow
+                        && "directshow".equals(identifier) && wincomponent[1].equals("1");
+                if (!changed && !forceDirectShow) continue;
                 boolean useNative = wincomponent[1].equals("1");
 
                 if (useNative) {
-                    TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, "wincomponents/"+identifier+".tzst", windowsDir);
+                    boolean extracted = TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, "wincomponents/"+identifier+".tzst", windowsDir);
+                    if ("directshow".equals(identifier)) directShowOk = extracted;
                 }
                 else {
                     JSONObject wincomponentJSONObject = wincomponentsJSONObject.getJSONObject(identifier);
@@ -1478,9 +1681,13 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             }
 
             if (!builtinDlls.isEmpty()) restoreBuiltinDllFiles(builtinDlls.toArray(new String[0]));
-            WineUtils.overrideWinComponentDlls(this, container, wincomponents);
+            WineUtils.overrideWinComponentDlls(this, container, wincomponents,
+                    forceNativeDirectShow ? "directshow" : null);
         }
-        catch (JSONException e) {}
+        catch (JSONException e) {
+            directShowOk = false;
+        }
+        return directShowOk;
     }
 
     private void restoreBuiltinDllFiles(final String... dlls) {
@@ -1526,12 +1733,18 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     private String resolveLaunchLocale() {
         String lc = launchArgs != null ? launchArgs.getOverride("lcAll", "") : "";
         if (lc == null) lc = "";
+        boolean debugOverride = false;
         if (lc.isEmpty()) {
             String debugLocale = readDebugLocale();
-            if (debugLocale != null) lc = debugLocale;
+            if (debugLocale != null) {
+                lc = debugLocale;
+                debugOverride = true;
+            }
         }
-        if (lc.isEmpty() || localeEmulatorPatched) lc = ToriiCompat.localeForGame(gameEngine, resolveLaunchExe());
-        if (localeEmulatorPatched) lc = "ja_JP.UTF-8";
+        if (lc.isEmpty() || (localeEmulatorPatched && !debugOverride)) {
+            lc = ToriiCompat.localeForGame(gameEngine, resolveLaunchExe());
+        }
+        if (localeEmulatorPatched && !debugOverride) lc = "ja_JP.UTF-8";
         return lc == null ? "" : lc;
     }
 
@@ -1567,6 +1780,18 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         }
 
         if (execPath != null) {
+            if (gameCompat != null && gameCompat.preferredExeFile != null
+                && gameCompat.preferredExeFile.isFile() && container != null) {
+                String preferredDos = WineUtils.unixToDOSPath(gameCompat.preferredExeFile.getAbsolutePath(), container);
+                if (preferredDos != null && !preferredDos.isEmpty()) execPath = preferredDos;
+            }
+            if (gameCompat != null && gameCompat.hasWrapper()) {
+                String wrapperDos = WineUtils.unixToDOSPath(gameCompat.wrapperFile.getAbsolutePath(), container);
+                if (wrapperDos != null && !wrapperDos.isEmpty()) {
+                    execPath = wrapperDos;
+                    execArgs = " " + gameCompat.wrapperArgs + execArgs;
+                }
+            }
             String execDir = FileUtils.getDirname(execPath);
             String filename = FileUtils.getName(execPath);
             int dotIndex, spaceIndex;
@@ -1577,7 +1802,13 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             // 路径/exe 名超出当前 locale 代码页时，用 ASCII 符号链接兜底，避免 WinHandler 把
             // 简体字等转成 '?' 导致 ShellExecute 找不到 exe。
             if (container != null) {
-                String[] alias = ToriiLaunchAlias.prepare(container, execPath, resolveLaunchLocale());
+                // #120 的 BoxedApp 包装 exe 在 ACP=936 下仍会把非 ASCII 目录名按错误代码页
+                // 转成宽字符（C:\Galgame\近月 -> ﾝ・ﾂ），导致打开 Boxfile/缺文件；强制走
+                // ASCII 目录别名，配合 ToriiGameDataCompat 的 game22.exe 别名启动。
+                boolean forceAsciiDir = localeEmulatorPatched
+                    || ToriiGameDataCompat.isNearMoonWrapper(resolveLaunchExe());
+                String[] alias = ToriiLaunchAlias.prepare(container, execPath, resolveLaunchLocale(),
+                    forceAsciiDir);
                 if (alias != null) {
                     execDir = alias[0];
                     filename = alias[1];
@@ -1634,55 +1865,6 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         int width = AppUtils.getScreenWidth();
         int height = AppUtils.getScreenHeight();
         return new ScreenInfo(width - (width % 2), height - (height % 2));
-    }
-
-    /** 未指定分辨率时的默认 X 屏尺寸；椎名里緒按 RIO.INI 的原生窗口尺寸（通常是 1920x1080）。 */
-    private String resolveDefaultScreenSize(File gameDir) {
-        if (gameEngine == EngineType.SHIINARIO && gameDir != null) {
-            String nativeSize = readRioWindowSize(gameDir);
-            if (nativeSize != null) return nativeSize;
-        }
-        return TORII_DEFAULT_SCREEN_SIZE;
-    }
-
-    private String readRioWindowSize(File gameDir) {
-        try {
-            File ini = new File(gameDir, "RIO.INI");
-            if (!ini.isFile()) return null;
-            byte[] raw = FileUtils.read(ini);
-            if (raw == null) return null;
-            String text;
-            try {
-                text = new String(raw, java.nio.charset.Charset.forName("Shift_JIS"));
-            }
-            catch (Exception e) {
-                text = new String(raw, java.nio.charset.StandardCharsets.UTF_8);
-            }
-            int w = 0, h = 0;
-            for (String line : text.split("\n")) {
-                String trimmed = line.trim();
-                if (trimmed.length() > 12 && trimmed.regionMatches(true, 0, "WindowWidth=", 0, 12)) {
-                    try { w = Integer.parseInt(trimmed.substring(12).trim()); } catch (Exception ignored) {}
-                }
-                else if (trimmed.length() > 13 && trimmed.regionMatches(true, 0, "WindowHeight=", 0, 13)) {
-                    try { h = Integer.parseInt(trimmed.substring(13).trim()); } catch (Exception ignored) {}
-                }
-            }
-            if (w < ScreenInfo.MIN_WIDTH || h < ScreenInfo.MIN_HEIGHT) return null;
-            int longSide = Math.max(AppUtils.getScreenWidth(), AppUtils.getScreenHeight());
-            int shortSide = Math.min(AppUtils.getScreenWidth(), AppUtils.getScreenHeight());
-            if (longSide > 0 && shortSide > 0 && (w > longSide || h > shortSide)) {
-                float scale = Math.min((float)longSide / w, (float)shortSide / h);
-                w = Math.max(ScreenInfo.MIN_WIDTH, (int)Math.floor(w * scale));
-                h = Math.max(ScreenInfo.MIN_HEIGHT, (int)Math.floor(h * scale));
-            }
-            if ((w & 1) != 0) w--;
-            if ((h & 1) != 0) h--;
-            return w + "x" + h;
-        }
-        catch (Throwable ignored) {
-            return null;
-        }
     }
 
     public void setWinComponents(String wincomponents) {
@@ -1745,131 +1927,23 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         if (new File(sd, "torii_ddraw_no3d").exists()) wanted = "no3d";
         else if (new File(sd, "torii_ddraw_gl").exists()) wanted = "gl";
 
-        if (wanted.equals(container.getExtra("wined3dRenderer2", ""))) return;
-
         File userRegFile = new File(rootFS.getRootDir(), RootFS.WINEPREFIX+"/user.reg");
         try (WineRegistryEditor registryEditor = new WineRegistryEditor(userRegFile)) {
-            registryEditor.setStringValue("Software\\Wine\\Direct3D", "renderer", wanted);
+            // 32 位进程的 HKCU\Software 会走 WOW64 重定向；只写 64 位视图时
+            // syswow64 的 wined3d 读不到 renderer，退回 GL 并卡在 GL 上下文创建。
+            String[] keys = {"Software\\Wine\\Direct3D", "Software\\Wow6432Node\\Wine\\Direct3D"};
+            for (String key : keys) {
+                String current = registryEditor.getStringValue(key, "renderer", "");
+                if (wanted.equals(current)) continue;
+                registryEditor.setStringValue(key, "renderer", wanted);
+                android.util.Log.i("ToriiDS", "wined3d renderer " + key + " " + current + " -> " + wanted);
+            }
         }
-        container.putExtra("wined3dRenderer2", wanted);
-        container.saveData();
-        android.util.Log.i("ToriiDS", "wined3d renderer = " + wanted);
     }
 
-    /** 原生 quartz.dll（Win7）在 syswow64 里的字节数。 */
+    /** 原生 quartz.dll（Win7）在 syswow64 / system32 里的字节数。 */
     private static final long NATIVE_QUARTZ_SIZE = 1328128L;
-
-    /** 是不是 MOVIE 目录里的视频后缀（ISO 里被压成 8.3 短名的那些）。 */
-    private static boolean isMovieFile(String lowerName) {
-        return lowerName.endsWith(".mpg") || lowerName.endsWith(".mpeg")
-            || lowerName.endsWith(".wmv") || lowerName.endsWith(".avi");
-    }
-
-    /**
-     * 「跳过过场动画」开关：/sdcard/torii_skip_movie 存在时，把 MOVIE 目录里的
-     * 视频文件临时改名加 .off，引擎发现文件不在就不进 DirectShow。
-     * 注意：本作引擎会先建 VMR 再问尺寸，所以这个开关对它无效（留着给别的游戏）。
-     */
-    private void applyMovieSkipSwitch() {
-        File gameDir = resolveGameDir();
-        if (gameDir == null || !gameDir.isDirectory()) return;
-
-        boolean skip = new File(android.os.Environment.getExternalStorageDirectory(), "torii_skip_movie").exists();
-        File movieDir = new File(gameDir, "MOVIE");
-        if (!movieDir.isDirectory()) movieDir = gameDir;
-
-        File[] files = movieDir.listFiles();
-        if (files == null) return;
-
-        int changed = 0;
-        for (File file : files) {
-            String name = file.getName();
-            String lower = name.toLowerCase(java.util.Locale.ENGLISH);
-            if (skip) {
-                if (isMovieFile(lower)) {
-                    if (file.renameTo(new File(movieDir, name + ".off"))) changed++;
-                }
-            }
-            else if (lower.endsWith(".off")) {
-                String base = name.substring(0, name.length() - 4).toLowerCase(java.util.Locale.ENGLISH);
-                if (isMovieFile(base)) {
-                    if (file.renameTo(new File(movieDir, name.substring(0, name.length() - 4)))) changed++;
-                }
-            }
-        }
-        if (changed > 0) {
-            android.util.Log.i("ToriiMovie", (skip ? "skipped " : "restored ") + changed + " movie files in " + movieDir);
-        }
-    }
-
-    /**
-     * 把 ISO 里被压成 8.3 的动画文件名还原成游戏真正要找的名字。
-     *
-     * <p>真机日志实锤：引擎调用 <code>FilterGraph2_RenderFile("movie/WitchParade_OP.mpg")</code>，
-     * 文件不存在（0x80070002）→ graph 里没有源 → VMR 输入引脚是空的 →
-     * 引擎一问 <code>GetNativeVideoSize</code> 就在 quartz 里解引用崩掉。
-     *
-     * <p>setup.exe（Inno Setup）的清单里写的是
-     * <code>{src}\Input\movie\WitchParade_OP.mpg</code>、<code>WitchParade_ED_1st_arisa.mpg</code>……
-     * 但 ISO 的 9660 主记录只有 <code>WITCHPAR.MPG</code> / <code>WITCHPA2..9.MPG</code> 这种 8.3 名，
-     * 我们用 ISO 直装没走过 setup.exe，名字就没被还原。
-     *
-     * <p>映射靠字节数定，不猜：最大的是 OP，两组各 4 个相同大小的分别是 ED_1st / ED_2nd
-     * （同组内容完全相同，组内怎么对都行）。用软链接，1.8GB 不占第二份空间。
-     */
-    private void fixMovieFileNames() {
-        File gameDir = resolveGameDir();
-        if (gameDir == null || !gameDir.isDirectory()) return;
-
-        File srcDir = new File(gameDir, "MOVIE");
-        if (!srcDir.isDirectory()) srcDir = gameDir;
-        File dstDir = new File(gameDir, "movie");
-
-        File op = new File(dstDir, "WitchParade_OP.mpg");
-        if (op.isFile()) return;
-
-        File[] all = srcDir.listFiles();
-        if (all == null) return;
-
-        ArrayList<File> vids = new ArrayList<>();
-        for (File f : all) {
-            if (!f.isFile()) continue;
-            String n = f.getName().toLowerCase(java.util.Locale.ENGLISH);
-            if (isMovieFile(n))
-                vids.add(f);
-        }
-        if (vids.size() < 5) return;
-
-        vids.sort((a, b) -> Long.compare(b.length(), a.length()));
-
-        final String[] ed1 = {"WitchParade_ED_1st_arisa.mpg", "WitchParade_ED_1st_azuki.mpg",
-                              "WitchParade_ED_1st_carol.mpg", "WitchParade_ED_1st_sasya.mpg"};
-        final String[] ed2 = {"WitchParade_ED_2nd_arisa.mpg", "WitchParade_ED_2nd_azuki.mpg",
-                              "WitchParade_ED_2nd_carol.mpg", "WitchParade_ED_2nd_sasya.mpg"};
-
-        if (!dstDir.isDirectory() && !dstDir.mkdirs()) return;
-
-        int made = 0;
-        made += linkMovie(vids.get(0), new File(dstDir, "WitchParade_OP.mpg"));
-        for (int i = 0; i < 4 && 1 + i < vids.size(); i++)
-            made += linkMovie(vids.get(1 + i), new File(dstDir, ed1[i]));
-        for (int i = 0; i < 4 && 5 + i < vids.size(); i++)
-            made += linkMovie(vids.get(5 + i), new File(dstDir, ed2[i]));
-
-        android.util.Log.i("ToriiMovie", "movie names restored: " + made + " links in " + dstDir
-                + " (op=" + vids.get(0).getName() + ")");
-    }
-
-    /** 先试软链接（省 1.8GB），不支持就退回重命名。 */
-    private int linkMovie(File source, File target) {
-        target.delete();
-        try {
-            android.system.Os.symlink(source.getAbsolutePath(), target.getAbsolutePath());
-            return 1;
-        }
-        catch (Throwable ignored) {}
-        return source.renameTo(target) ? 1 : 0;
-    }
+    private static final long NATIVE_QUARTZ_SIZE_64 = 1572352L;
 
     /**
      * 只把 MPEG-1 的三个 DirectShow 类换成原生实现，图和渲染器仍是 wine 的。
@@ -2124,6 +2198,9 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
     /** 这次要跑的 exe 文件；快捷方式与 exec_path 两条路都认。 */
     private File resolveLaunchExe() {
+        if (gameCompat != null && gameCompat.preferredExeFile != null && gameCompat.preferredExeFile.isFile()) {
+            return gameCompat.preferredExeFile;
+        }
         Intent intent = getIntent();
         String execPath = intent != null ? intent.getStringExtra("exec_path") : null;
         if (execPath != null && !execPath.isEmpty()) return new File(execPath);
@@ -2270,7 +2347,11 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
         if (!lastModified.equals(container.getExtra("userRegLastModified"))) {
             try (WineRegistryEditor registryEditor = new WineRegistryEditor(userRegFile)) {
-                registryEditor.removeKey("Software\\Wow6432Node\\Wine", true);
+                // 以前整棵删 Software\Wow6432Node\Wine，会把刚写入的 32 位 DllOverrides
+                // （原生 DirectShow 的 native,builtin）一起清掉，导致 32 位游戏退回 builtin
+                // quartz/winegstreamer。保留 DllOverrides，只清旧的 Direct3D 子键
+                // （每次启动 forceWined3dSoftwareRenderer 会重新写入）。
+                registryEditor.removeKey("Software\\Wow6432Node\\Wine\\Direct3D", true);
             }
 
             container.putExtra("userRegLastModified", lastModified);

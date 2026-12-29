@@ -252,6 +252,19 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
             windowMaterial.setUniformFloat(windowMaterial.uniforms.noAlpha, !transparent ? 1.0f : 0.0f);
             windowMaterial.setUniformFloatArray(windowMaterial.uniforms.xform, tmpXForm1);
             windowMaterial.setUniformBool(windowMaterial.uniforms.flipY, texture.isFlipY());
+            float u0 = 0f, v0 = 0f, u1 = 1f, v1 = 1f;
+            if (fullscreenTransformation != null && fullscreenTransformation.sourceWidth > 0 && drawable.width > 0 && drawable.height > 0) {
+                u0 = (float)fullscreenTransformation.sourceX / drawable.width;
+                v0 = (float)fullscreenTransformation.sourceY / drawable.height;
+                u1 = (float)(fullscreenTransformation.sourceX + fullscreenTransformation.sourceWidth) / drawable.width;
+                v1 = (float)(fullscreenTransformation.sourceY + fullscreenTransformation.sourceHeight) / drawable.height;
+                if (texture.isFlipY()) {
+                    float t = v0;
+                    v0 = 1f - v1;
+                    v1 = 1f - t;
+                }
+            }
+            windowMaterial.setUniformVec4(windowMaterial.uniforms.uvRect, u0, v0, u1, v1);
 
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, quadVertices.count());
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0);
@@ -307,6 +320,21 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
         return Drawable.fromBitmap(bitmap);
     }
 
+    private static final class LeafWindowInfo {
+        final Window window;
+        final int x, y, depth;
+        final boolean offscreen;
+        final long area;
+        LeafWindowInfo(Window window, int x, int y, int depth, boolean offscreen) {
+            this.window = window;
+            this.x = x;
+            this.y = y;
+            this.depth = depth;
+            this.offscreen = offscreen;
+            this.area = (long)window.getWidth() * window.getHeight();
+        }
+    }
+
     private void updateScene() {
         try (XLock lock = xServer.lock(XServer.Lockable.WINDOW_MANAGER, XServer.Lockable.DRAWABLE_MANAGER)) {
             clearFullscreenTransformations(xServer.windowManager.rootWindow);
@@ -324,31 +352,73 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
     }
 
     /**
-     * 全屏/无边框模式：只取最大的叶子渲染窗口（实际游戏客户区，Wine 的标题栏/边框父窗跳过），
-     * 用 fill 变换铺满整个 X 屏（X 屏仍是 16:9，画面不会变形），把标题栏/白边框藏掉。
-     * 即使没点全屏按钮，只要某个叶子窗口本身已经几乎铺满 X 屏（≥90%），也自动去掉外框。
+     * 全屏/无边框模式：取游戏实际显示在屏幕上的叶子窗口（Wine 的客户区往往被 XComposite
+     * 标成 offscreen，真正的画布是带标题栏的外框窗口；此时按客户区位置裁掉外框），
+     * 等比居中到 X 屏，去掉标题栏和白边框，也不拉伸 4:3 画面。
+     * 即使没点全屏按钮，只要窗口本身已经几乎铺满 X 屏（≥90%），也自动去掉外框。
      */
     private boolean collectFullscreenFillWindow() {
-        Window[] best = new Window[1];
-        int[] bestPos = new int[2];
-        long[] bestArea = new long[1];
-        findFullscreenLeafWindow(xServer.windowManager.rootWindow,
-            xServer.windowManager.rootWindow.getX(), xServer.windowManager.rootWindow.getY(),
-            best, bestPos, bestArea);
-        if (best[0] == null) return false;
-        Window target = best[0];
+        ArrayList<LeafWindowInfo> leaves = new ArrayList<>();
+        Window root = xServer.windowManager.rootWindow;
+        collectLeafWindows(root, root.getX(), root.getY(), 0, leaves);
+
+        LeafWindowInfo target = null;
+        for (LeafWindowInfo leaf : leaves) {
+            if (leaf.offscreen) continue;
+            if (target == null || leaf.depth > target.depth
+                    || (leaf.depth == target.depth && leaf.area >= target.area)) {
+                target = leaf;
+            }
+        }
+        if (target == null) return false;
+        Window window = target.window;
         if (!forceWindowsFullscreen) {
             if (!autoBorderless) return false;
             int sw = xServer.screenInfo.width;
             int sh = xServer.screenInfo.height;
-            if (target.getWidth() * 10 < sw * 9 || target.getHeight() * 10 < sh * 9) return false;
+            if (window.getWidth() * 10 < sw * 9 || window.getHeight() * 10 < sh * 9) return false;
+        }
+
+        Drawable content = window.getContent();
+        if (content == null) return false;
+        int cropX = 0, cropY = 0, cropW = content.width, cropH = content.height;
+        // 被 XComposite 重定向的客户区窗口给出真实客户区矩形；从外框画布里裁出它。
+        LeafWindowInfo client = null;
+        for (LeafWindowInfo leaf : leaves) {
+            if (!leaf.offscreen || leaf == target) continue;
+            if (leaf.x < target.x || leaf.y < target.y) continue;
+            if (leaf.x + leaf.window.getWidth() > target.x + window.getWidth()) continue;
+            if (leaf.y + leaf.window.getHeight() > target.y + window.getHeight()) continue;
+            if (client == null || leaf.area > client.area) client = leaf;
+        }
+        if (client != null) {
+            int cw = client.window.getWidth(), ch = client.window.getHeight();
+            int cx = client.x - target.x, cy = client.y - target.y;
+            if (cw > 0 && ch > 0 && cw * 100 >= window.getWidth() * 70 && ch * 100 >= window.getHeight() * 70) {
+                cropX = Math.max(0, cx);
+                cropY = Math.max(0, cy);
+                cropW = Math.min(cw, content.width - cropX);
+                cropH = Math.min(ch, content.height - cropY);
+            }
         }
         FullscreenTransformation transformation = new FullscreenTransformation();
-        transformation.fill(xServer.screenInfo);
-        target.setFullscreenTransformation(transformation);
-        boolean transparent = target.attributes.isTransparent() || target.isLayered();
-        renderableWindows.add(new RenderableWindow(target.getContent(), bestPos[0], bestPos[1], transparent, transformation));
+        transformation.fit(xServer.screenInfo, cropX, cropY, cropW, cropH);
+        window.setFullscreenTransformation(transformation);
+        boolean transparent = window.attributes.isTransparent() || window.isLayered();
+        renderableWindows.add(new RenderableWindow(content, target.x, target.y, transparent, transformation));
         return true;
+    }
+
+    private void collectLeafWindows(Window window, int x, int y, int depth, ArrayList<LeafWindowInfo> out) {
+        boolean candidate = window != xServer.windowManager.rootWindow
+            && window.attributes.isViewable() && window.isRenderable() && !window.isDesktopWindow();
+        if (candidate && !hasRenderableDescendant(window)) {
+            Drawable content = window.getContent();
+            if (content != null) out.add(new LeafWindowInfo(window, x, y, depth, content.isOffscreenStorage()));
+        }
+        for (Window child : window.getChildren()) {
+            collectLeafWindows(child, child.getX() + x, child.getY() + y, depth + 1, out);
+        }
     }
 
     private boolean hasRenderableDescendant(Window window) {
@@ -359,23 +429,6 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
         return false;
     }
 
-    private void findFullscreenLeafWindow(Window window, int x, int y, Window[] best, int[] bestPos, long[] bestArea) {
-        boolean candidate = window != xServer.windowManager.rootWindow
-            && window.attributes.isViewable() && window.isRenderable() && !window.isDesktopWindow();
-        if (candidate && !hasRenderableDescendant(window)) {
-            long area = (long)window.getWidth() * window.getHeight();
-            if (best[0] == null || area >= bestArea[0]) {
-                best[0] = window;
-                bestPos[0] = x;
-                bestPos[1] = y;
-                bestArea[0] = area;
-            }
-        }
-        for (Window child : window.getChildren()) {
-            findFullscreenLeafWindow(child, child.getX() + x, child.getY() + y, best, bestPos, bestArea);
-        }
-    }
-
     private void rebuildFullscreenMappings() {
         ArrayList<FullscreenMapping> mappings = new ArrayList<>();
         for (RenderableWindow window : renderableWindows) {
@@ -383,7 +436,8 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
             if (transform == null || transform.width <= 0 || transform.height <= 0) continue;
             if (window.content == null || window.content.width <= 0 || window.content.height <= 0) continue;
             mappings.add(new FullscreenMapping(transform.x, transform.y, transform.width, transform.height,
-                window.rootX, window.rootY, window.content.width, window.content.height));
+                window.rootX + transform.sourceX, window.rootY + transform.sourceY,
+                transform.sourceWidth, transform.sourceHeight));
         }
         fullscreenMappings = mappings.toArray(new FullscreenMapping[0]);
     }

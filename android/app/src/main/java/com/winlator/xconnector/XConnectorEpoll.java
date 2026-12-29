@@ -70,6 +70,7 @@ public class XConnectorEpoll {
     @Keep
     private void handleExistingConnection(Object tag) {
         ConnectedClient client = (ConnectedClient)tag;
+        if (client == null) return;
         XInputStream inputStream = client.getInputStream();
 
         try {

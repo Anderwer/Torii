@@ -39,7 +39,8 @@ public final class ToriiLibrary {
         "unins", "uninst", "setup", "install", "update", "updater", "patch",
         "crack", "keygen", "config", "setting", "option", "dxsetup", "dxwebsetup",
         "vcredist", "vc_redist", "dotnet", "redist", "delete", "remove",
-        "register", "activator", "readme", "manual"
+        "register", "activator", "readme", "manual",
+        "autoupdate", "filechk", "authtool", "delfile", "torii_"
     };
 
     /** C 盘根下不可能是「游戏安装目录」的名字（小写，等值或前缀匹配）。 */
@@ -204,22 +205,30 @@ public final class ToriiLibrary {
         Collections.sort(out, new Comparator<ExeCandidate>() {
             @Override
             public int compare(ExeCandidate a, ExeCandidate b) {
-                // 0) 根目录的 startup.exe / start.exe / launch.exe：部分日系 Galgame 的标准启动器。
+                // 0) 汉化版主程序（-chs/_chs/_cn/中文 等后缀）优先于同目录的日文原版
+                boolean ca = isChinesePatchedExe(a);
+                boolean cb = isChinesePatchedExe(b);
+                if (ca != cb) return ca ? -1 : 1;
+                // 1) 名字与游戏名相关的优先（例如「華は短し…_claude.exe」应压过 startup.exe）
+                boolean ma = !hint.isEmpty() && normalize(a.baseName).contains(hint);
+                boolean mb = !hint.isEmpty() && normalize(b.baseName).contains(hint);
+                if (ma != mb) return ma ? -1 : 1;
+                // 2) 根目录的 startup.exe / start.exe / launch.exe：部分日系 Galgame 的标准启动器。
                 //    注意 KiriKiri 等游戏的 launch/launch.exe 只是子目录里的配置工具，不能抢主程序。
                 boolean sa = isStartupLauncher(a);
                 boolean sb = isStartupLauncher(b);
                 if (sa != sb) return sa ? -1 : 1;
-                // 1) 汉化版主程序（-chs/_chs/中文 等后缀）优先于同目录的日文原版
-                boolean ca = isChinesePatchedExe(a);
-                boolean cb = isChinesePatchedExe(b);
-                if (ca != cb) return ca ? -1 : 1;
-                // 2) 名字与游戏名相关的优先
-                boolean ma = !hint.isEmpty() && normalize(a.baseName).contains(hint);
-                boolean mb = !hint.isEmpty() && normalize(b.baseName).contains(hint);
-                if (ma != mb) return ma ? -1 : 1;
-                // 3) 体积大的优先（主程序通常比配置工具大）
+                // 3) 免 DVD/破解版主程序优先于原版（汉化包常同时放两份）
+                boolean ka = isCrackedExe(a);
+                boolean kb = isCrackedExe(b);
+                if (ka != kb) return ka ? -1 : 1;
+                // 4) Launcher/BootStrap/StartUpTool 等外壳程序排后（但不能直接删掉：有的游戏只有它）
+                boolean la = isAuxiliaryLauncher(a);
+                boolean lb = isAuxiliaryLauncher(b);
+                if (la != lb) return la ? 1 : -1;
+                // 5) 体积大的优先（主程序通常比配置工具大）
                 if (a.size != b.size) return a.size > b.size ? -1 : 1;
-                // 4) 浅层优先
+                // 5) 浅层优先
                 if (a.depth != b.depth) return a.depth < b.depth ? -1 : 1;
                 return a.relativePath.compareToIgnoreCase(b.relativePath);
             }
@@ -234,12 +243,25 @@ public final class ToriiLibrary {
         return base.equals("startup") || base.equals("start") || base.equals("launch");
     }
 
-    /** 汉化版可执行文件优先（如 game-chs.exe / game_chs.exe / 带“汉化/中文”字样）。 */
+    /** 汉化版可执行文件优先（如 game-chs.exe / game_chs.exe / game_cn.exe / 带“汉化/中文”字样）。 */
     private static boolean isChinesePatchedExe(ExeCandidate c) {
         String base = stripExtension(c.baseName).toLowerCase(Locale.ROOT);
         if (base.contains("汉化") || base.contains("中文")) return true;
         String compact = base.replaceAll("[-_.\\s]", "");
-        return compact.endsWith("chs") || compact.endsWith("zhcn");
+        return compact.endsWith("chs") || compact.endsWith("zhcn") || compact.endsWith("cn");
+    }
+
+    /** 免 DVD / 破解版主程序优先。 */
+    private static boolean isCrackedExe(ExeCandidate c) {
+        String base = stripExtension(c.baseName).toLowerCase(Locale.ROOT);
+        return base.contains("_ckr") || base.contains("_crack") || base.contains("cracked")
+            || base.contains("免dvd") || base.contains("nodvd") || base.contains("免cd");
+    }
+
+    private static boolean isAuxiliaryLauncher(ExeCandidate c) {
+        String base = stripExtension(c.baseName).toLowerCase(Locale.ROOT);
+        return base.equals("launcher") || base.equals("bootstrap") || base.equals("startuptool")
+            || base.equals("autoupdate") || base.equals("filechk") || base.equals("authtool");
     }
 
     private static void collectExe(File dir, String prefix, List<ExeCandidate> out, int depth, int maxDepth) {

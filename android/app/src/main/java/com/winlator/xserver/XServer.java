@@ -48,6 +48,8 @@ public class XServer {
     private WinHandler winHandler;
     private final EnumMap<Lockable, ReentrantLock> locks = new EnumMap<>(Lockable.class);
     private boolean relativeMouseMovement = false;
+    /** 是否按 X11 协议正确处理 SetInputFocus（BGI/Ethornell 开启会字体初始化死锁，故由入口按引擎设置）。 */
+    public boolean honorSetInputFocus = false;
 
     public XServer(XServerDisplayActivity activity, ScreenInfo screenInfo) {
         this.activity = activity;

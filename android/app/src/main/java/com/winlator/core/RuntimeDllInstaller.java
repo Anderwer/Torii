@@ -1,6 +1,7 @@
 package com.winlator.core;
 
 import android.content.Context;
+import android.content.res.AssetFileDescriptor;
 import android.content.res.AssetManager;
 import android.util.Log;
 
@@ -19,7 +20,7 @@ import java.util.List;
  * 表现就是"窗口建出来但永远不画第一帧，全黑"。这套 DLL 直接放进
  * {@code drive_c/windows/syswow64}，wine 的加载顺序里原生 DLL 优先，装一次就长期有效。
  *
- * <p>幂等：已经存在且大小一致的文件跳过；整批都齐了就直接返回，不再碰文件系统。
+ * <p>幂等：已经存在且大小与 asset 一致的文件跳过；整批都齐了就直接返回，不再碰文件系统。
  */
 public final class RuntimeDllInstaller {
     private static final String TAG = "ToriiRuntimes";
@@ -36,7 +37,8 @@ public final class RuntimeDllInstaller {
             if (names == null) continue;
             for (String name : names) {
                 File target = new File(new File(windowsDir, dir), name);
-                if (!target.isFile()) return false;
+                long assetSize = assetLength(context, ASSET_ROOT + "/" + dir + "/" + name);
+                if (assetSize <= 0 || !target.isFile() || target.length() != assetSize) return false;
             }
         }
         return true;
@@ -54,10 +56,11 @@ public final class RuntimeDllInstaller {
 
             for (String name : names) {
                 File target = new File(targetDir, name);
-                long assetSize = assetLength(context, dir + "/" + name);
-                if (target.isFile() && (assetSize <= 0 || target.length() == assetSize)) continue;
-                if (!copyAsset(context, dir + "/" + name, target)) {
-                    Log.w(TAG, "copy failed: " + dir + "/" + name);
+                String assetPath = ASSET_ROOT + "/" + dir + "/" + name;
+                long assetSize = assetLength(context, assetPath);
+                if (target.isFile() && assetSize > 0 && target.length() == assetSize) continue;
+                if (!copyAsset(context, assetPath, target)) {
+                    Log.w(TAG, "copy failed: " + assetPath);
                     continue;
                 }
                 wrote = true;
@@ -82,8 +85,20 @@ public final class RuntimeDllInstaller {
     }
 
     private static long assetLength(Context context, String path) {
-        try (InputStream in = context.getAssets().open(path)) {
-            return in.available();
+        AssetManager assets = context.getAssets();
+        try (AssetFileDescriptor fd = assets.openFd(path)) {
+            long length = fd.getLength();
+            if (length >= 0) return length;
+        }
+        catch (IOException ignored) {
+            // 压缩 asset 不能以 fd 打开，退回读流计数。
+        }
+        try (InputStream in = assets.open(path)) {
+            long total = 0;
+            byte[] buffer = new byte[8192];
+            int len;
+            while ((len = in.read(buffer)) > 0) total += len;
+            return total;
         }
         catch (IOException e) {
             return -1;
@@ -91,18 +106,23 @@ public final class RuntimeDllInstaller {
     }
 
     private static boolean copyAsset(Context context, String path, File target) {
-        File tmp = new File(target.getPath() + ".part");
+        File tmp = new File(target.getPath() + ".torii_part");
+        FileUtils.delete(tmp);
         try (InputStream in = context.getAssets().open(path);
              FileOutputStream out = new FileOutputStream(tmp)) {
             byte[] buffer = new byte[8192];
             int len;
             while ((len = in.read(buffer)) > 0) out.write(buffer, 0, len);
         }
-        catch (IOException e) {
+        catch (Throwable e) {
+            Log.w(TAG, "copy asset failed " + path + ": " + e);
             FileUtils.delete(tmp);
             return false;
         }
-        FileUtils.delete(target);
-        return tmp.renameTo(target);
+        target.setWritable(true);
+        if (!FileUtils.delete(target)) Log.w(TAG, "delete old failed: " + target);
+        boolean ok = tmp.renameTo(target);
+        if (!ok) Log.w(TAG, "rename failed: " + tmp.getName() + " -> " + target + " exists=" + target.exists());
+        return ok;
     }
 }

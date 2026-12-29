@@ -135,6 +135,7 @@ public class InputDeviceManager implements Pointer.OnPointerMotionListener, Keyb
 
     @Override
     public void onPointerButtonPress(Pointer.Button button) {
+        updatePointWindow();
         if (xServer.isRelativeMouseMovement()) {
             WinHandler winHandler = xServer.getWinHandler();
             int wheelDelta = button == Pointer.Button.BUTTON_SCROLL_UP ? MOUSE_WHEEL_DELTA : (button == Pointer.Button.BUTTON_SCROLL_DOWN ? -MOUSE_WHEEL_DELTA : 0);
@@ -166,6 +167,7 @@ public class InputDeviceManager implements Pointer.OnPointerMotionListener, Keyb
 
     @Override
     public void onPointerButtonRelease(Pointer.Button button) {
+        updatePointWindow();
         if (xServer.isRelativeMouseMovement()) {
             WinHandler winHandler = xServer.getWinHandler();
             winHandler.mouseEvent(MouseEventFlags.getFlagFor(button, false), 0, 0, 0);
@@ -173,7 +175,12 @@ public class InputDeviceManager implements Pointer.OnPointerMotionListener, Keyb
         else {
             Bitmask eventMask = createPointerEventMask();
             Window grabWindow = xServer.grabManager.getWindow();
-            Window window = grabWindow == null || xServer.grabManager.isOwnerEvents() ? pointWindow.getAncestorWithEventMask(eventMask) : null;
+            // 抓取期间 ownerEvents=false 时，松开必须按 BUTTON_RELEASE 事件掩码投递给抓取窗口的监听者。
+            // 旧实现拿 PointerMotion 掩码去问抓取监听者是否感兴趣：监听者没订阅指针移动时（例如
+            // Escu:de 的 haison_cn.exe 窗口），ButtonRelease 会被静默丢弃，游戏只收到按下收不到松开，
+            // 表现为「标题能高亮悬停但怎么点都没反应」。
+            Window window = grabWindow != null && !xServer.grabManager.isOwnerEvents()
+                    ? null : pointWindow.getAncestorWithEventId(Event.BUTTON_RELEASE);
 
             if (grabWindow != null || window != null) {
                 Window eventWindow = window != null ? window : grabWindow;
@@ -185,7 +192,7 @@ public class InputDeviceManager implements Pointer.OnPointerMotionListener, Keyb
                 short[] localPoint = eventWindow.rootPointToLocal(x, y);
                 Window child = eventWindow.isAncestorOf(pointWindow) ? pointWindow : null;
                 ButtonRelease buttonRelease = new ButtonRelease(button.code(), xServer.windowManager.rootWindow, eventWindow, child, x, y, localPoint[0], localPoint[1], eventMask);
-                sendEvent(window, eventMask, buttonRelease);
+                sendEvent(eventWindow, Event.BUTTON_RELEASE, buttonRelease);
             }
 
             if (xServer.pointer.getButtonMask().isEmpty() && xServer.grabManager.isReleaseWithButtons()) {
