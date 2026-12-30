@@ -39,6 +39,10 @@ public class PEParser {
         public String ProductName = "";
         public String ProductVersion = "";
         public String SpecialBuildprivate = "";
+        /** 版本信息 StringTable 的语言 ID（如 0x0804 简体中文、0x0411 日文）；无则 0。 */
+        public int languageId;
+        /** 是否存在 0804（简体中文）版本的 StringTable，用来识别汉化补丁 exe。 */
+        public boolean hasSimplifiedChineseTable;
     }
 
     private interface ImageResourceEntry {}
@@ -426,6 +430,17 @@ public class PEParser {
         return null;
     }
 
+    /** StringTable 的 key 形如 {@code 080404b0}，前四位是语言 ID、后四位是代码页。 */
+    private static int parseLanguageId(String tableKey) {
+        if (tableKey == null || tableKey.length() < 4) return 0;
+        try {
+            return Integer.parseInt(tableKey.substring(0, 4), 16);
+        }
+        catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
     public static FileVersionInfo getFileVersionInfo(File peFile) {
         if (!peFile.isFile()) return null;
 
@@ -446,6 +461,11 @@ public class PEParser {
             final String englishLangID = "0409";
             FileVersionInfo fileVersionInfo = new FileVersionInfo();
             for (StringTable stringTable : versionInfo.stringFileInfo.stringTables) {
+                int langId = parseLanguageId(stringTable.key);
+                if (langId != 0) {
+                    if (fileVersionInfo.languageId == 0) fileVersionInfo.languageId = langId;
+                    if (langId == 0x0804) fileVersionInfo.hasSimplifiedChineseTable = true;
+                }
                 // 不能只读 0409：汉化/日文 exe 的版本信息表往往是 0804（简体中文）或 0411（日文），
                 // 以前会被整个跳过，ProductName 读成空串，靠它识别汉化补丁/写注册表键名都不生效。
                 {

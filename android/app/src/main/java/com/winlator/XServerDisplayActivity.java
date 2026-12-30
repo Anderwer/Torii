@@ -52,6 +52,7 @@ import com.winlator.torii.ToriiEngineDetector;
 import com.winlator.torii.ToriiGameCompat;
 import com.winlator.torii.ToriiGameDataCompat;
 import com.winlator.torii.ToriiLaunchAlias;
+import com.winlator.torii.ToriiLocaleEnv;
 import com.winlator.torii.ToriiMovieCompat;
 import com.winlator.torii.ToriiScreenPolicy;
 import com.winlator.torii.ToriiWinePeFixCompat;
@@ -1162,7 +1163,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 envVars.putAll(launchArgs.getExtra("envVars"));
                 // 语言环境/时区单独覆盖，不影响其它环境变量
                 lcOverride = launchArgs.getOverride("lcAll", "");
-                if (!lcOverride.isEmpty()) envVars.put("LC_ALL", lcOverride);
+                if (!lcOverride.isEmpty()) ToriiLocaleEnv.apply(envVars, lcOverride);
                 String tz = launchArgs.getOverride("tz", "");
                 if (!tz.isEmpty()) envVars.put("TZ", tz);
             }
@@ -1189,8 +1190,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 // 其余仍按日文跑，保证 CP932 路径可读。
                 String forcedLocale = readDebugLocale();
                 lcOverride = forcedLocale != null ? forcedLocale : ToriiCompat.localeForGame(gameEngine, resolveLaunchExe());
-                envVars.put("LC_ALL", lcOverride);
-                envVars.put("LANG", lcOverride);
+                ToriiLocaleEnv.apply(envVars, lcOverride);
                 android.util.Log.i("ToriiCompat", "locale="+lcOverride+" engine="+gameEngine);
             }
             // XInput9_1_0 空桩（见 setupWineSystemFiles 的说明）。注册表 DllOverrides 在部分 prefix
@@ -1274,8 +1274,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             // LC_ALL=ja_JP.UTF-8 会让 GetACP() 返回 932，游戏看到的代码页就是日文，
             // 和 LE 想达到的效果一样，但不用碰 ntdll 内部 / 不需要 LEProc 宿主。
             if (localeEmulatorPatched && readDebugLocale() == null) {
-                envVars.put("LC_ALL", "ja_JP.UTF-8");
-                envVars.put("LANG", "ja_JP.UTF-8");
+                ToriiLocaleEnv.apply(envVars, "ja_JP.UTF-8");
                 envVars.put("TZ", "Asia/Tokyo");
             }
 

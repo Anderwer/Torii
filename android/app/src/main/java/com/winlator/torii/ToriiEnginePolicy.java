@@ -19,7 +19,8 @@ public final class ToriiEnginePolicy {
      */
     private static final String SIMPLIFIED_MARKERS =
         "汉们这说为过还进发觉现实际从对开团体网组视书长门问题风飞让认识计划电话请谢谁语读听讲买爱鸟马东车乐经样么"
-        + "牵绊闪吕纸术华龙图线战云愿织仪";
+        + "牵绊闪吕纸术华龙图线战云愿织仪补简译复运关应单双击删库导归护链变边选换录视频绘错败绩备软盘载权"
+        + "费发布转载说明反馈检测验证签驱动网络连接设备设置选项价格免费错误";
 
     /** 这次启动用哪个 locale；目前只有「中文汉化」和默认日文两种。 */
     public static String localeForGame(EngineType engine, File exe) {
@@ -38,12 +39,12 @@ public final class ToriiEnginePolicy {
             }
             return "ja_JP.UTF-8";
         }
-        // WillPlus AdvHD #96/#97 的剧本含 Shift-JIS 日文资源文件名（如 E_由希江_AL.PNA），
-        // 引擎用 CP_THREAD_ACP 转换，必须 ACP=932；否则资源找不到、剧情正文空白。
-        // 中文正文由 hook.dll 的 UTF-8 路径渲染，不依赖 zh_CN，所以不能被中文 exe 名误判。
-        if (exe != null && ToriiWillPlusCompat.isWillPlusGame(exe.getParentFile(), exe)) {
-            return "ja_JP.UTF-8";
-        }
+        // WillPlus AdvHD：Script.arc 是 CP932 日文时（含 hook.dll/MyHook 机翻）必须
+        // ja_JP 保证资源路径；Script.arc 已替换成 GBK 中文脚本时反而需要 zh_CN。
+        // 由 Script.arc GameInfo 的标题编码统一判断，不能只看中文 exe 名。
+        String willPlusLocale = ToriiWillPlusCompat.localeForGame(
+            exe != null ? exe.getParentFile() : null, exe);
+        if (willPlusLocale != null) return willPlusLocale;
         return looksChinesePatched(exe) ? "zh_CN.UTF-8" : "ja_JP.UTF-8";
     }
 
@@ -58,8 +59,12 @@ public final class ToriiEnginePolicy {
             int dot = lower.lastIndexOf('.');
             String base = dot > 0 ? lower.substring(0, dot) : lower;
             if (base.endsWith("chs") || base.contains("-chs") || base.contains("_chs")
-                || base.endsWith("_cn") || base.endsWith("-cn")
-                || base.contains("汉化") || base.contains("中文")
+                || base.contains(".chs")
+                || base.endsWith("_cn") || base.endsWith("-cn") || base.endsWith("_zh")
+                || base.endsWith("-zh") || base.contains("zh_cn") || base.contains("zh-cn")
+                || base.contains("zhcn") || base.contains("_gbk") || base.contains("gb2312")
+                || base.contains("simplified") || base.contains("简体") || base.contains("简中")
+                || base.contains("官中") || base.contains("汉化") || base.contains("中文")
                 // AI 机翻补丁常用 gpt/sonnet/deepseek/_ai 命名，文本是中文。
                 || base.endsWith("_ai") || base.contains("_gpt") || base.contains("gpt4o")
                 || base.contains("claude") || base.contains("sonnet") || base.contains("deepseek")) {
@@ -73,23 +78,23 @@ public final class ToriiEnginePolicy {
             }
             File dir = exe.getParentFile();
             if (dir != null) {
-                if (new File(dir, "patch.chs").isFile()) return true;
-                // FAVORITE HD 汉化补丁附带 _StartGameZH.bat（通过 FVPLoaderGui 以中文区域启动）。
-                if (new File(dir, "_StartGameZH.bat").isFile()) return true;
-                // 有些汉化补丁不改 exe 名字，而是放一个同名 _cn.dll / _chs.dll 由引擎加载。
-                if (new File(dir, base + "_cn.dll").isFile()
-                    || new File(dir, base + "_chs.dll").isFile()) return true;
+                if (dirHasChinesePatchFiles(dir, base)) return true;
                 String dirName = dir.getName();
                 if (dirName.contains("汉化") || dirName.contains("中文")
-                    || dirName.contains("机翻") || dirName.contains("翻译")) return true;
+                    || dirName.contains("简体") || dirName.contains("简中")
+                    || dirName.contains("官中") || dirName.contains("机翻")
+                    || dirName.contains("翻译")) return true;
             }
         }
         catch (Throwable ignored) {}
         try {
             PEParser.FileVersionInfo info = PEParser.getFileVersionInfo(exe);
             if (info != null) {
-                String text = (info.ProductName == null ? "" : info.ProductName)
-                    + (info.FileDescription == null ? "" : info.FileDescription);
+                if (info.hasSimplifiedChineseTable) return true;
+                String text = nz(info.Comments) + nz(info.CompanyName) + nz(info.FileDescription)
+                    + nz(info.FileVersion) + nz(info.InternalName) + nz(info.LegalCopyright)
+                    + nz(info.LegalTrademarks) + nz(info.OriginalFilename) + nz(info.PrivateBuild)
+                    + nz(info.ProductName) + nz(info.ProductVersion) + nz(info.SpecialBuildprivate);
                 for (int i = 0; i < SIMPLIFIED_MARKERS.length(); i++) {
                     char c = SIMPLIFIED_MARKERS.charAt(i);
                     // 「体」也是日文常用字（本体/体験版），不能单独作为简体判据。
@@ -98,6 +103,44 @@ public final class ToriiEnginePolicy {
             }
         }
         catch (Throwable ignored) {}
+        return false;
+    }
+
+    private static String nz(String s) {
+        return s == null ? "" : s;
+    }
+
+    /**
+     * 扫描游戏根目录的补丁标记（大小写不敏感，兼容 Linux 的大小写敏感文件系统）：
+     * patch.chs / patch_cn / _StartGameZH.bat / 同名 _chs.dll/_cn.dll/_zh.dll 等。
+     */
+    private static boolean dirHasChinesePatchFiles(File dir, String base) {
+        String[] names = dir.list();
+        if (names == null) return false;
+        String baseLower = base == null ? "" : base.toLowerCase(Locale.ROOT);
+        for (String name : names) {
+            if (name == null) continue;
+            String lower = name.toLowerCase(Locale.ROOT);
+            if (lower.equals("patch.chs") || lower.equals("patch_cn")
+                || lower.equals("patch_zh") || lower.equals("patch_gbk")
+                || lower.equals("_startgamezh.bat")) {
+                return true;
+            }
+            if (!lower.endsWith(".dll")) continue;
+            if (!baseLower.isEmpty()
+                && (lower.equals(baseLower + "_cn.dll")
+                    || lower.equals(baseLower + "_chs.dll")
+                    || lower.equals(baseLower + "_zh.dll")
+                    || lower.equals(baseLower + "_gbk.dll"))) {
+                return true;
+            }
+            if (lower.endsWith("_chs.dll") || lower.endsWith("-chs.dll")
+                || lower.endsWith("_cn.dll") || lower.endsWith("-cn.dll")
+                || lower.endsWith("_zh.dll") || lower.endsWith("-zh.dll")
+                || lower.contains("汉化")) {
+                return true;
+            }
+        }
         return false;
     }
 

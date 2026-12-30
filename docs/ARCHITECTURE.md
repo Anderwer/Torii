@@ -101,19 +101,19 @@ Torii 是「Android 上的 Galgame 启动器」：上层是 Compose 游戏库，
 
 | 项目 | 数值 |
 |---|---:|
-| Java/Kotlin 文件 | 403 |
-| 源码行 | 60,501 |
+| Java/Kotlin 文件 | 404 |
+| 源码行 | 60,758 |
 | `res/` 文件 | 178 |
 | release APK（code-only） | ~24.0 MB |
 
 启动前游戏兼容处理由 `torii/ToriiGameCompat` 编排（入口 Activity 负责调用一次兼容编排并同步 rootfs 兼容状态；
 纯格式解析工具放在 `torii/compat/`，不依赖 Context/Container/View/XServer），按职责拆到：
-- `ToriiFontSetup`（系统/游戏字体与别名）、`ToriiCompatAssets`（BGI.gdb / 代理检测 / 注入器部署）
+- `ToriiFontSetup`（系统/游戏字体与别名；把 rootfs `/usr/share/fonts` 真实 Windows family 字体以 `Z:\usr\share\fonts\...` 显式注册进 HKLM Fonts，读取 TTC 首个 face 的本地化 family/full name，中文字体替换优先用真实 SimSun/SimHei/Microsoft YaHei）、`ToriiLocaleEnv`（统一写入 `LC_ALL`/`LANG`/`LC_CTYPE`/`LANGUAGE`）、`ToriiCompatAssets`（BGI.gdb / 代理检测 / 注入器部署）
 - `ToriiMinoriCompat`（genesis 注册表与 exe 补丁）、`ToriiSiglusCompat`（补丁合并与注入包装器）
-- `ToriiEnigmaCompat`（对外入口）与 `compat/ToriiEvbArchive`、`compat/ToriiAplib`（EVB 虚拟文件提取、根目录独立 EVB `update.pck` 覆盖解包/改名、aPLib 解压）
+- `ToriiEnigmaCompat`（对外入口）与 `compat/ToriiEvbArchive`、`compat/ToriiAplib`（EVB 虚拟文件提取、允许补出磁盘缺失的 `.dll` 但不覆盖已有 DLL、根目录独立 EVB `update.pck` 覆盖解包/改名、aPLib 解压）
 - `ToriiNekuraCompat`（Nekura_CHS.dll 已知补丁）、`ToriiAnimalxPanicCompat`（#47 松散虚拟文件部署）
 - `ToriiGameDataCompat`（`GameData/System/config.txt` 引擎配置；按 32MB+ + 同目录 config + `ToriiPeFacts.hasBoxedAppFooter` 识别 BoxedApp 包装 exe，旧精确文件名仅回退，非 ASCII 名幂等建 `game22.exe`/`torii_game22.exe` ASCII 别名；`isNearMoonWrapper` 保留为兼容别名）
-- `ToriiWillPlusCompat`（WillPlus AdvHD #96/#97 注册表预设）、`ToriiRegistryFile`（字节安全的 .reg 读写/修复）
+- `ToriiWillPlusCompat`（通用 WillPlus/ensemble AdvHD：从 `Script.arc` GameInfo 解析标题与 GBK/CP932 脚本语言，决定 zh_CN/ja_JP、按标题幂等写入双视图启动注册表预设并触发 skipMovie；保留 #96/#97 兜底）、`ToriiRegistryFile`（字节安全的 .reg 读写/修复）
 - `ToriiKiriKiriSaveCompat`（KiriKiri savedata/system.dat 窗口缩放修复）
 - `ToriiDc4Compat`（对外入口）与 `compat/ToriiXp3Transformer`（#49 patch.xp3 预变换与 version.dll 代理禁用）
 - `ToriiBgiCompat`（对外入口）与 `compat/ToriiRar5Reader`（正式 1.0 RAR5 补丁存储解析、流式提取与旧 `BGI.sdb`/`BGI.kdb` 一次性备份；候选按通用路径关键词与大小/mtime 排序，必须通过三条目结构/CRC 校验；`isFormalChsExe` 以大小 149,906,944B + CRC32 `3ed25132` 内容指纹识别正式中文 exe）

@@ -149,6 +149,7 @@ public final class ToriiFontSetup {
             }
             if (cjkSource != null) removeCjkAliasLinks(fontsDir);
             removeAliasFontRegistrations(container);
+            if (rootfsDir != null) registerRootfsFonts(container, rootfsDir);
             ensureFontSubstitutes(container);
             if (linked > 0) {
                 Log.i(TAG, "linked " + linked + " system font(s) into " + fontsDir);
@@ -373,13 +374,58 @@ public final class ToriiFontSetup {
         catch (Throwable ignored) {}
     }
 
-    /** 读取 TTF/OTF name 表的 family / full name（英文优先），用于注册到 Wine Fonts。 */
+    /**
+     * 把 rootfs /usr/share/fonts 里的真实 Windows famliy 字体（simhei/simsun/msyh/
+     * mingliu/msgothic 等）用 Wine Z: 路径显式注册进 HKLM Fonts。之前只依赖 Wine 的
+     * fontconfig 扫描，不同 Android ROM/调试环境选中的 family 和 charset 不稳定；
+     * 显式注册后，汉化补丁按「黑体/微软雅黑/新宋体/ＭＳ ゴシック」取字体时能稳定命中
+     * 对应的中/日文字体文件，GDI DC 的 font_code_page 也更可预测。
+     */
+    private static void registerRootfsFonts(Container container, File rootfsDir) {
+        if (container == null || rootfsDir == null) return;
+        File regFile = new File(container.getRootDir(), ".wine/system.reg");
+        File dir = new File(rootfsDir, "usr/share/fonts");
+        if (!regFile.isFile() || !dir.isDirectory()) return;
+        File[] files = dir.listFiles();
+        if (files == null) return;
+        java.util.ArrayList<String> names = new java.util.ArrayList<>();
+        java.util.ArrayList<String> values = new java.util.ArrayList<>();
+        for (File font : files) {
+            if (font == null || !font.isFile()) continue;
+            String lower = font.getName().toLowerCase(Locale.ROOT);
+            if (!lower.endsWith(".ttf") && !lower.endsWith(".ttc") && !lower.endsWith(".otf")) continue;
+            if (font.length() > 40L * 1024 * 1024) continue;
+            String winPath = "Z:\\usr\\share\\fonts\\" + font.getName();
+            for (String name : readFontFamilyNames(font)) {
+                names.add(name + " (TrueType)");
+                values.add(winPath);
+            }
+        }
+        if (names.isEmpty()) return;
+        boolean ok = ToriiRegistryFile.setStringValues(regFile,
+            "Software\\Microsoft\\Windows NT\\CurrentVersion\\Fonts",
+            names.toArray(new String[0]), values.toArray(new String[0]));
+        if (ok) Log.i(TAG, "registered " + names.size() + " rootfs font family name(s)");
+    }
+
+    /**
+     * 读取 TTF/OTF/TTC（首个 face）name 表的 family / full name，保留英文和本地化名称
+     * （如 Microsoft YaHei + 微软雅黑 / SimHei + 黑体），便于按 Windows 原字体名或中文名命中。
+     */
     private static java.util.Set<String> readFontFamilyNames(File font) {
         java.util.LinkedHashSet<String> names = new java.util.LinkedHashSet<>();
-        java.util.LinkedHashMap<Integer, String> preferred = new java.util.LinkedHashMap<>();
         try (java.io.RandomAccessFile raf = new java.io.RandomAccessFile(font, "r")) {
             if (raf.length() < 12) return names;
             raf.seek(0);
+            byte[] lead = new byte[16];
+            int leadLen = raf.read(lead);
+            long fontStart = 0;
+            if (leadLen >= 16 && lead[0] == 't' && lead[1] == 't' && lead[2] == 'c' && lead[3] == 'f') {
+                long firstOffset = ((lead[12] & 0xffL) << 24) | ((lead[13] & 0xffL) << 16)
+                    | ((lead[14] & 0xffL) << 8) | (lead[15] & 0xffL);
+                if (firstOffset < raf.length()) fontStart = firstOffset;
+            }
+            raf.seek(fontStart);
             byte[] head = new byte[12];
             raf.readFully(head);
             int numTables = ((head[4] & 0xff) << 8) | (head[5] & 0xff);
@@ -406,7 +452,6 @@ public final class ToriiFontSetup {
                 int p = 6 + i * 12;
                 if (p + 12 > table.length) break;
                 int platform = ((table[p] & 0xff) << 8) | (table[p + 1] & 0xff);
-                int language = ((table[p + 4] & 0xff) << 8) | (table[p + 5] & 0xff);
                 int nameId = ((table[p + 6] & 0xff) << 8) | (table[p + 7] & 0xff);
                 int length = ((table[p + 8] & 0xff) << 8) | (table[p + 9] & 0xff);
                 int offset = ((table[p + 10] & 0xff) << 8) | (table[p + 11] & 0xff);
@@ -422,13 +467,9 @@ public final class ToriiFontSetup {
                 }
                 s = s.trim();
                 if (s.isEmpty() || s.length() > 80) continue;
-                boolean english = language == 0x409;
-                String prev = preferred.get(nameId);
-                if (prev == null || (english && !prev.startsWith("!"))) {
-                    preferred.put(nameId, english ? s : "!" + s);
-                }
+                names.add(s);
+                if (names.size() >= 24) break;
             }
-            for (String v : preferred.values()) names.add(v.startsWith("!") ? v.substring(1) : v);
         }
         catch (Throwable ignored) {}
         return names;
@@ -440,7 +481,7 @@ public final class ToriiFontSetup {
             String[] values = new String[FONT_SUBSTITUTES.length];
             for (int i = 0; i < FONT_SUBSTITUTES.length; i++) {
                 names[i] = FONT_SUBSTITUTES[i][0];
-                values[i] = FONT_SUBSTITUTES[i][1];
+                values[i] = resolveFontSubstitute(container, names[i], FONT_SUBSTITUTES[i][1]);
             }
             for (String regName : new String[]{"user.reg", "system.reg"}) {
                 File regFile = new File(container.getRootDir(), ".wine/" + regName);
@@ -457,5 +498,34 @@ public final class ToriiFontSetup {
             }
         }
         catch (Throwable ignored) {}
+    }
+
+    /** 有真实 Windows family 字体时优先映射到它，避免 Android Noto CJK 的 charset/字面差异。 */
+    private static String resolveFontSubstitute(Container container, String name, String fallback) {
+        if (container == null || name == null) return fallback;
+        if (name.equals("SimSun") || name.equals("NSimSun")
+            || name.equals("宋体") || name.equals("新宋体")) {
+            if (hasRootfsFont(container, "simsun.ttc")) return "SimSun";
+        }
+        else if (name.equals("SimHei") || name.equals("黑体")) {
+            if (hasRootfsFont(container, "simhei.ttf")) return "SimHei";
+        }
+        else if (name.equals("Microsoft YaHei") || name.equals("Microsoft YaHei UI")
+            || name.equals("微软雅黑")) {
+            if (hasRootfsFont(container, "msyh.ttc")) return "Microsoft YaHei";
+        }
+        return fallback;
+    }
+
+    private static boolean hasRootfsFont(Container container, String name) {
+        try {
+            File rootDir = container.getRootDir();
+            File rootfsDir = rootDir.getParentFile() != null
+                ? rootDir.getParentFile().getParentFile() : null;
+            return rootfsDir != null && new File(new File(rootfsDir, "usr/share/fonts"), name).isFile();
+        }
+        catch (Throwable t) {
+            return false;
+        }
     }
 }

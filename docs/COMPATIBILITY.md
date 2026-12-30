@@ -41,6 +41,12 @@
   exe ≥32MB、末尾为 `CA FE BA BE` 时识别为 BoxedApp 包装，优先选体积最大的该 exe；旧精确文件名
   仅兼容回退。非 ASCII 名幂等建 `game22.exe` / `torii_game22.exe` ASCII 硬链接别名；配置三键
   （`BitBltMode=4`/`StartupBltDialog=0`/`StartupSizeCheckDialog=0`）对任意命中引擎修补并备份。
+- **WillPlus/ensemble AdvHD 通用规则（`ToriiWillPlusCompat`）**：读取 `Script.arc` 前 16KB 的
+  Lua `ensemble` 常量与后续标题字符串，按标题字节在 CP932 下的半角假名比例判断 GBK 中文脚本
+  （zh_CN）还是 CP932 日文脚本/外部 Hook 翻译（ja_JP）；按解析标题写入
+  `Software\WillPlus\ensemble\<title>` 与 `Wow6432Node` 视图 26 项启动预设，并统一 skipMovie。
+- **EVB 虚拟文件缺失 DLL（`ToriiEvbArchive`）**：除数据文件外，允许解出目标目录中不存在的
+  `.dll`（如 MyHook.dll 等汉化 Hook DLL），绝不覆盖已有 DLL，仍跳过 `.exe`。
 - **.NET SRL `d3d9.dll` 代理（`ToriiSrlCompat`）**：所有游戏通用检测根目录 `d3d9.dll` 是否
   PE 导入 `mscoree.dll`（`ToriiPeFacts.hasNetSrlProxy`），命中时幂等改名
   `d3d9.dll.torii_srl_off` 并追加 `mscoree=d`；普通 native d3d9 不处理。
@@ -71,6 +77,14 @@
 
 ### 区域设置与启动路径（locale 兼容）
 
+- 所有 locale 环境统一由 `ToriiLocaleEnv` 写入 `LC_ALL`/`LANG`/`LC_CTYPE`/`LANGUAGE`，保证 Wine NLS、
+  CRT 与 UI 语言一致。
+- 汉化补丁识别除文件名/目录/补丁 DLL 标记外，PE 版本信息只要存在 `0804` StringTable 或任意版本字段
+  含简体专用字即判为中文补丁；补丁标记文件检查大小写不敏感，覆盖 `patch.chs/patch_cn/x_startgamezh`
+  与同名/常见 `_chs/_cn/_zh/_gbk` DLL。
+- 字体层把 rootfs `/usr/share/fonts` 的 SimHei/SimSun/Microsoft YaHei/MingLiU/MS Gothic 等真实字体
+  以 Wine `Z:\usr\share\fonts\...` 注册进 HKLM Fonts（支持 TTC 首个 face 与本地化 family 名），
+  中文字体替换表优先映射到这些真实字体，减少 Android Noto CJK charset/回退差异。
 - 旧 Windows 游戏用 ANSI 代码页（ACP）访问路径/脚本：日文原版需要 CP932（`ja_JP.UTF-8`），
   汉化补丁需要 GBK（`zh_CN.UTF-8`）。`ToriiEnginePolicy.localeForGame` 按 exe 名
   （`-chs/_chs/chs/_cn/-cn/汉化/中文/zhcn/_ai/gpt/gpt4o/claude/sonnet/deepseek`）、`patch.chs`、目录名（含汉化/中文/机翻/翻译）和 PE/文件名简体专用字标记判断是否汉化版；

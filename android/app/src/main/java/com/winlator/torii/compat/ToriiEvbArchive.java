@@ -83,15 +83,22 @@ public final class ToriiEvbArchive {
             for (Node node : nodes) {
                 if (node.type != NODE_FILE || node.path == null || node.path.isEmpty()) continue;
                 String lower = node.path.toLowerCase(Locale.ROOT);
-                if (lower.endsWith(".exe") || lower.endsWith(".dll")) continue;
+                if (lower.endsWith(".exe")) continue;
                 if (node.originalSize <= 0 || node.originalSize > MAX_OUTPUT_BYTES) continue;
                 File target = ToriiCompatIo.resolveInside(outDir, node.path);
                 if (target == null) {
                     Log.w(TAG, "unsafe EVB node path: " + node.path);
                     continue;
                 }
-                if (target.isFile() && target.length() >= node.originalSize) continue;
-                if (target.isDirectory()) continue;
+                if (lower.endsWith(".dll")) {
+                    // Hook/翻译 DLL（如 MyHook.dll）可能只存在于 EVB 虚拟文件系统；
+                    // 只补磁盘缺失的，绝不覆盖游戏已有 DLL。
+                    if (target.exists() || target.isDirectory()) continue;
+                }
+                else {
+                    if (target.isFile() && target.length() >= node.originalSize) continue;
+                    if (target.isDirectory()) continue;
+                }
                 if (extractNode(raf, exeLen, node, target)) extracted++;
             }
             return extracted;
