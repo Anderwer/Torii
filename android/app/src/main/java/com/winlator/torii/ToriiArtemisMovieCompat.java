@@ -27,7 +27,7 @@ import java.util.Locale;
  * 所在目录的 {@code movie/}（大小写不敏感），只处理文件头前 4 字节为 ASF magic
  * {@code 30 26 B2 75} 的 {@code *.dat}：首次启动把原文件改名保留为 {@code *.torii_orig}
  * （重名时追加序号，不复制大文件），再原子写入 1,692B 的 tiny AVI 资源；已是 tiny AVI 时
- * 跳过，文件缺失不报错。普通非 ASF {@code .dat} 不会被当作视频替换。失败只记日志，不影响启动。
+ * 跳过，文件缺失不报错。普通非 ASF 且非 MPEG-PS 的 {@code .dat} 不会被当作视频替换。失败只记日志，不影响启动。
  */
 public final class ToriiArtemisMovieCompat {
     private static final String TAG = "ToriiArtemisMovie";
@@ -38,6 +38,8 @@ public final class ToriiArtemisMovieCompat {
     private static final String BACKUP_SUFFIX = ".torii_orig";
     private static final String TEMP_SUFFIX = ".torii_tmp";
     private static final byte[] ASF_MAGIC = {0x30, 0x26, (byte) 0xB2, 0x75};
+    private static final byte[] MPEG_PS_MAGIC = {0x00, 0x00, 0x01, (byte) 0xBA};
+    private static final long MIN_MPEG_DAT_BYTES = 128L * 1024;
     private static final String MOVIE_DIR_NAME = "movie";
 
     private ToriiArtemisMovieCompat() {}
@@ -77,11 +79,36 @@ public final class ToriiArtemisMovieCompat {
                     String lower = f.getName().toLowerCase(Locale.ROOT);
                     if (!lower.endsWith(".dat")) continue;
                     boolean alreadyTiny = isSameFile(f, tiny);
-                    if (!alreadyTiny && !hasAsfMagic(f)) continue;
+                    if (!alreadyTiny && !hasAsfMagic(f) && !isMpegPsVideoDat(f)) continue;
                     String key = pathKey(f);
                     if (!candidatePaths.add(key)) continue;
                     candidates.add(new Candidate(f, movieDir));
                     ensureDir(dirObjects, counts, movieDir);
+                }
+            }
+            // 根目录 MPEG-PS 视频数据（如 AdvHD 的 OP.dat / END_SHORT*.dat）同样换成
+            // tiny AVI：设备/box64 下原生 DirectShow 播放会崩溃或返回空对象，快进到
+            // 影片事件时触发空指针；保留 *.torii_orig 备份。
+            List<File> rootDirs = new ArrayList<>();
+            LinkedHashSet<String> rootSeen = new LinkedHashSet<>();
+            addRootDir(gameDir, rootDirs, rootSeen);
+            if (launchExe != null && launchExe.getParentFile() != null) {
+                addRootDir(launchExe.getParentFile(), rootDirs, rootSeen);
+            }
+            for (File rootDir : rootDirs) {
+                File[] files = rootDir.listFiles();
+                if (files == null) continue;
+                Arrays.sort(files, (a, b) -> a.getName().compareToIgnoreCase(b.getName()));
+                for (File f : files) {
+                    if (f == null || !f.isFile()) continue;
+                    String lower = f.getName().toLowerCase(Locale.ROOT);
+                    if (!lower.endsWith(".dat")) continue;
+                    boolean alreadyTiny = isSameFile(f, tiny);
+                    if (!alreadyTiny && !hasAsfMagic(f) && !isMpegPsVideoDat(f)) continue;
+                    String key = pathKey(f);
+                    if (!candidatePaths.add(key)) continue;
+                    candidates.add(new Candidate(f, rootDir));
+                    ensureDir(dirObjects, counts, rootDir);
                 }
             }
 
@@ -164,6 +191,30 @@ public final class ToriiArtemisMovieCompat {
             if (!f.getName().equalsIgnoreCase(MOVIE_DIR_NAME)) continue;
             String key = pathKey(f);
             if (seen.add(key)) dirs.add(f);
+        }
+    }
+
+    private static void addRootDir(File base, List<File> dirs, LinkedHashSet<String> seen) {
+        if (base == null || !base.isDirectory()) return;
+        String key = pathKey(base);
+        if (seen.add(key)) dirs.add(base);
+    }
+
+    private static boolean isMpegPsVideoDat(File file) {
+        if (file == null || !file.isFile() || file.length() < MIN_MPEG_DAT_BYTES) return false;
+        byte[] head = new byte[MPEG_PS_MAGIC.length];
+        try (FileInputStream in = new FileInputStream(file)) {
+            int read = 0;
+            while (read < head.length) {
+                int n = in.read(head, read, head.length - read);
+                if (n < 0) return false;
+                read += n;
+            }
+            return head[0] == MPEG_PS_MAGIC[0] && head[1] == MPEG_PS_MAGIC[1]
+                && head[2] == MPEG_PS_MAGIC[2] && head[3] == MPEG_PS_MAGIC[3];
+        }
+        catch (Throwable t) {
+            return false;
         }
     }
 

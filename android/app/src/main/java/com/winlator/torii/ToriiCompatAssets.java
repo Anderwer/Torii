@@ -19,6 +19,8 @@ public final class ToriiCompatAssets {
     private static final String BGI_HOOK_PATCHER_NAME = "bgi_chs_patcher.exe";
     private static final String BGI_HOOK_HELPER_ASSET = "compat/bgi_chs_helper.dll";
     private static final String BGI_HOOK_HELPER_NAME = "bgi_chs_helper.dll";
+    private static final String GDI_CP_HELPER_ASSET = "compat/torii_gdi_cp.dll";
+    private static final String GDI_CP_HELPER_NAME = "torii_gdi_cp.dll";
 
     private ToriiCompatAssets() {}
 
@@ -73,6 +75,13 @@ public final class ToriiCompatAssets {
         if (!deployAsset(context, BGI_HOOK_PATCHER_ASSET, patcher)) return null;
         if (!deployAsset(context, BGI_HOOK_HELPER_ASSET, helper)) return null;
         return patcher;
+    }
+
+    /** 部署通用 GDI/ANSI 代码页归一化 DLL（配合 torii_inject.exe 注入游戏进程）。 */
+    public static File ensureGdiCodePageHelper(Context context, File gameDir) {
+        if (context == null || gameDir == null || !gameDir.isDirectory()) return null;
+        File target = new File(gameDir, GDI_CP_HELPER_NAME);
+        return deployAsset(context, GDI_CP_HELPER_ASSET, target) ? target : null;
     }
 
     private static boolean deployAsset(Context context, String assetPath, File target) {

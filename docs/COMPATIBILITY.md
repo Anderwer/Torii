@@ -41,10 +41,13 @@
   exe ≥32MB、末尾为 `CA FE BA BE` 时识别为 BoxedApp 包装，优先选体积最大的该 exe；旧精确文件名
   仅兼容回退。非 ASCII 名幂等建 `game22.exe` / `torii_game22.exe` ASCII 硬链接别名；配置三键
   （`BitBltMode=4`/`StartupBltDialog=0`/`StartupSizeCheckDialog=0`）对任意命中引擎修补并备份。
-- **WillPlus/ensemble AdvHD 通用规则（`ToriiWillPlusCompat`）**：读取 `Script.arc` 前 16KB 的
+- **WillPlus/ensemble AdvHD 通用规则（`ToriiWillPlusCompat` + `ToriiGdiCodePageCompat`）**：读取 `Script.arc` 前 16KB 的
   Lua `ensemble` 常量与后续标题字符串，按标题字节在 CP932 下的半角假名比例判断 GBK 中文脚本
   （zh_CN）还是 CP932 日文脚本/外部 Hook 翻译（ja_JP）；按解析标题写入
-  `Software\WillPlus\ensemble\<title>` 与 `Wow6432Node` 视图 26 项启动预设，并统一 skipMovie。
+  `Software\WillPlus\ensemble\<title>` 与 `Wow6432Node` 视图 26 项启动预设；无 MyHook 翻译时
+  skipMovie（有 MyHook/dyChs 的小体积机翻保留 DirectShow 以播放 tiny 视频）；通过
+  `torii_inject.exe` 注入通用 GDI 代码页 helper，把各模块 MB2WC 的 932/936 统一到进程 ACP；
+  根目录 OP.dat/END_SHORT*.dat 等 MPEG-PS `.dat` 同样替换 tiny AVI 以避免快进到影片事件时空指针崩溃。
 - **EVB 虚拟文件缺失 DLL（`ToriiEvbArchive`）**：除数据文件外，允许解出目标目录中不存在的
   `.dll`（如 MyHook.dll 等汉化 Hook DLL），绝不覆盖已有 DLL，仍跳过 `.exe`。
 - **.NET SRL `d3d9.dll` 代理（`ToriiSrlCompat`）**：所有游戏通用检测根目录 `d3d9.dll` 是否

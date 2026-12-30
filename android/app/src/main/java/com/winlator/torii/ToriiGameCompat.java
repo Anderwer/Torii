@@ -114,10 +114,13 @@ public final class ToriiGameCompat {
             ToriiWindowConfig.sanitize(container, gameDir);
             ToriiKiriKiriSaveCompat.prepare(gameDir);
             ToriiMajiroCompat.prepare(gameDir, launchExe);
-            if (ToriiWillPlusCompat.prepare(container, gameDir, launchExe)
-                || ToriiWillPlusCompat.isWillPlusGame(gameDir, launchExe)) {
-                result.skipMovie = true;
-                Log.i(TAG, "WillPlus AdvHD detected -> skipMovie");
+            boolean willPlus = ToriiWillPlusCompat.prepare(container, gameDir, launchExe)
+                || ToriiWillPlusCompat.isWillPlusGame(gameDir, launchExe);
+            if (willPlus) {
+                boolean hookTranslated = ToriiCompatAssets.findFile(gameDir, "MyHook.dll") != null
+                    || ToriiCompatAssets.findFile(gameDir, "dyChs.json") != null;
+                result.skipMovie = !hookTranslated;
+                Log.i(TAG, "WillPlus AdvHD detected -> skipMovie=" + result.skipMovie);
             }
             ToriiNekuraCompat.ensurePatched(gameDir);
             prepareArtemisMovie(gameDir, engine, result);
@@ -188,6 +191,10 @@ public final class ToriiGameCompat {
                 // 仅影响 ddraw，不改命令行参数；不能做全局 override（D3D9/DirectShow 游戏仍需要 ddraw）。
                 result.dllOverrides.add("ddraw=d");
                 Log.i(TAG, "old TVP2 detected -> ddraw=d");
+            }
+            if (willPlus && result.wrapperFile == null && effectiveExe != null
+                && ToriiGdiCodePageCompat.prepare(context, gameDir, effectiveExe, result)) {
+                // 通用 GDI 代码页归一化：修复 Wine DC/font charset 与进程 ACP 不一致导致的正文乱码。
             }
             if (ToriiWinePeFixCompat.isTargetExe(gameDir, effectiveExe)) {
                 // Themida 壳 + 游戏目录存在 .NET SRL d3d9 代理（或已禁用备份）：启动前临时替换

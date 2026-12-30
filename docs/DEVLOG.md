@@ -4070,3 +4070,20 @@ arm64）`adb install -r` 覆盖安装、不清数据：启动魔法王牌进标�
   - `assembleRelease -PtoriiCodeOnly` **BUILD SUCCESSFUL**；Java 离线测试四个 Script.arc：有少女→zh_CN、大小姐/#96/#97→ja_JP；修改后的 EVB 提取游戏2 `AdvHD gpt4o.exe` 输出 `dyChs.json 6719534` + `MyHook.dll 118272`（2 个文件）。
   - 真机轻量探针（d404a578，实际 Script.arc/真实 `AdvHD gpt4o.exe`，dummy AdvHD.exe，不推送 8GB 主体）：游戏1 logcat `ToriiWillPlus: WillPlus AdvHD zh_CN registry written key=Software\WillPlus\ensemble\『有少女涂彩的爱之芬芳』 wowKey=... ExDevice=0`、`WillPlus AdvHD detected -> skipMovie`、`locale=zh_CN.UTF-8 engine=PC`、`DirectShow disabled ... skipMovie=true`；游戏2 logcat `WillPlus AdvHD ja_JP registry written key=...お嬢様はご機嫌ナナメ... ExDevice=0`、`extracted 2 Enigma virtual file(s)`、`locale=ja_JP.UTF-8`、`skipMovie=true`。
   - WSL 手动补齐同名注册表与 MyHook/dyChs 后，两作均进入各自标题画面（有少女中文标题、大小姐英文菜单标题画面），验证配置方向正确；设备探针结束已移出游戏库/回 MainActivity 并清理临时文件；源码 404 文件 / 60,758 行。
+
+## 228. 2026-12-30：两款 WillPlus 游戏长时间快进验证：MPEG 影片空指针崩溃 + GDI 代码页 helper（真机 3 分钟快进通过）
+
+- 问题：发布 0.5.58 后按要求真机实际快进验证：
+  - 有少女涂彩的爱之芬芳：进入中文正文后按住侧栏快进 180 秒，场景/正文持续推进，无崩溃（PASS）。
+  - 大小姐心情很糟糕：首次中文正文显示为半角假名乱码（实际是 CP932 字节被按 GBK 解码：Wine 中引擎对 `MS UI Gothic`/`微软雅黑` 的 GDI/字体 DC 代码页与进程 ACP 不一致）；修复文字后又发现快进到约 90 秒影片事件时在 `AdvHD gpt4o.exe+0x4B861` 空指针崩溃（日志 `Unhandled page fault on read access to 00000000`），此时 `OP.dat`/`END_SHORT01.dat`/`END_SHORT02.dat` 为 MPEG-PS（头 `00 00 01 BA`）。
+- 做法：
+  - 新增 `compat/torii_gdi_cp.dll`（源码 `android/tools/compat/torii_gdi_cp.c`）+ `ToriiGdiCodePageCompat`：通过现有 `torii_inject.exe` 在进程启动时注入，hook 已加载模块 IAT 的 `MultiByteToWideChar`，当传入 932/936 与进程 `GetACP()` 不一致时统一到进程 ACP；WillPlus 游戏在 `ToriiGameCompat` 中统一启用（不覆盖已有 EVB 注入 wrapper）。解决 ACP=932 时引擎按错误代码页解码中文、以及反向 DC 代码页不一致。
+  - `ToriiArtemisMovieCompat` 扩展：除 `movie/*.dat` 的 ASF 外，扫描游戏根目录的 ASF `.dat` 与大体积（≥128KB）MPEG-PS `00 00 01 BA` `.dat`（`OP.dat`/`END_SHORT01/02.dat`），改名备份 `.torii_orig` 后部署 1,692B `tiny_movie.avi`，修复快进到影片事件时 DirectShow 崩溃/空对象；普通 `.dat` 不动。
+  - `ToriiGameCompat`：WillPlus 检测到 `MyHook.dll`/`dyChs.json` 机翻时不再强制 skipMovie（保留 DirectShow 播放 tiny 视频）；其它 WillPlus 仍 skipMovie 绕过 OP 崩溃。`ToriiCompatAssets` 增加 `ensureGdiCodePageHelper` 原子部署。
+- 影响范围：新增 `ToriiGdiCodePageCompat.java`、`compat/torii_gdi_cp.dll`、`android/tools/compat/torii_gdi_cp.c`；修改 `ToriiGameCompat`、`ToriiCompatAssets`、`ToriiArtemisMovieCompat` 与 3 个文档；未改 applicationId/签名/包名/minSdk/targetSdk/Manifest/版本号。
+- 验证：
+  - `assembleRelease -PtoriiCodeOnly` **BUILD SUCCESSFUL**；WSL 对照确认 helper + tiny MPEG 后快进不再出现 `0x44B861` 崩溃。
+  - 真机 d404a578：
+    - 有少女涂彩的爱之芬芳：中文标题→中文正文，按住快进 180 秒场景/对话持续推进，`in_xserver=true` 无崩溃。
+    - 大小姐心情很糟糕：`ToriiGdiCp: GDI codepage helper -> AdvHD gpt4o.exe`，中文正文可读（MyHook 用 CP932 预处理，少数简体字如「丽/鸡/选/红」显示为 `?`，属该补丁 Hook DLL 的编码转换限制）；`ToriiArtemisMovie` 备份并替换 `END_SHORT01.dat`/`END_SHORT02.dat`/`OP.dat` 为 tiny AVI，快进 180 秒无 `0x44B861` 空指针/退出，`in_xserver=true`。结束已退出容器、移出测试游戏并清理设备/本地临时文件。
+  - 源码 405 文件 / 60,851 行。
