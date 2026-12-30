@@ -4087,3 +4087,16 @@ arm64）`adb install -r` 覆盖安装、不清数据：启动魔法王牌进标�
     - 有少女涂彩的爱之芬芳：中文标题→中文正文，按住快进 180 秒场景/对话持续推进，`in_xserver=true` 无崩溃。
     - 大小姐心情很糟糕：`ToriiGdiCp: GDI codepage helper -> AdvHD gpt4o.exe`，中文正文可读（MyHook 用 CP932 预处理，少数简体字如「丽/鸡/选/红」显示为 `?`，属该补丁 Hook DLL 的编码转换限制）；`ToriiArtemisMovie` 备份并替换 `END_SHORT01.dat`/`END_SHORT02.dat`/`OP.dat` 为 tiny AVI，快进 180 秒无 `0x44B861` 空指针/退出，`in_xserver=true`。结束已退出容器、移出测试游戏并清理设备/本地临时文件。
   - 源码 405 文件 / 60,851 行。
+
+## 229. 2026-12-31：《大小姐心情很糟糕》GPT4o 汉化简体专用字 `?` 修复（真机正文/快进验证通过）
+
+- 问题：0.5.59 已解决该作快进崩溃与 GDI 代码页，但 MyHook.dll 在日文进程 ACP=932 下把 dyChs.json 的 UTF-8 中文译文经 `WideCharToMultiByte(CP_ACP)` 转成 ANSI 写入内存词典，`鸡/选/红/骑/骆/驼` 等 CP932 无法表示的简体字在词典里已退化成 `?`，运行时无法还原；且 MyHook.dll 在 helper DllMain 之前已由加载器完成初始化，运行期再挂编码转换 hook 也来不及。
+- 做法：
+  - 仅修改通用 helper `android/tools/compat/torii_gdi_cp.c`（随包 `assets/compat/torii_gdi_cp.dll` 重建）：保留原有各模块 IAT `MultiByteToWideChar` 932/936→ACP 归一化；仅在进程已加载 `MyHook.dll` 时额外启用译文修复。
+  - helper DllMain 读取自身目录/游戏 exe 目录/当前目录的 `dyChs.json`（UTF-8，约 6.7MB/42,894 条），先自行反转义并建立 `原文 UTF-8 → 译文 UTF-8` 哈希表；解析 `oleaut32` 的 SysAllocString detour 目标（识别 Detours E9/68..C3/B8..FFE0 跳转，另有已知 MyHook 偏移兜底），在 MyHook 的 SysAllocString 翻译入口装 5 字节内联 hook：把传入宽字符原文转 UTF-8 查表，命中则用完整 Unicode 译文经 `SysAllocStringLen` 返回 BSTR；未命中回退 MyHook 原翻译逻辑。
+  - 不改游戏文件、不写偏好/注册表、不按游戏名特判；无 MyHook/dyChs 的 WillPlus 游戏走与 0.5.59 完全相同的原路径。回退方式为还原旧 helper DLL。
+- 影响范围：仅 `android/tools/compat/torii_gdi_cp.c`、`android/app/src/main/assets/compat/torii_gdi_cp.dll`、构建版本号与 4 个文档；未改 Java/Kotlin 代码、applicationId/签名/包名/minSdk/targetSdk/Manifest/资源键。
+- 验证：
+  - `assembleRelease -PtoriiCodeOnly` **BUILD SUCCESSFUL**，覆盖安装真机 d404a578（未卸载、未清数据）。
+  - 真机《大小姐心情很糟糕》：开场正文完整显示「——鸡蛋，一盒98日元。大土豆，任选三个105日元。红豆面包，一个125日元。」（无 `?`）；选择后正文「「没什么，那边有个骑骆驼的堂吉诃德在散步呢。」」「整个人贴到了窗户上。」」「「……没有啊，樱咲。你在撒谎吧？」」均完整显示简体专用字；按住侧栏快进 180 秒，`in_xserver=true` 无崩溃；测试结束退出容器并清理测试副本/日志。
+  - 源码体量：406 个 Java/Kotlin 文件 / 60,876 行。

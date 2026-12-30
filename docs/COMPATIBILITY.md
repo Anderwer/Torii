@@ -47,6 +47,8 @@
   `Software\WillPlus\ensemble\<title>` 与 `Wow6432Node` 视图 26 项启动预设；无 MyHook 翻译时
   skipMovie（有 MyHook/dyChs 的小体积机翻保留 DirectShow 以播放 tiny 视频）；通过
   `torii_inject.exe` 注入通用 GDI 代码页 helper，把各模块 MB2WC 的 932/936 统一到进程 ACP；
+  若进程加载 MyHook.dll 且同目录有 dyChs.json，helper 还会在 MyHook 的 SysAllocString 翻译入口
+  直接读取 UTF-8 译文表并返回完整 Unicode BSTR，绕过 MyHook 按 CP_ACP/CP932 建表导致的 `?`；
   根目录 OP.dat/END_SHORT*.dat 等 MPEG-PS `.dat` 同样替换 tiny AVI 以避免快进到影片事件时空指针崩溃。
 - **EVB 虚拟文件缺失 DLL（`ToriiEvbArchive`）**：除数据文件外，允许解出目标目录中不存在的
   `.dll`（如 MyHook.dll 等汉化 Hook DLL），绝不覆盖已有 DLL，仍跳过 `.exe`。

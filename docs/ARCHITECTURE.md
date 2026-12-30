@@ -101,8 +101,8 @@ Torii 是「Android 上的 Galgame 启动器」：上层是 Compose 游戏库，
 
 | 项目 | 数值 |
 |---|---:|
-| Java/Kotlin 文件 | 405 |
-| 源码行 | 60,851 |
+| Java/Kotlin 文件 | 406 |
+| 源码行 | 60,876 |
 | `res/` 文件 | 178 |
 | release APK（code-only） | ~24.0 MB |
 
@@ -113,7 +113,7 @@ Torii 是「Android 上的 Galgame 启动器」：上层是 Compose 游戏库，
 - `ToriiEnigmaCompat`（对外入口）与 `compat/ToriiEvbArchive`、`compat/ToriiAplib`（EVB 虚拟文件提取、允许补出磁盘缺失的 `.dll` 但不覆盖已有 DLL、根目录独立 EVB `update.pck` 覆盖解包/改名、aPLib 解压）
 - `ToriiNekuraCompat`（Nekura_CHS.dll 已知补丁）、`ToriiAnimalxPanicCompat`（#47 松散虚拟文件部署）
 - `ToriiGameDataCompat`（`GameData/System/config.txt` 引擎配置；按 32MB+ + 同目录 config + `ToriiPeFacts.hasBoxedAppFooter` 识别 BoxedApp 包装 exe，旧精确文件名仅回退，非 ASCII 名幂等建 `game22.exe`/`torii_game22.exe` ASCII 别名；`isNearMoonWrapper` 保留为兼容别名）
-- `ToriiWillPlusCompat`（通用 WillPlus/ensemble AdvHD：从 `Script.arc` GameInfo 解析标题与 GBK/CP932 脚本语言，决定 zh_CN/ja_JP、按标题幂等写入双视图启动注册表预设；无 MyHook 翻译时 skipMovie）、`ToriiGdiCodePageCompat`（通过 `torii_inject.exe` 注入 `compat/torii_gdi_cp.dll`，把各模块 MB2WC 的 932/936 统一到进程 ACP）、`ToriiRegistryFile`（字节安全的 .reg 读写/修复）
+- `ToriiWillPlusCompat`（通用 WillPlus/ensemble AdvHD：从 `Script.arc` GameInfo 解析标题与 GBK/CP932 脚本语言，决定 zh_CN/ja_JP、按标题幂等写入双视图启动注册表预设；无 MyHook 翻译时 skipMovie）、`ToriiGdiCodePageCompat`（通过 `torii_inject.exe` 注入 `compat/torii_gdi_cp.dll`，把各模块 MB2WC 的 932/936 统一到进程 ACP；进程存在 MyHook.dll/dyChs.json 时在 MyHook 的 SysAllocString 翻译入口直接按 UTF-8 译文表输出完整 Unicode BSTR，绕过其 CP932 有损词典）、`ToriiRegistryFile`（字节安全的 .reg 读写/修复）
 - `ToriiKiriKiriSaveCompat`（KiriKiri savedata/system.dat 窗口缩放修复）
 - `ToriiDc4Compat`（对外入口）与 `compat/ToriiXp3Transformer`（#49 patch.xp3 预变换与 version.dll 代理禁用）
 - `ToriiBgiCompat`（对外入口）与 `compat/ToriiRar5Reader`（正式 1.0 RAR5 补丁存储解析、流式提取与旧 `BGI.sdb`/`BGI.kdb` 一次性备份；候选按通用路径关键词与大小/mtime 排序，必须通过三条目结构/CRC 校验；`isFormalChsExe` 以大小 149,906,944B + CRC32 `3ed25132` 内容指纹识别正式中文 exe）
