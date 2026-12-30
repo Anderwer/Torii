@@ -128,4 +128,5 @@
     <string name="fgs_notification_content_container_foreground">Há uma sessão de container em execução</string>
     <string name="fgs_notification_content_else">O Winlator está executando em segundo plano</string>
     <string name="present_mode">Modo de Apresentação</string>
+    <string name="torii_remove_playtime">Também excluir o tempo de jogo deste jogo</string>
 </resources>

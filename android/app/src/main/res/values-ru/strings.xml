@@ -128,4 +128,5 @@
     <string name="fgs_notification_content_container_foreground">Запущен контейнерный сеанс</string>
     <string name="fgs_notification_content_else">Winlator работает в фоновом режиме</string>
     <string name="present_mode">Режим презентации</string>
+    <string name="torii_remove_playtime">Также удалить время игры для этой игры</string>
 </resources>

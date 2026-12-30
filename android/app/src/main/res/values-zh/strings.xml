@@ -183,6 +183,7 @@
     <string name="torii_rename">重命名</string>
     <string name="torii_remove">移出游戏库</string>
     <string name="torii_remove_files">同时删除内置 C 盘里的游戏文件</string>
+    <string name="torii_remove_playtime">同时删除该游戏的游玩时长</string>
     <string name="torii_game_missing">找不到游戏目录，可能已被删除</string>
     <string name="torii_creating_container">正在准备运行环境…</string>
     <string name="torii_container_failed">运行环境创建失败</string>

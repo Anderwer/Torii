@@ -21,6 +21,7 @@ import com.winlator.container.Container;
 import com.winlator.container.ContainerManager;
 import com.winlator.container.Shortcut;
 import com.winlator.core.AppUtils;
+import com.winlator.torii.core.game.playtime.GamePlaytimeRepository;
 import com.winlator.torii.ui.ToriiLibraryActions;
 import com.winlator.torii.ui.ToriiLibraryBinder;
 import com.winlator.torii.ui.ToriiLibraryHost;
@@ -731,11 +732,21 @@ public class ToriiHomeFragment extends Fragment {
 
     private void confirmRemove(ToriiGame game) {
         final boolean[] deleteFiles = {true};
+        final boolean[] deletePlaytime = {false};
         new AlertDialog.Builder(requireContext())
             .setTitle(game.title)
-            .setMultiChoiceItems(new CharSequence[]{getString(R.string.torii_remove_files)},
-                new boolean[]{true}, (d, which, checked) -> deleteFiles[0] = checked)
+            .setMultiChoiceItems(new CharSequence[]{
+                    getString(R.string.torii_remove_files),
+                    getString(R.string.torii_remove_playtime)
+                },
+                new boolean[]{true, false}, (d, which, checked) -> {
+                    if (which == 0) deleteFiles[0] = checked;
+                    else if (which == 1) deletePlaytime[0] = checked;
+                })
             .setPositiveButton(R.string.torii_remove, (d, w) -> {
+                if (deletePlaytime[0]) {
+                    GamePlaytimeRepository.remove(requireContext(), game.shortcutPath());
+                }
                 ToriiLibrary.remove(game.container, game, deleteFiles[0]);
                 reload();
             })

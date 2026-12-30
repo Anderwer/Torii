@@ -188,6 +188,7 @@
     <string name="torii_rename">Rename</string>
     <string name="torii_remove">Remove from library</string>
     <string name="torii_remove_files">Also delete files from C: drive</string>
+    <string name="torii_remove_playtime">Also delete playtime for this game</string>
     <string name="torii_game_missing">Game folder missing</string>
     <string name="torii_creating_container">Preparing runtime...</string>
     <string name="torii_container_failed">Failed to create runtime</string>

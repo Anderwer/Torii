@@ -69,4 +69,29 @@ object GamePlaytimeRepository {
             .putLong(KEY_LAST_PREFIX + gameUri, updated.lastSessionMillis)
             .apply()
     }
+
+    /**
+     * 彻底删除某个游戏的游玩时长记录。
+     *
+     * 同时清理旧品牌表，避免下一次读取时被 [LegacyPrefsMigrator] 回填。
+     */
+    @JvmStatic
+    @Synchronized
+    fun remove(context: Context, gameUri: String) {
+        if (gameUri.isBlank()) return
+        val app = context.applicationContext
+        val totalKey = KEY_TOTAL_PREFIX + gameUri
+        val lastKey = KEY_LAST_PREFIX + gameUri
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .remove(totalKey)
+            .remove(lastKey)
+            .apply()
+        app.getSharedPreferences(LEGACY_PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .remove(totalKey)
+            .remove(lastKey)
+            .apply()
+        flows.remove(gameUri)?.value = GamePlaytimeStats()
+    }
 }

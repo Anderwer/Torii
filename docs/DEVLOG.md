@@ -4100,3 +4100,13 @@ arm64）`adb install -r` 覆盖安装、不清数据：启动魔法王牌进标�
   - `assembleRelease -PtoriiCodeOnly` **BUILD SUCCESSFUL**，覆盖安装真机 d404a578（未卸载、未清数据）。
   - 真机《大小姐心情很糟糕》：开场正文完整显示「——鸡蛋，一盒98日元。大土豆，任选三个105日元。红豆面包，一个125日元。」（无 `?`）；选择后正文「「没什么，那边有个骑骆驼的堂吉诃德在散步呢。」」「整个人贴到了窗户上。」」「「……没有啊，樱咲。你在撒谎吧？」」均完整显示简体专用字；按住侧栏快进 180 秒，`in_xserver=true` 无崩溃；测试结束退出容器并清理测试副本/日志。
   - 源码体量：406 个 Java/Kotlin 文件 / 60,876 行。
+
+## 230. 2026-12-31：移出游戏库时可选是否同时删除游玩时长记录（构建通过并发布 0.5.61）
+
+- 问题：统计页的累计时长按快捷方式路径存放在 `torii_playtime`；移出游戏库时此前既不提供清理入口，也没有明确选项，用户需要保留某些已删除游戏的时长记录时无法选择，想彻底清理时又会残留旧偏好键（旧 `galbox_playtime` 表还可能被迁移回填）。
+- 做法：
+  - `GamePlaytimeRepository` 新增 `@JvmStatic remove(context, gameUri)`：从 `torii_playtime` 与旧 `galbox_playtime` 同步删除该游戏的 `total_*`/`last_*` 键，并把内存中的 `StateFlow` 重置为 0，避免后续读取被旧表迁移回填或观察者继续拿到旧值。
+  - `ToriiHomeFragment.confirmRemove` 的移出确认框增加第二个复选项「同时删除该游戏的游玩时长」（默认不勾选，保持默认删除文件时保留时长的既有行为；勾选则真正清除记录）。不勾选时记录仍保留，重新导入同一路径的快捷方式后累计时长可继续使用。
+  - 新增字符串 `torii_remove_playtime`（默认英文 + `values-zh` 中文 + `values-pt`/`values-ru` 翻译），未改资源键命名约定、Manifest、权限、applicationId/签名/包名/minSdk/targetSdk/偏好键。
+- 影响范围：`ToriiHomeFragment.java`、`GamePlaytimeRepository.kt`、`values/strings.xml`、`values-zh/strings.xml`、`values-pt/strings.xml`、`values-ru/strings.xml`；未改其它功能层与运行时层。
+- 验证：`assembleRelease -PtoriiCodeOnly` **BUILD SUCCESSFUL**；`:app:lintRelease -PtoriiCodeOnly` 仍为历史基线（MissingSuperCall 等），新增 `torii_remove_playtime` 无 MissingTranslation/UnusedResources 告警。随 0.5.61 提交/发布。
